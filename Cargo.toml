@@ -1,0 +1,7 @@
+[workspace]
+members = ["launcher"]
+resolver = "2"
+
+[profile.release]
+panic = "abort"
+lto = true

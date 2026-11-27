@@ -1,0 +1,37 @@
+.PHONY: build test generate lab-up lab-test lab-down
+
+BIN_DIR := bin
+MODULE := github.com/vansh5632/aic
+VERSION := $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+COMMIT := $(shell git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
+LDFLAGS := -s -w -X $(MODULE)/internal/buildinfo.Version=$(VERSION) -X $(MODULE)/internal/buildinfo.Commit=$(COMMIT)
+LAUNCHER := target/x86_64-unknown-linux-musl/release/aic-launcher
+
+build: generate
+	mkdir -p $(BIN_DIR)
+	CGO_ENABLED=0 go build -trimpath -ldflags '$(LDFLAGS)' -o $(BIN_DIR)/aicd ./cmd/aicd
+	CGO_ENABLED=0 go build -trimpath -ldflags '$(LDFLAGS)' -o $(BIN_DIR)/aic ./cmd/aic
+	cargo build --release --target x86_64-unknown-linux-musl
+	cp $(LAUNCHER) $(BIN_DIR)/aic-launcher
+
+generate:
+	buf generate
+
+test: $(LAUNCHER)
+	buf lint
+	go test ./...
+	cargo test
+	file $(LAUNCHER) | grep -E -q 'statically linked|static-pie linked'
+
+$(LAUNCHER): launcher/src/main.rs launcher/Cargo.toml Cargo.toml .cargo/config.toml
+	cargo build --release --target x86_64-unknown-linux-musl
+
+lab-up:
+	cd lab && vagrant up --provider=libvirt
+
+lab-test: build
+	cd lab && vagrant rsync
+	cd lab && vagrant ssh -c 'sudo /vagrant/lab/check.sh'
+
+lab-down:
+	cd lab && vagrant halt

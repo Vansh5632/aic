@@ -1,0 +1,194 @@
+# AIC agent guide
+
+## What this is
+
+AIC is a single-host Linux platform. Project-owned durable data stays separate from replaceable execution environments. A job is one tracked, bounded command inside an environment.
+
+The repository has an M0 skeleton that builds: `aicd` and `aic` exchange a version call over a Unix socket, and `aic-launcher` is a static binary that prints its version. Milestones M0 through M9 are build stages in `docs/implementation-roadmap.md`. No qualification run is recorded under `docs/qualification/`. Finish the rest of M0 before later milestones. Start M1 only after the launcher message schema exists as a design decision.
+
+## Which document wins
+
+- **Behavior.** `REQUIREMENTS.MD`. A **V1 invariant** means the platform must enforce it. **V1 direction** means the mechanism is selected and still unproven. **Deferred** means out of scope. A requirement that names a pending mechanism is not a test that has already passed.
+- **Decision and status.** The ADR named by `ARCHITECTURE.MD`. The status line on that ADR is the status. ADR-0008 is proposed for acceptance. Its verification gates have not been passed.
+- **Picture and open list.** `ARCHITECTURE.MD`, section "Accepted direction and open decisions".
+- **Build order, languages, and directories.** `docs/implementation-roadmap.md`, as a working plan.
+- **Purpose and non-goals.** `PROJECT_VISION.MD`.
+
+When the roadmap and an ADR disagree, the ADR and the requirements win for behavior. The roadmap may still decide file layout and milestone order. Stop and ask when a change would require picking an open decision. Leave the conflict unresolved in code.
+
+The roadmap uses Go for orchestration and Rust for `aic-launcher`. `ARCHITECTURE.MD` still lists Go as unselected, and the roadmap says language selection needs an ADR before M1. M0 may keep those languages. Write that ADR only when the task asks for it. Until that ADR exists, describe the languages as the working M0 selection.
+
+## Read before editing
+
+- `PROJECT_VISION.MD` — purpose and deferred product scope
+- `ARCHITECTURE.MD` — model, authority boundaries, non-guarantees, open decisions
+- `REQUIREMENTS.MD` — FR-01 through FR-111
+- `docs/adr/0001-environments-and-jobs.md` through `docs/adr/0008-networking-service-exposure-and-resource-management.md`
+- `docs/implementation-roadmap.md` — M0 through M9, the journal pattern, and the directory layout
+
+## Repository shape
+
+This is the only layout to create. `internal/api` and `internal/buildinfo` already exist: they are the M0 control API and the link-stamped build identity.
+
+```text
+cmd/
+  aicd/  aic/  aic-sidecar/  aic-gateway/  aic-fw/
+internal/
+  store/          SQLite connection, migrations, generated queries
+  journal/        operation intent, observation, reconciliation
+  lifecycle/      environment and job state machines (pure functions)
+  broker/         Docker authority, runtime creation and inspection
+  launcherclient/ Attach session, frame codec, launcher session epochs
+  supervisor/     reverse gRPC endpoint, session registry, certificate authority
+  storage/        backends, bindings, mount plans, quarantine
+  network/        networks, IPAM, aliases, policy compiler
+  admission/      capacity ledger, queues
+  gateway/        route grants, gateway control
+  api/            gRPC handlers for the CLI (M0)
+  buildinfo/      version strings stamped at link time (M0)
+launcher/         Rust crate for aic-launcher
+proto/            launcher/v1, supervisor/v1, api/v1
+migrations/
+lab/              Vagrantfile, provisioning, pinned versions
+scripts/          demo-mN.sh
+test/qualification/
+docs/qualification/
+```
+
+## Package rules
+
+- One program per `cmd/` directory. Shared code lives in `internal/` and is imported only by this repository.
+- `cmd/aicd` is the composition root. It owns the Unix socket, constructs the concrete types, and runs the process lifetime. It does not decide whether a job may start.
+- `internal/lifecycle` is pure state transitions. It does not import Docker, SQLite, systemd, or nftables.
+- `internal/broker` is the only package that opens the Docker client. The sidecar, launcher, gateway, and CLI do not.
+- `internal/store` owns the SQLite connection, migrations, and sqlc output. Callers do not open their own database.
+- `proto/` is the only schema source. Go and Rust generate from it. Hand-copied message structs are rejected.
+- A new top-level directory needs a reason that matches an ADR. Do not add `pkg/`, a second RPC stack, or an ORM.
+
+## External-effect order
+
+Every Docker, systemd, filesystem, nftables, and gateway change follows the same order, from ADR-0007 and ADR-0008:
+
+1. Commit a durable operation with a stable ID, an idempotency key, a request fingerprint, and the expected generations.
+2. Perform the external effect. No database transaction stays open across it.
+3. Inspect the real outcome and record the observation.
+4. On restart or an ambiguous result, reconcile by identity and generation, then resume or block.
+
+A missing observation is not proof that the effect did not happen. Create, delete, and job launch are not retried blindly.
+
+## Invariant refusals
+
+Reject a change that breaks any of these. The requirement text in `REQUIREMENTS.MD` is the full contract.
+
+- **FR-07, FR-33.** Deleting or recreating an environment leaves project-owned storage in place. A `StorageResource` has one immutable owning project. A deleted resource identity is not reused.
+- **FR-34, FR-35, FR-36.** An environment reaches storage only through an explicit `StorageBinding` of `READ_ONLY` or `EXCLUSIVE_RW`. The database enforces the same-project rule with foreign keys. Many readers, or one writer, never both. A Go check alone does not satisfy this.
+- **FR-41.** Deleting or updating a reservation row does not revoke a mount a runtime can still use.
+- **FR-42, FR-50.** Only the broker resolves a backend to a host path and creates the mount. A caller-supplied host path or Docker volume name is rejected.
+- **FR-45, FR-47.** `MountInstance` is what a runtime generation was observed to have. Desired bindings are not that observation. `UNKNOWN` counts as a potential writer.
+- **FR-23.** Supervisor credentials and control state stay in that environment's sidecar. The workload does not receive them by mount, environment variable, log, or any other platform path.
+- **FR-22.** One authoritative control session per runtime. A stale session epoch does not change job or environment state.
+- **FR-13, FR-14.** At most one managed job runs in an environment. The job inherits that environment's mounts, network, and budget. It does not get its own container, cgroup, or second allocation.
+- **FR-25.** The same attempt does not start a second process. When the platform cannot tell whether the attempt ran, the command stays unrepeated.
+- **FR-26.** `CANCELED` is recorded only after termination is observed.
+- **FR-28, FR-29.** Sidecar exit does not by itself stop the workload. Loss of the control connection does not by itself fail a job that is still running, and it does not authorize a new attempt.
+
+## Claims to leave unwritten
+
+- **FR-32.** V1 is owner-operated isolation. It is not a sandbox for deliberately hostile code, and it is not multi-tenant or kernel-level isolation.
+- **FR-18, FR-31.** Live process memory and undeclared container writable-layer data are outside the durability guarantee.
+- Every verification gate in ADR-0006, ADR-0007, and ADR-0008 is unrun until a file under `docs/qualification/` records that run. `userns-remap`, iptables-nft, the cgroup hierarchy, Docker Attach, backup, and restore stay in that set.
+- Numerical defaults in ADR-0008 (subnet prefix length, port pool, drain deadline, CPU overcommit, scheduler aging, pressure thresholds) stay experimental hypotheses.
+- Timeout defaults in ADR-0002 are not accepted.
+
+## Open decisions that stop implementation
+
+The full list is "Open, and not part of a closed decision" in `ARCHITECTURE.MD` and "Open items that block specific milestones" in `docs/implementation-roadmap.md`. These items block code until a design decision exists:
+
+| Item | Blocks |
+| --- | --- |
+| Launcher message schema and frame format | M1 |
+| Environment and job transition tables | M2 |
+| Grace periods | M3 |
+| Certificate issuance and rotation, and sidecar responsibilities relative to the launcher | M4 |
+| Firewall backend qualification | M7 |
+| Numerical defaults in ADR-0008 | M6 through M8 |
+| Language selection recorded as an ADR | Before M1 |
+
+When a task needs one of these, write the design note or ask. Do not invent the schema, the timeout, or the constant in an implementation change.
+
+## How design changes
+
+A behavior change updates the requirement and the ADR in the same change as the code. A new decision becomes the next ADR. Edit an accepted ADR to match code only when the task asks for that design change.
+
+Supersession is explicit. ADR-0003's in-container placement is already superseded. ADR-0008's cgroup wording has not superseded the runtime-managed cgroup sentences in ADR-0005 and ADR-0006. ADR-0008's exposure and fencing steps are a proposed refinement of ADR-0002, not an approved replacement. ADR-0002's procedure and its unaccepted timeouts remain.
+
+## Evidence
+
+`make test` runs `buf lint`, `go test ./...`, `cargo test`, and the static-link check for the launcher. That is the unit-test bar.
+
+A milestone is finished only when its gate tests have run on the pinned lab VM and the result file is committed under `docs/qualification/`. The file names the commit, kernel, Docker, systemd, nftables, and Rust and Go versions, and the pass or fail result of each gate. Demo scripts in `scripts/demo-mN.sh` show the happy path. Failpoints crash a process at a named boundary (`AIC_FAILPOINT`, for example `after_docker_create`); the restarted process must reconcile. A design review does not mark a roadmap box complete.
+
+Apply nftables rules and systemd slices on the lab VM. The development host is the wrong place for those effects.
+
+## Code conventions
+
+- Go for orchestration and infrastructure programs. Rust only in `launcher/`.
+- Launcher builds are static `x86_64-unknown-linux-musl`, synchronous, with no async runtime. Add `aarch64-unknown-linux-musl` only if an arm64 host is in scope.
+- SQLite through `mattn/go-sqlite3`: WAL, `synchronous=FULL`, foreign keys on every connection. SQL is handwritten and generated with sqlc. No ORM.
+- gRPC and Protocol Buffers, with `buf` for lint and breaking-change checks.
+- CLI through cobra.
+- Firewall rule files are applied with `nft -f` as one transaction.
+- CGO is allowed in `aicd` only, because of the SQLite driver. Sidecar and gateway builds use `CGO_ENABLED=0`.
+- A test that protects an invariant names the FR or NET ID in the test name.
+- Qualification tests live in `test/qualification/` and run inside the lab VM.
+
+## SOLID, as dependency rules
+
+Each package changes for one reason:
+
+| Package or program | Reason it changes |
+| --- | --- |
+| `internal/lifecycle` | Environment and job transition rules |
+| `internal/journal` | The intent, observe, and reconcile sequence |
+| `internal/store` | SQLite connection, migrations, and sqlc queries |
+| `internal/broker` | Docker create, inspect, attach, and remove |
+| `internal/storage` | Backends, bindings, and mount plans |
+| `internal/network` | Networks, addresses, aliases, and firewall policy text |
+| `internal/admission` | The capacity ledger and queues |
+| `internal/supervisor` | The reverse gRPC session and its epoch |
+| `internal/gateway` | Route grants and loopback forwarding |
+| `cmd/aic-fw` | Applying, inspecting, and removing nftables rules |
+| `launcher/` | PID 1: reaping, credentials, and the one job process group |
+| `cmd/aic` | Parsing user commands and printing results |
+| `internal/api` | Translating service results into gRPC status |
+| `internal/buildinfo` | Version strings stamped at link time |
+
+A second reason to change means a new package along this boundary. `aicd` stays one process. The control plane, admission, storage, network control, and the broker may share it.
+
+Import direction:
+
+```text
+cmd/aicd
+  -> api, admission, supervisor
+      -> lifecycle, journal
+          -> store, broker, storage, network
+```
+
+`lifecycle` imports none of `store`, the Docker client, systemd, or nftables. `journal` defines the effect it needs. `broker` performs the Docker effect. `store` performs the database effect. Handlers in `internal/api` translate. They do not open SQLite, Docker, or nftables.
+
+Extension points that already exist in the ADRs:
+
+- A new storage backend is a new adapter behind the backend boundary. Mount verification, generation checks, and the journal sequence stay as they are.
+- A new protocol version is a new `proto/.../vN` package.
+
+A second firewall backend or a second container runtime becomes an extension point when a qualification gate rejects the current one and an ADR says so. iptables-nft plus platform nftables is the candidate firewall backend. It is not a passed result.
+
+Callers declare interfaces of one to three methods, at a trust boundary or where a test must substitute a failure outcome. A single concrete type with no substitute stays a concrete type. The three protobuf trees are the process edges: `proto/api/v1` for the CLI, `proto/supervisor/v1` for the sidecar, and `proto/launcher/v1` for the launcher. A launcher message does not go in the public API. The sidecar service does not gain a method that creates containers.
+
+A test double returns the same terminal outcomes as the real driver, including `UNKNOWN`, conflict, and refusal to repeat an ambiguous create or delete. A fake that returns success without an inspection is not a valid substitute.
+
+`internal/buildinfo` currently exposes mutable `Version` and `Commit` variables, and `internal/api/server_test.go` assigns them. The next change to that API passes a value with those two strings into `Server` from `main`. Leave the variables in place until that change.
+
+## Working rules
+
+Change only what the task needs. Deferred items in `ARCHITECTURE.MD` stay deferred, including a service mesh, a second container runtime, per-job cgroups, public exposure, and IPv6 managed networking. Commit, open a pull request, or write an ADR only when the task says so. Extend an existing package before adding a new one. When a file takes on a second responsibility from the table above, split it along that boundary.

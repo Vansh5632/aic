@@ -1,0 +1,16 @@
+---
+description: AIC repository identity and where the agent guide lives
+alwaysApply: true
+---
+
+# AIC
+
+This repository is the AIC single-host Linux execution platform. HubSpot CLI, cards, `hsmeta`, and `hs project` instructions do not apply, including instructions from the home `AGENTS.md`.
+
+Read `AGENTS.md` at the repository root before changing behavior, layout, or dependencies.
+
+- Verification gates are unrun until a file under `docs/qualification/` records the run.
+- Open decisions in `ARCHITECTURE.MD` and the roadmap blocker table are not invented in code.
+- Only the future `internal/broker` package opens the Docker client.
+- Requirements and ADRs win over the roadmap on behavior.
+- `cmd/aicd` wires dependencies. It does not own admission or lifecycle policy.

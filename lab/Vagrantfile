@@ -1,0 +1,32 @@
+# -*- mode: ruby -*-
+
+versions = {}
+File.readlines(File.expand_path("versions.env", __dir__)).each do |line|
+  line = line.strip
+  next if line.empty? || line.start_with?("#")
+  key, value = line.split("=", 2)
+  versions[key] = value
+end
+
+Vagrant.configure("2") do |config|
+  config.vm.box = versions.fetch("BOX_NAME")
+  config.vm.box_version = versions.fetch("BOX_VERSION")
+  config.vm.box_check_update = false
+  config.vm.hostname = "aic-lab"
+  config.vm.boot_timeout = 600
+
+  # The default share would publish this directory at /vagrant. The guest paths
+  # used by lab-test are /vagrant/lab and /vagrant/bin.
+  config.vm.synced_folder ".", "/vagrant", disabled: true
+  config.vm.synced_folder ".", "/vagrant/lab", type: "rsync",
+    rsync__exclude: [".vagrant/"]
+  config.vm.synced_folder "../bin", "/vagrant/bin", type: "rsync"
+
+  config.vm.provider :libvirt do |libvirt|
+    libvirt.cpus = 2
+    libvirt.memory = 4096
+    libvirt.storage :file, :size => "20G", :type => "qcow2", :bus => "virtio"
+  end
+
+  config.vm.provision "shell", path: "provision.sh"
+end
