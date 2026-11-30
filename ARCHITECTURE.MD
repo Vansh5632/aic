@@ -508,19 +508,19 @@ After the ADR-0007 backup restore, a new installation epoch fences prior workers
 | Stale session or delayed result | The report is rejected using session epoch, attempt identity, and runtime generation. |
 | Ambiguous Docker, systemd, filesystem, firewall, or gateway operation | Inspect identity and expected generation, then resume or block. Do not retry creation or deletion blindly, and do not substitute an empty resource. |
 
-`STOPPED`, `CANCELED`, and `SUCCEEDED` are reported only with supporting observation. While recovery evidence is still being gathered, the attempt stays under investigation. Terminal `LOST` is used once that investigation is exhausted. A healthy sidecar connection does not mean the workload container or the project process is healthy. Those conditions are observed separately.
+`STOPPED`, `CANCELED`, and `SUCCEEDED` are reported only with supporting observation. While recovery evidence is still being gathered, the attempt stays under investigation. Reconciliation status is not a job state. Terminal `LOST` requires the four conditions in ADR-0011: the execution is absent or its runtime is retired, that attempt cannot start later, no trustworthy terminal outcome remains, and every applicable evidence source has been inspected or is irrecoverable. A recovery deadline, a daemon restart, a missing heartbeat, a temporary communication failure, or a host reboot does not by itself establish `LOST`. The managed-job slot stays reserved until a terminal outcome is committed. A `LOST` job is not rerun. A healthy sidecar connection does not mean the workload container or the project process is healthy. Those conditions are observed separately.
 
 ## Shutdown
 
 Environment stop persists desired state `STOPPED` and closes admission for new managed jobs. ADR-0008 also closes service admission and revokes or drains exposures before a conflicting generation can reuse an endpoint. Emergency revocation denies traffic immediately. Planned retirement drains within an explicit deadline that has not been accepted as a default. Quarantine is applied when the policy requires it.
 
-The active managed job is then canceled gracefully under ADR-0002 and ADR-0006. The workload container and the sidecar are stopped only after termination has been observed or the cancellation has been escalated to a forced stop. A cancellation request is recorded as a request. The terminal outcome is the observed result: completion that races the request can be `SUCCEEDED` or `FAILED`, and `CANCELED` is recorded when cancellation itself is what the evidence shows. The grace period before forced termination is configurable. No duration is accepted yet. ADR-0002's proposed timeout defaults remain unaccepted. This exposure and fencing order is a proposed refinement of physical retirement. It is not an approved replacement of the ADR-0002 procedure.
+The active managed job is then canceled gracefully under ADR-0002 and ADR-0006. The workload container and the sidecar are stopped only after termination has been observed or the cancellation has been escalated to a forced stop. Termination intent is recorded before the external effect. Cancellation and timeout share that mechanism and store the reason separately. The first committed reason wins. The terminal outcome is the observed result: natural completion that races the request is `SUCCEEDED` or `FAILED` when the evidence supports it, `CANCELED` is recorded when cancellation caused the termination or prevented launch and that fact is verified, and `TIMED_OUT` is recorded when the timeout caused the termination and that fact is verified. A delivered signal or an exit code alone does not establish that cause. The grace period before forced termination is configurable. No duration is accepted yet. ADR-0002's proposed timeout defaults remain unaccepted. ADR-0011 records the state outcome and the desired-state priority. This exposure and fencing order is a proposed refinement of physical retirement. It is not an approved replacement of the ADR-0002 procedure.
 
 Stop, recreate, and delete leave every `StorageResource` in place. Active storage bindings, network bindings, alias reservations, subnet allocations, and listener reservations can remain while the environment is stopped. Releasing a binding waits until the affected runtime is detached and that detachment is verified. A stopped container that could restart with the old writable mount or the old network attachment is not proof that the writer or the member is gone. Transient CPU, memory, PID, supervisor, and attachment commitments are released only after the relevant scope is verified gone. Ephemeral disk stays charged until its backend object is gone.
 
 ## Lifecycle vocabulary
 
-These names are a shared proposal so the documents use one vocabulary. Environment and job transitions, timeouts, and acceptance tests are still open. Subsystem names below come from ADR-0007 and ADR-0008. They do not complete the environment and job transition tables, and they do not mean the gates have been run.
+Environment and job state names, and the transitions, journal states, idempotency scopes, `LOST` conditions, and database constraints recorded in ADR-0011, are the M2 contract. An unlisted state and event is rejected. The final-review cases in that ADR are unspecified. Grace-period durations are not accepted. Subsystem names below come from ADR-0007 and ADR-0008. They do not extend the environment and job tables, and they do not mean the gates have been run.
 
 Environment desired state: `RUNNING`, `STOPPED`, `DELETED`.
 
@@ -528,7 +528,7 @@ Environment observed state: `ABSENT`, `CREATING`, `STARTING`, `RUNNING`, `STOPPI
 
 Job state: `PENDING`, `STARTING`, `RUNNING`, `CANCELING`, `SUCCEEDED`, `FAILED`, `CANCELED`, `TIMED_OUT`, `LOST`.
 
-`CANCELING` means cancellation was requested and the terminal outcome is not yet established. During normal operation a terminal job result is written once.
+`CANCELING` means a termination request is in progress and the terminal outcome is not yet established. The stored reason distinguishes user cancellation from timeout. During normal operation a terminal job result is written once. Reconciliation status is not a job state.
 
 Storage records use the ADR-0007 vocabulary. A binding moves from `ACTIVE` to `REVOKING`, and to `REMOVED` only after `DETACHED_VERIFIED`. A resource is `READY` only after publication checks succeed. Deletion begins at `DELETE_REQUESTED` and retains a tombstone after the verified purge. `UNKNOWN` mount access and a recovery-required outcome block conflicting writers and deletion.
 
@@ -655,7 +655,8 @@ None of the Docker Attach, `userns-remap`, mount-isolation, sync, crash, backup,
 - Supervisor-initiated authenticated reverse gRPC to the assigned worker, on a platform-owned control network.
 - Privileged runtime operations only through the worker/broker, with no unrestricted runtime socket on the sidecar, the launcher, the gateway, or the workload.
 - A restricted workload-side launcher as PID 1, controlled by a broker-owned Docker Attach session. This is direction from ADR-0006. Its verification gates have not been passed.
-- Jobs as child records, with one active managed job per environment in V1. The job inherits the environment envelope and does not take a second allocation.
+- Jobs as child records, with one managed-job slot per environment in V1. The slot includes a pending job and a job held for unresolved recovery. There is no job queue. The job inherits the environment envelope and does not take a second allocation.
+- Environment and job lifecycle, crash recovery, the operation journal, idempotency scope, and the database constraints, as recorded in ADR-0011. The final-review cases in that ADR are open. No qualification run is recorded.
 - Graceful cancellation of that job before the environment runtime grouping is stopped, with exposure draining and physical fencing from ADR-0008 around that procedure.
 - Attempt identity, observed outcomes, crash recovery, and protection against blind duplicate execution.
 - Workload processes confined to verified bindings of the same project's resources, without supervisor credentials or other environments.
@@ -672,25 +673,26 @@ None of the Docker Attach, `userns-remap`, mount-isolation, sync, crash, backup,
 - Default-deny policy for managed paths, covering host input, output, and forward, plus the bridge, with Docker left in charge of its own NAT and filtering.
 - Hybrid cgroups v2: systemd-managed parent slices, Docker-managed runtime limits, mandatory finite CPU, memory, and PID ceilings, and separate bounded infrastructure pools.
 - Single-host transactional admission with full memory and PID reservations, bounded CPU-limit overcommit, project-aware FIFO, pressure gating, and backpressure.
+- Go for orchestration and infrastructure programs, and Rust for `aic-launcher`. This is proposed in ADR-0009. M0 already used that selection.
+- Launcher protocol v1: the frame layout, `HELLO`, `LAUNCH`, `INSPECT`, `CANCEL`, shutdown, session epochs, and error codes. This is proposed in ADR-0010. ADR-0006 gates 1 through 9 passed on the lab VM; the record is `docs/qualification/m1-2026-11-27.md`. The two gate 5 windows that need the execution journal were not run.
 
 **Open, and not part of a closed decision**
 
-- Concrete broker and launcher message schema, error codes, log retention, heartbeat timing, and reconnect backoff. The launch direction itself is ADR-0006.
+- Log retention, heartbeat timing, and reconnect backoff for the launcher channel. The message schema itself is ADR-0010.
 - Per-job cgroups and any guarantee that every descendant process can be canceled.
-- Sidecar and workload startup order, the liveness policy after sidecar failure, and how durable the execution journal is.
+- Sidecar and workload startup order, and the liveness policy after sidecar failure. The execution journal's location and intent-before-effect order are ADR-0011. Crash durability of that store is not a passed test.
 - Terminal session reconnect behavior.
 - Docker Engine, `userns-remap`, bind-mount, firewall-backend, cgroup, and Attach compatibility on the supported host. Failure of a critical gate reopens the affected mechanism. It does not silently drop the ownership, isolation, or admission invariants.
 - Whether the ADR-0008 hierarchy wording supersedes the runtime-managed cgroup sentences in ADR-0005 and ADR-0006. The stricter hierarchy is the direction documented here. Supersession is not approved.
 - Whether ADR-0008's exposure and fencing steps are recorded as an approved addition to the ADR-0002 procedure. They are documented as a proposed refinement. The ADR-0002 procedure and its unaccepted timeouts remain.
 - Backup archive format, encryption details, and recovery-time or recovery-point objectives.
 - A selective restore protocol that would replace an existing resource identity. Selective import currently assigns new IDs.
-- Go as the implementation language. It was an early suggestion and is not selected.
 - Multi-node worker failover, a second container runtime, and any claim of safe execution for deliberately hostile code.
 - Numerical defaults in ADR-0008, including subnet prefix length, port pool, drain deadline, CPU overcommit factor, scheduler aging triggers, and pressure thresholds.
 - Stronger gateway identity than verified address grants when Docker reuses an address unexpectedly. If that guarantee is required and not demonstrated, the affected exposure is blocked or the contract is narrowed.
 - Which firewall backend passes qualification. iptables-nft plus platform nftables is the candidate. It is not a passed result.
 - Whether filesystem project quotas, optional I/O limits, swap allowances, and bandwidth shaping pass qualification.
-- How submitting a job to a stopped environment interacts with the admission queue. FR-15 remains open.
+- The ADR-0011 final implementation contract: event fields, evidence predicates, complete rejection matrices, exact schema and triggers, fingerprint byte encoding, conditional-update predicates, journal-attempt identity and safe-retry authorization, and recovery-source exhaustion. The named open cases are `PENDING` cancellation or timeout before prevention is verified, launch failure discovered while `CANCELING`, a delayed process-start while `CANCELING`, journal withdrawal after execution authorization, the precise evidence-based environment transitions, and job submission while desired state is `RUNNING` and observed state is `STOPPED`, `CREATING`, `STARTING`, or `ERROR`.
 
 **Deferred**
 
@@ -715,3 +717,6 @@ None of the Docker Attach, `userns-remap`, mount-isolation, sync, crash, backup,
 - [ADR-0006](docs/adr/0006-secure-job-launching-and-process-control.md) — restricted launcher and Docker Attach. Verification gates have not been passed.
 - [ADR-0007](docs/adr/0007-storage-persistence-and-consistency.md) — storage ownership, bindings, mount security, and durability limits. Verification gates have not been passed.
 - [ADR-0008](docs/adr/0008-networking-service-exposure-and-resource-management.md) — networks, exposure, firewall, cgroups, and admission. Proposed for acceptance. Verification gates have not been passed.
+- [ADR-0009](docs/adr/0009-implementation-languages.md) — Go for orchestration and Rust for `aic-launcher`. Proposed.
+- [ADR-0010](docs/adr/0010-launcher-protocol-v1.md) — launcher protocol v1. Proposed. The two gate 5 windows that need the execution journal were not run.
+- [ADR-0011](docs/adr/0011-lifecycle-journal-and-crash-recovery.md) — environment and job lifecycle, admission, crash recovery, the operation journal, idempotency, and database constraints. Accepted for the paths it records. The final-review section blocks M2 implementation. No qualification run is recorded.

@@ -35,9 +35,9 @@ grep -q 'Enforcement: ON' <<<"$quota" || fail "project quota enforcement is off"
 
 [[ -x "$bin/aic-launcher" ]] || fail "missing $bin/aic-launcher"
 alpine_out="$(docker run --rm --entrypoint /aic-launcher \
-  -v "$bin/aic-launcher:/aic-launcher:ro" alpine)"
+  -v "$bin/aic-launcher:/aic-launcher:ro" alpine --version)"
 distroless_out="$(docker run --rm --entrypoint /aic-launcher \
-  -v "$bin/aic-launcher:/aic-launcher:ro" gcr.io/distroless/static)"
+  -v "$bin/aic-launcher:/aic-launcher:ro" gcr.io/distroless/static --version)"
 [[ "$alpine_out" == aic-launcher\ * ]] || fail "alpine launcher output: ${alpine_out}"
 [[ "$alpine_out" == "$distroless_out" ]] || fail "distroless launcher output: ${distroless_out}"
 

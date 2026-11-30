@@ -36,7 +36,7 @@ This journal is built once in M2 and used by every later milestone.
 
 Fixed by existing ADRs: Docker as the runtime, SQLite WAL with `synchronous=FULL` and foreign keys on every connection, gRPC with Protocol Buffers for the sidecar stream, Docker Attach for the launcher channel, cgroups v2 with systemd parent slices, Netfilter through iptables-nft plus platform nftables tables, and host-managed directories with restricted bind mounts.
 
-Selected in this roadmap: Go for orchestration and infrastructure, and Rust for the restricted launcher. This selection is not yet recorded in an ADR. `ARCHITECTURE.MD` still lists the language as open.
+Selected in this roadmap, and proposed in ADR-0009: Go for orchestration and infrastructure, and Rust for the restricted launcher. ADR-0009 is proposed. It is not yet accepted.
 
 ### Why Rust for the launcher
 
@@ -123,12 +123,15 @@ Exit rule for every milestone: gate tests pass on the pinned lab VM and the resu
 
 **Goal:** run the ADR-0006 gates before anything depends on Docker Attach. If a security, reconnection, or correctness gate fails, reopen ADR-0006 with the evidence.
 
-**Prerequisite decision:** the first version of the launcher message schema (`HELLO`, `LAUNCH`, `INSPECT`, `CANCEL`, shutdown coordination) and the frame format.
+**Prerequisite decision:** the launcher message schema and frame format, proposed in ADR-0010. Language selection is proposed in ADR-0009. Both ADRs are proposed, not accepted.
 
 **Build:**
 - Rust `aic-launcher`: PID 1 reaping, one active job slot, attempt deduplication, separate process group per job, pidfd tracking, `SIGTERM` then `SIGKILL` escalation, job output written to a bounded log file instead of the control stream.
-- Go `internal/launcherclient`: create a container with the launcher as entrypoint (`OpenStdin=true`, `StdinOnce=false`, `Tty=false`), attach, demultiplex Docker frames, decode launcher frames, and hold a broker session epoch.
+- Go `internal/broker`: create the container, attach, demultiplex Docker frames, inspect, and remove. This is the only package that opens the Docker client.
+- Go `internal/launcherclient`: decode launcher frames and hold the session epoch. It sees an `io.Reader` and an `io.Writer`, not the Docker client.
 - A small Go driver command used only by the spike tests.
+
+The lab run on 2026-11-27 recorded gates 1 through 9 as pass. The two gate 5 windows that need the execution journal were not run. The record is `docs/qualification/m1-2026-11-27.md`. It names a dirty worktree at 5ee8935, so this milestone is not closed.
 
 **Concepts to learn:** PID 1 duties, process groups and sessions, pidfds, Docker stdio multiplexing, application-level session fencing.
 
@@ -146,26 +149,34 @@ Exit rule for every milestone: gate tests pass on the pinned lab VM and the resu
 
 ### M2 — Metadata store, state machines, and journal
 
-**Goal:** durable desired state and the intent-effect-observe pattern.
+**Goal:** durable desired state, lifecycle rules, operation journaling, and crash-recovery contracts that later milestones reuse. M2 does not execute workload containers or implement physical termination.
 
-**Prerequisite decision:** the environment and job transition tables, including the completion-versus-cancel race. These are open in `REQUIREMENTS.MD` and are written in this milestone.
+**Prerequisite decision:** ADR-0011 records the agreed admission rules, job and environment paths, journal states, idempotency scopes, `LOST` evidence rule, database constraints, and default-deny policy. Its final-review section is still open. That review, including the named unresolved cases, blocks implementation. Do not choose a next state, a retry, or a schema detail the ADR does not record.
 
 **Build:**
 - SQLite setup that sets WAL, `synchronous=FULL`, and `foreign_keys=ON` on every connection and fails startup if a setting did not apply.
-- Tables for workspaces, projects, environments, runtime instances, jobs, attempts, and operations, with composite same-project foreign keys.
-- `internal/lifecycle`: job and environment state machines as pure functions with table-driven tests.
-- `internal/journal`: operation intent records, idempotency keys, fingerprints, and a reconciliation loop interface.
+- Tables for workspaces, projects, environments, runtime instances, jobs, attempts, and operations, with composite same-project foreign keys. Logical environment identity stays separate from runtime identity and generation.
+- `internal/lifecycle`: the ADR-0011 job and environment transitions as pure functions with table-driven tests. Unlisted events are rejected. No `RECOVERING` job state. Reconciliation status stays outside the job lifecycle.
+- One managed-job slot per environment, enforced by the partial unique index on `PENDING`, `STARTING`, `RUNNING`, and `CANCELING`. The slot is released only when a terminal outcome is committed. No job queue.
+- `internal/journal`: operation states `PENDING`, `EXECUTING`, `UNCERTAIN`, `SUCCEEDED`, `FAILED`, and `ABORTED`; scoped idempotency keys; SHA-256 fingerprints; separate attempt records; and a reconciliation interface. External adapters arrive in later milestones.
+- `internal/store`: the SQLite settings, the composite foreign keys, the partial unique index, the idempotency unique key, `CHECK` constraints, and triggers that keep terminal outcomes and session epochs in place.
 
-**Concepts to learn:** why invariants live in the database, idempotency keys, generation fencing, single-assignment terminal outcomes.
+**Concepts to learn:** why invariants live in the database, idempotency keys, generation fencing, single-assignment terminal outcomes, desired state distinct from observed state.
 
 **Check yourself:**
-- `aic workspace create`, `aic project create`, `aic env create` produce records visible in `sqlite3`.
+- `aic workspace create`, `aic project create`, and `aic env create` leave rows that are still present after a daemon restart.
 - Insert a row by hand that links an environment to another project's record. The database rejects it.
-- Reusing an idempotency key with different parameters fails.
-- A unit test where a job exits normally while a cancel is in flight records `SUCCEEDED`, and a later stale report does not change it.
-- `kill -9` a write loop, then `PRAGMA integrity_check` returns `ok`.
+- Concurrent submissions cannot reserve two active job slots.
+- A matching idempotency fingerprint returns the original operation. A different fingerprint for the same scoped key is rejected.
+- Lifecycle tests cover every permitted transition and every prohibited state and event. Duplicate and stale events leave state unchanged. A conflicting event preserves state and starts reconciliation.
+- A unit test where a job exits successfully while a cancel is in progress records `SUCCEEDED`, and a later stale report does not change it.
+- Timeout expiration alone does not record `TIMED_OUT`. An ambiguous launch does not relaunch the attempt.
+- `LOST` is not committed unless all four ADR-0011 conditions hold.
+- A stale session report does not replace a terminal result. A session epoch cannot decrease. A runtime generation cannot be reused.
+- Intent is committed before execution authorization, and `EXECUTING` is committed before a controlled test effect. An `UNCERTAIN` operation is not blindly retried.
+- `kill -9` a write loop, then `PRAGMA integrity_check` returns `ok`, and the committed rows still satisfy the invariants.
 
-**Requirements covered:** FR-01 through FR-03, FR-09, FR-11, FR-22 data model, FR-26 state rules, FR-54 and FR-108 journal shape, FR-61 configuration.
+**Requirements covered:** FR-01 through FR-03, FR-09, FR-11, FR-13, FR-15, FR-22 data model, FR-25, FR-26, FR-27, FR-29, FR-54 and FR-108 journal shape, FR-61 configuration. The behavior record is ADR-0011.
 
 ### M3 — Environments and jobs without the sidecar
 
@@ -292,15 +303,14 @@ Interactive terminal sessions (FR-05) need a design first. Reconnect behavior is
 
 | Item | Blocks | Source |
 | --- | --- | --- |
-| Launcher message schema and frame format | M1 | ADR-0004, ADR-0006 |
-| Environment and job transition tables | M2 | `REQUIREMENTS.MD` unresolved list |
+| ADR-0011 final review: event fields, evidence predicates, rejection matrices, exact schema, fingerprint encoding, retry authorization, and the six named open cases | M2 implementation | ADR-0011 |
 | Grace periods (experimental values, configurable) | M3 | ADR-0002 |
 | Sidecar responsibilities relative to the launcher | M4 | ADR-0005, ADR-0006 |
 | Certificate issuance and rotation | M4 | ADR-0004 |
 | Terminal session model and reconnect | After M4 | `ARCHITECTURE.MD` |
 | Firewall backend qualification | M7 | FR-89 |
 | Numerical defaults in ADR-0008 | M6 to M8 | FR-72, FR-85, FR-91, FR-101, FR-105 |
-| Language selection recorded as an ADR | Before M1 | `ARCHITECTURE.MD` open list |
+| Log retention, heartbeat timing, and reconnect backoff | After M1 | ADR-0010 |
 
 ## Scope note
 

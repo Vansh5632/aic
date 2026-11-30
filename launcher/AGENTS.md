@@ -4,6 +4,10 @@
 
 The binary stays a static `x86_64-unknown-linux-musl` build. The code stays synchronous and uses no async runtime. It does not link the Docker client, and it does not receive supervisor credentials or the runtime administrative socket.
 
-When the launcher protocol exists, `proto/launcher/v1` is its only schema, shared with the Go broker. System calls go through `rustix` once process control is implemented.
+The protocol is proposed in ADR-0010. `proto/launcher/v1` is its only schema, shared with the Go broker. Generated Rust types come from `prost` via `build.rs`. System calls go through `rustix`. `libc` is used only where `rustix` has no wrapper.
 
-`src/main.rs` currently prints the crate version. Process supervision waits until the M1 launcher message schema is a design decision. That schema is still open in `ARCHITECTURE.MD` and blocks M1 in `docs/implementation-roadmap.md`.
+The launcher remembers the active attempt and the last terminal attempt for the life of the process. A repeated `attempt_id` must not spawn again. Job output goes to the bounded log file under `/run/aic-launcher/`. It does not ride the control stream.
+
+Failpoints compile only with the `failpoints` cargo feature. The default release binary does not include them.
+
+ADR-0006 gates 1 through 9 passed on the lab VM. The record is `docs/qualification/m1-2026-11-27.md`. The two gate 5 windows that need the execution journal were not run. ADR-0010 stays proposed.

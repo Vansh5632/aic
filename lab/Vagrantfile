@@ -21,6 +21,7 @@ Vagrant.configure("2") do |config|
   config.vm.synced_folder ".", "/vagrant/lab", type: "rsync",
     rsync__exclude: [".vagrant/"]
   config.vm.synced_folder "../bin", "/vagrant/bin", type: "rsync"
+  config.vm.synced_folder "../test/qualification", "/vagrant/test/qualification", type: "rsync"
 
   config.vm.provider :libvirt do |libvirt|
     libvirt.cpus = 2

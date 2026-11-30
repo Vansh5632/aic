@@ -4,7 +4,7 @@
 
 AIC is a single-host Linux platform. Project-owned durable data stays separate from replaceable execution environments. A job is one tracked, bounded command inside an environment.
 
-The repository has an M0 skeleton that builds: `aicd` and `aic` exchange a version call over a Unix socket, and `aic-launcher` is a static binary that prints its version. Milestones M0 through M9 are build stages in `docs/implementation-roadmap.md`. No qualification run is recorded under `docs/qualification/`. Finish the rest of M0 before later milestones. Start M1 only after the launcher message schema exists as a design decision.
+The repository has an M0 skeleton that builds: `aicd` and `aic` exchange a version call over a Unix socket, and `aic-launcher` is a static binary. An M0 qualification run is recorded under `docs/qualification/`. Milestones M0 through M9 are build stages in `docs/implementation-roadmap.md`. M1 implements the launcher protocol proposed in ADR-0010. ADR-0006 gates 1 through 9 were run on the lab VM and recorded in `docs/qualification/m1-2026-11-27.md`. The two gate 5 windows that need the execution journal were not run. The record names a dirty worktree at 5ee8935, so the milestone is not closed.
 
 ## Which document wins
 
@@ -16,14 +16,16 @@ The repository has an M0 skeleton that builds: `aicd` and `aic` exchange a versi
 
 When the roadmap and an ADR disagree, the ADR and the requirements win for behavior. The roadmap may still decide file layout and milestone order. Stop and ask when a change would require picking an open decision. Leave the conflict unresolved in code.
 
-The roadmap uses Go for orchestration and Rust for `aic-launcher`. `ARCHITECTURE.MD` still lists Go as unselected, and the roadmap says language selection needs an ADR before M1. M0 may keep those languages. Write that ADR only when the task asks for it. Until that ADR exists, describe the languages as the working M0 selection.
+Go for orchestration and Rust for `aic-launcher` are proposed in ADR-0009. Describe them as the proposed selection. ADR-0009 is not yet accepted.
+
+ADR-0011 is accepted for the environment and job paths, admission rules, crash recovery, journal lifecycle, idempotency scope, and database constraints it records. Its final-review section is open. An unlisted transition is rejected. A case in that review has no chosen next state.
 
 ## Read before editing
 
 - `PROJECT_VISION.MD` — purpose and deferred product scope
 - `ARCHITECTURE.MD` — model, authority boundaries, non-guarantees, open decisions
 - `REQUIREMENTS.MD` — FR-01 through FR-111
-- `docs/adr/0001-environments-and-jobs.md` through `docs/adr/0008-networking-service-exposure-and-resource-management.md`
+- `docs/adr/0001-environments-and-jobs.md` through `docs/adr/0011-lifecycle-journal-and-crash-recovery.md`
 - `docs/implementation-roadmap.md` — M0 through M9, the journal pattern, and the directory layout
 
 ## Repository shape
@@ -87,16 +89,16 @@ Reject a change that breaks any of these. The requirement text in `REQUIREMENTS.
 - **FR-45, FR-47.** `MountInstance` is what a runtime generation was observed to have. Desired bindings are not that observation. `UNKNOWN` counts as a potential writer.
 - **FR-23.** Supervisor credentials and control state stay in that environment's sidecar. The workload does not receive them by mount, environment variable, log, or any other platform path.
 - **FR-22.** One authoritative control session per runtime. A stale session epoch does not change job or environment state.
-- **FR-13, FR-14.** At most one managed job runs in an environment. The job inherits that environment's mounts, network, and budget. It does not get its own container, cgroup, or second allocation.
+- **FR-13, FR-14.** One managed-job slot per environment, including a pending job and a job held for unresolved recovery. There is no V1 queue. The job inherits that environment's mounts, network, and budget. It does not get its own container, cgroup, or second allocation.
 - **FR-25.** The same attempt does not start a second process. When the platform cannot tell whether the attempt ran, the command stays unrepeated.
-- **FR-26.** `CANCELED` is recorded only after termination is observed.
+- **FR-26.** `CANCELED` is recorded only after verified cancellation-induced termination or verified prevention of launch. A natural completion supported by evidence stays `SUCCEEDED` or `FAILED`. `TIMED_OUT` requires verified timeout-induced termination or verified prevention. Timeout expiration alone does not establish `TIMED_OUT`. An unlisted job event is rejected.
 - **FR-28, FR-29.** Sidecar exit does not by itself stop the workload. Loss of the control connection does not by itself fail a job that is still running, and it does not authorize a new attempt.
 
 ## Claims to leave unwritten
 
 - **FR-32.** V1 is owner-operated isolation. It is not a sandbox for deliberately hostile code, and it is not multi-tenant or kernel-level isolation.
 - **FR-18, FR-31.** Live process memory and undeclared container writable-layer data are outside the durability guarantee.
-- Every verification gate in ADR-0006, ADR-0007, and ADR-0008 is unrun until a file under `docs/qualification/` records that run. `userns-remap`, iptables-nft, the cgroup hierarchy, Docker Attach, backup, and restore stay in that set.
+- A verification gate in ADR-0006, ADR-0007, or ADR-0008 is unrun until a file under `docs/qualification/` records that run. ADR-0006 gates 1 through 9 are recorded in `docs/qualification/m1-2026-11-27.md`. `userns-remap`, iptables-nft, the cgroup hierarchy, backup, and restore stay unrun. The two gate 5 windows that need the execution journal were not run.
 - Numerical defaults in ADR-0008 (subnet prefix length, port pool, drain deadline, CPU overcommit, scheduler aging, pressure thresholds) stay experimental hypotheses.
 - Timeout defaults in ADR-0002 are not accepted.
 
@@ -106,13 +108,12 @@ The full list is "Open, and not part of a closed decision" in `ARCHITECTURE.MD` 
 
 | Item | Blocks |
 | --- | --- |
-| Launcher message schema and frame format | M1 |
-| Environment and job transition tables | M2 |
+| ADR-0011 final review (event contract, evidence predicates, exact schema, fingerprint encoding, safe-retry rule, and the named open cases) | M2 implementation |
 | Grace periods | M3 |
 | Certificate issuance and rotation, and sidecar responsibilities relative to the launcher | M4 |
 | Firewall backend qualification | M7 |
 | Numerical defaults in ADR-0008 | M6 through M8 |
-| Language selection recorded as an ADR | Before M1 |
+| Log retention, heartbeat timing, and reconnect backoff | After M1 |
 
 When a task needs one of these, write the design note or ask. Do not invent the schema, the timeout, or the constant in an implementation change.
 
@@ -120,7 +121,7 @@ When a task needs one of these, write the design note or ask. Do not invent the 
 
 A behavior change updates the requirement and the ADR in the same change as the code. A new decision becomes the next ADR. Edit an accepted ADR to match code only when the task asks for that design change.
 
-Supersession is explicit. ADR-0003's in-container placement is already superseded. ADR-0008's cgroup wording has not superseded the runtime-managed cgroup sentences in ADR-0005 and ADR-0006. ADR-0008's exposure and fencing steps are a proposed refinement of ADR-0002, not an approved replacement. ADR-0002's procedure and its unaccepted timeouts remain.
+Supersession is explicit. ADR-0003's in-container placement is already superseded. ADR-0011 supersedes ADR-0003's Phase 1.2 lifecycle authority for the paths it records, and it supersedes ADR-0002's rejection of a conflicting environment start, stop, or delete while a mutation is active. ADR-0002's shutdown order and its unaccepted timeouts remain. ADR-0008's cgroup wording has not superseded the runtime-managed cgroup sentences in ADR-0005 and ADR-0006. ADR-0008's exposure and fencing steps are a proposed refinement of ADR-0002, not an approved replacement.
 
 ## Evidence
 
@@ -148,9 +149,9 @@ Each package changes for one reason:
 
 | Package or program | Reason it changes |
 | --- | --- |
-| `internal/lifecycle` | Environment and job transition rules |
-| `internal/journal` | The intent, observe, and reconcile sequence |
-| `internal/store` | SQLite connection, migrations, and sqlc queries |
+| `internal/lifecycle` | Pure environment and job transitions, event classification, and default-deny |
+| `internal/journal` | Operation lifecycle, idempotency policy, attempt records, and reconciliation |
+| `internal/store` | SQLite connection, migrations, constraints, and sqlc queries |
 | `internal/broker` | Docker create, inspect, attach, and remove |
 | `internal/storage` | Backends, bindings, and mount plans |
 | `internal/network` | Networks, addresses, aliases, and firewall policy text |

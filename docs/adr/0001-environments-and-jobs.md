@@ -46,3 +46,5 @@ Choose **Option 3**.
 ADR-0007 records the accepted storage contract behind the deletion rule above. A project owns each `StorageResource`. An environment holds access only through an explicit `StorageBinding`. Environment deletion releases that binding after verified runtime detachment and does not delete the resource. This ADR's entity decision is unchanged.
 
 ADR-0008 records the network and resource envelope a job inherits. Inheritance means the environment's authorized network membership and the resource budget already admitted for that runtime. A managed job does not receive a second capacity allocation, its own network, or a per-job cgroup. Per-job network, storage, and cgroup ownership stay deferred. This entity decision is unchanged.
+
+ADR-0011 records the M2 lifecycle, admission, crash-recovery, journal, idempotency, and database contract. For the paths it records, it closes the follow-ups above on exact job transitions, submission to a stopped environment, stop and delete interaction with an active job, and `LOST` classification. Log retention stays open. The final-review cases in ADR-0011 stay open. This ADR's entity decision is unchanged.

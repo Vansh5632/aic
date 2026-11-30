@@ -23,7 +23,7 @@ test: $(LAUNCHER)
 	cargo test
 	file $(LAUNCHER) | grep -E -q 'statically linked|static-pie linked'
 
-$(LAUNCHER): launcher/src/main.rs launcher/Cargo.toml Cargo.toml .cargo/config.toml
+$(LAUNCHER): $(wildcard launcher/src/*.rs) launcher/build.rs launcher/Cargo.toml proto/launcher/v1/launcher.proto Cargo.toml Cargo.lock .cargo/config.toml
 	cargo build --release --target x86_64-unknown-linux-musl
 
 lab-up:

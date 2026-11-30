@@ -1,0 +1,155 @@
+syntax = "proto3";
+
+package launcher.v1;
+
+option go_package = "github.com/vansh5632/aic/gen/go/launcher/v1;launcherv1";
+
+// ErrorCode is the failure a launcher frame reports. The frame is not executed.
+enum ErrorCode {
+  ERROR_CODE_UNSPECIFIED = 0;
+  ERROR_CODE_STALE_SESSION = 1;
+  ERROR_CODE_SLOT_BUSY = 2;
+  ERROR_CODE_ADMISSION_CLOSED = 3;
+  ERROR_CODE_UNKNOWN_ATTEMPT = 4;
+  ERROR_CODE_BAD_FRAME = 5;
+  ERROR_CODE_UNSUPPORTED_VERSION = 6;
+  ERROR_CODE_INVALID_REQUEST = 7;
+}
+
+// AttemptPhase is an observation. It is not a job state.
+enum AttemptPhase {
+  ATTEMPT_PHASE_UNSPECIFIED = 0;
+  ATTEMPT_PHASE_ACCEPTED = 1;
+  ATTEMPT_PHASE_RUNNING = 2;
+  ATTEMPT_PHASE_START_FAILED = 3;
+  ATTEMPT_PHASE_EXITED = 4;
+}
+
+// EnvVar is one entry in the child's complete environment.
+message EnvVar {
+  string key = 1;
+  string value = 2;
+}
+
+// Hello installs or reaffirms a broker session epoch.
+message Hello {
+  uint32 protocol_version = 1;
+}
+
+// Launch asks the launcher to reserve the single slot and start one attempt.
+message Launch {
+  string environment_id = 1;
+  uint64 runtime_generation = 2;
+  string job_id = 3;
+  string attempt_id = 4;
+  repeated string argv = 5;
+  repeated EnvVar env = 6;
+  string working_directory = 7;
+  uint32 uid = 8;
+  uint32 gid = 9;
+  uint64 log_max_bytes = 10;
+}
+
+// Inspect reads the attempt the launcher still remembers.
+message Inspect {
+  string attempt_id = 1;
+}
+
+// Cancel signals the attempt's process group.
+message Cancel {
+  string attempt_id = 1;
+  uint64 grace_ms = 2;
+}
+
+// Shutdown closes admission of new launches.
+message Shutdown {}
+
+// ClientFrame is one length-prefixed message from the broker to the launcher.
+message ClientFrame {
+  uint64 session_epoch = 1;
+  string request_id = 2;
+  oneof body {
+    Hello hello = 10;
+    Launch launch = 11;
+    Inspect inspect = 12;
+    Cancel cancel = 13;
+    Shutdown shutdown = 14;
+  }
+}
+
+// AttemptObservation is the launcher's evidence for one attempt.
+message AttemptObservation {
+  string attempt_id = 1;
+  string environment_id = 2;
+  uint64 runtime_generation = 3;
+  string job_id = 4;
+  AttemptPhase phase = 5;
+  bool group_empty = 6;
+  repeated int32 escaped_pids = 7;
+  uint64 log_bytes_written = 8;
+  uint64 log_bytes_dropped = 9;
+  uint64 events_dropped = 10;
+  string start_error = 13;
+  oneof exit {
+    int32 exit_code = 11;
+    int32 term_signal = 12;
+  }
+}
+
+// HelloReply reports the epoch installed by a Hello.
+message HelloReply {
+  uint32 protocol_version = 1;
+  uint64 previous_epoch = 2;
+  uint64 current_epoch = 3;
+}
+
+// LaunchReply reports whether this request spawned a process.
+message LaunchReply {
+  bool duplicate = 1;
+  AttemptObservation observation = 2;
+}
+
+// InspectReply is the authoritative attempt record.
+message InspectReply {
+  bool present = 1;
+  AttemptObservation observation = 2;
+}
+
+// CancelReply confirms the observation after signaling, not a job state.
+message CancelReply {
+  AttemptObservation observation = 1;
+}
+
+// ShutdownReply reports admission and whether the slot is empty.
+message ShutdownReply {
+  bool admission_closed = 1;
+  bool slot_empty = 2;
+  repeated int32 escaped_pids = 3;
+}
+
+// AttemptEvent is a queued observation. Delivery is not durable.
+message AttemptEvent {
+  AttemptObservation observation = 1;
+}
+
+// Error is a rejected frame or command.
+message Error {
+  ErrorCode code = 1;
+  string message = 2;
+}
+
+// LauncherFrame is one length-prefixed message from the launcher to the broker.
+message LauncherFrame {
+  string launcher_instance_id = 1;
+  uint64 session_epoch = 2;
+  string request_id = 3;
+  oneof body {
+    HelloReply hello_reply = 10;
+    LaunchReply launch_reply = 11;
+    InspectReply inspect_reply = 12;
+    CancelReply cancel_reply = 13;
+    ShutdownReply shutdown_reply = 14;
+    AttemptEvent attempt_event = 15;
+    Error error = 16;
+  }
+}

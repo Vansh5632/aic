@@ -3,3 +3,15 @@ name = "aic-launcher"
 version = "0.1.0"
 edition = "2021"
 publish = false
+
+[dependencies]
+libc = "0.2.191"
+prost = "0.14"
+rustix = { version = "0.38", features = ["fs", "mm", "net", "process", "rand", "stdio", "thread", "time", "pipe", "event"] }
+
+[build-dependencies]
+prost-build = "0.14"
+protox = "0.10.0"
+
+[features]
+failpoints = []
