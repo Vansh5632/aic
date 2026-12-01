@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -11,18 +12,23 @@ import (
 	"path/filepath"
 	"syscall"
 
+	"github.com/vansh5632/aic/internal/admission"
 	"github.com/vansh5632/aic/internal/api"
+	"github.com/vansh5632/aic/internal/buildinfo"
+	"github.com/vansh5632/aic/internal/store"
 )
 
 func main() {
 	socketPath := flag.String("socket", "/run/aic/aicd.sock", "Unix socket to listen on")
+	dbPath := flag.String("db", "/var/lib/aic/aic.db", "SQLite database path")
+	migrationsDir := flag.String("migrations", "migrations", "Directory of SQL migrations")
 	flag.Parse()
-	if err := run(*socketPath); err != nil {
+	if err := run(*socketPath, *dbPath, *migrationsDir); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func run(socketPath string) error {
+func run(socketPath, dbPath, migrationsDir string) error {
 	if socketPath == "" {
 		return errors.New("socket path is empty")
 	}
@@ -39,7 +45,22 @@ func run(socketPath string) error {
 		return fmt.Errorf("chmod socket: %w", err)
 	}
 
-	srv := api.NewGRPCServer()
+	if err := os.MkdirAll(filepath.Dir(dbPath), 0o750); err != nil {
+		_ = lis.Close()
+		return fmt.Errorf("create database directory: %w", err)
+	}
+	db, err := store.Open(dbPath, migrationsDir)
+	if err != nil {
+		_ = lis.Close()
+		return err
+	}
+	defer db.Close()
+	catalog := admission.New(db)
+	if err := catalog.ReconcileIncomplete(context.Background()); err != nil {
+		_ = lis.Close()
+		return err
+	}
+	srv := api.NewGRPCServer(api.BuildInfo{Version: buildinfo.Version, Commit: buildinfo.Commit}, catalog)
 	log.Printf("listening on %s", socketPath)
 	errCh := make(chan error, 1)
 	go func() {

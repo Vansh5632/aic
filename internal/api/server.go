@@ -4,26 +4,36 @@ import (
 	"context"
 
 	apiv1 "github.com/vansh5632/aic/gen/go/api/v1"
-	"github.com/vansh5632/aic/internal/buildinfo"
+	"github.com/vansh5632/aic/internal/admission"
 	"google.golang.org/grpc"
 )
+
+// BuildInfo is the daemon identity stamped at link time.
+type BuildInfo struct {
+	Version string
+	Commit  string
+}
 
 // Server implements the host control API.
 type Server struct {
 	apiv1.UnimplementedAicServiceServer
+	info BuildInfo
 }
 
 // Version reports the running daemon's build identity.
 func (s *Server) Version(context.Context, *apiv1.VersionRequest) (*apiv1.VersionResponse, error) {
 	return &apiv1.VersionResponse{
-		Version: buildinfo.Version,
-		Commit:  buildinfo.Commit,
+		Version: s.info.Version,
+		Commit:  s.info.Commit,
 	}, nil
 }
 
 // NewGRPCServer returns a server with the control API registered.
-func NewGRPCServer() *grpc.Server {
+func NewGRPCServer(info BuildInfo, catalog *admission.Service) *grpc.Server {
 	srv := grpc.NewServer()
-	apiv1.RegisterAicServiceServer(srv, &Server{})
+	apiv1.RegisterAicServiceServer(srv, &Server{info: info})
+	if catalog != nil {
+		apiv1.RegisterCatalogServiceServer(srv, &Catalog{Admission: catalog})
+	}
 	return srv
 }

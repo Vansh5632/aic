@@ -1,0 +1,137 @@
+-- name: InsertWorkspace :exec
+INSERT INTO workspaces (id, name, created_at) VALUES (?, ?, ?);
+
+-- name: GetWorkspace :one
+SELECT id, name, created_at FROM workspaces WHERE id = ?;
+
+-- name: ListWorkspaces :many
+SELECT id, name, created_at FROM workspaces ORDER BY created_at, id;
+
+-- name: InsertProject :exec
+INSERT INTO projects (id, workspace_id, name, created_at) VALUES (?, ?, ?, ?);
+
+-- name: GetProject :one
+SELECT id, workspace_id, name, created_at FROM projects WHERE id = ?;
+
+-- name: ListProjectsByWorkspace :many
+SELECT id, workspace_id, name, created_at FROM projects
+WHERE workspace_id = ? ORDER BY created_at, id;
+
+-- name: InsertEnvironment :exec
+INSERT INTO environments (
+  id, project_id, workspace_id, name, desired_state, desired_revision, observed_state, created_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+
+-- name: GetEnvironment :one
+SELECT id, project_id, workspace_id, name, desired_state, desired_revision, observed_state, created_at
+FROM environments WHERE id = ?;
+
+-- name: ListEnvironmentsByProject :many
+SELECT id, project_id, workspace_id, name, desired_state, desired_revision, observed_state, created_at
+FROM environments WHERE project_id = ? ORDER BY created_at, id;
+
+-- name: UpdateEnvironmentDesired :execrows
+UPDATE environments
+SET desired_state = ?, desired_revision = desired_revision + 1
+WHERE id = ? AND desired_revision = ? AND desired_state != 'DELETED';
+
+-- name: UpdateEnvironmentObserved :execrows
+UPDATE environments
+SET observed_state = ?
+WHERE id = ?;
+
+-- name: InsertRuntimeInstance :exec
+INSERT INTO runtime_instances (id, environment_id, project_id, generation, created_at)
+VALUES (?, ?, ?, ?, ?);
+
+-- name: GetRuntimeInstance :one
+SELECT id, environment_id, project_id, generation, created_at
+FROM runtime_instances WHERE id = ?;
+
+-- name: MaxRuntimeGeneration :one
+SELECT COALESCE(MAX(generation), 0) FROM runtime_instances WHERE environment_id = ?;
+
+-- name: InsertJob :exec
+INSERT INTO jobs (
+  id, environment_id, project_id, status, termination_reason, exit_code, revision, created_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+
+-- name: GetJob :one
+SELECT id, environment_id, project_id, status, termination_reason, exit_code, revision, created_at, started_at, finished_at
+FROM jobs WHERE id = ?;
+
+-- name: UpdateJobStatus :execrows
+UPDATE jobs
+SET status = ?, termination_reason = ?, exit_code = ?, revision = revision + 1, started_at = ?, finished_at = ?
+WHERE id = ? AND revision = ?;
+
+-- name: InsertAttempt :exec
+INSERT INTO attempts (id, job_id, environment_id, project_id, runtime_generation, process_observed, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?);
+
+-- name: GetAttempt :one
+SELECT id, job_id, environment_id, project_id, runtime_generation, process_observed, created_at
+FROM attempts WHERE id = ?;
+
+-- name: MarkAttemptProcessObserved :exec
+UPDATE attempts SET process_observed = 1 WHERE id = ?;
+
+-- name: InsertSession :exec
+INSERT INTO sessions (runtime_instance_id, epoch, updated_at) VALUES (?, ?, ?);
+
+-- name: GetSession :one
+SELECT runtime_instance_id, epoch, updated_at FROM sessions WHERE runtime_instance_id = ?;
+
+-- name: UpdateSessionEpoch :execrows
+UPDATE sessions SET epoch = ?, updated_at = ? WHERE runtime_instance_id = ?;
+
+-- name: GetOperationByKey :one
+SELECT id, scope_type, scope_id, idempotency_key, fingerprint, payload, state, operation_type, target_id, revision, created_at
+FROM operations
+WHERE scope_type = ? AND scope_id = ? AND idempotency_key = ?;
+
+-- name: InsertOperation :exec
+INSERT INTO operations (
+  id, scope_type, scope_id, idempotency_key, fingerprint, payload, state, operation_type, target_id, revision, created_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+-- name: UpdateOperationState :execrows
+UPDATE operations
+SET state = ?, revision = revision + 1
+WHERE id = ? AND revision = ?;
+
+-- name: ListOperationsByState :many
+SELECT id, scope_type, scope_id, idempotency_key, fingerprint, payload, state, operation_type, target_id, revision, created_at
+FROM operations WHERE state = ? ORDER BY created_at, id;
+
+-- name: InsertOperationAttempt :exec
+INSERT INTO operation_attempts (id, operation_id, attempt_number, started_at)
+VALUES (?, ?, ?, ?);
+
+-- name: FinishOperationAttempt :exec
+UPDATE operation_attempts
+SET finished_at = ?, outcome = ?
+WHERE operation_id = ? AND attempt_number = ?;
+
+-- name: NextOperationAttemptNumber :one
+SELECT COALESCE(MAX(attempt_number), 0) + 1 FROM operation_attempts WHERE operation_id = ?;
+
+-- name: GetOpenOperationAttempt :one
+SELECT id, operation_id, attempt_number, started_at, finished_at, outcome
+FROM operation_attempts
+WHERE operation_id = ? AND finished_at IS NULL
+ORDER BY attempt_number DESC
+LIMIT 1;
+
+-- name: GetOperationAttemptByNumber :one
+SELECT id, operation_id, attempt_number, started_at, finished_at, outcome
+FROM operation_attempts
+WHERE operation_id = ? AND attempt_number = ?;
+
+-- name: InsertRecoveryFinding :exec
+INSERT INTO recovery_findings (id, job_id, attempt_id, source, finding, exhausted, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?);
+
+-- name: ListRecoveryFindingsByAttempt :many
+SELECT id, job_id, attempt_id, source, finding, exhausted, created_at
+FROM recovery_findings WHERE attempt_id = ? ORDER BY created_at, id;

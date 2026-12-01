@@ -1,6 +1,6 @@
 # ADR-0011: Lifecycle, Journal, and Crash Recovery
 
-- **Status:** Accepted for the decisions recorded below, including the journal lifecycle, idempotency scope, `LOST` evidence rule, database constraints, and default-deny policy recorded on 2026-11-30. The final implementation-contract review is open and blocks M2 implementation. This ADR does not report a qualification run.
+- **Status:** Accepted, including the executable contract recorded on 2026-11-30. `docs/qualification/m2-2026-11-30.md` records a dirty-tree run and does not close M2. Physical Docker and launcher crash recovery remain with M3 and M4.
 - **Date:** 2026-11-30
 - **Scope:** Durable desired state, environment and job lifecycle, operation journaling, and crash recovery for M2
 - **Related:** ADR-0001 (Environments and Jobs), ADR-0002 (Graceful Environment Shutdown), ADR-0003 (Job Execution and Process Supervision), ADR-0007 (Storage Persistence and Consistency), ADR-0010 (Launcher Protocol v1), FR-13, FR-15, FR-22, FR-25, FR-26, FR-27, FR-29, FR-54, FR-61, FR-108
@@ -32,7 +32,7 @@ Choose **Option 5**.
 ### Persistence and ownership
 
 - SQLite uses WAL, `synchronous=FULL`, and foreign keys on every connection. Startup verifies those settings and fails if any of them did not apply.
-- Write transactions stay short. Schema migrations are transactional. Contention on the database is bounded. No busy-timeout number is accepted here.
+- Write transactions stay short. Schema migrations are transactional. Each connection sets `busy_timeout=5000`. That number bounds a SQLite lock wait. It is not a job, cancellation, or environment grace period.
 - The store persists workspaces, projects, environments, runtime instances, jobs, attempts, and operations.
 - A project owns its environments. Each job belongs to exactly one environment.
 - Same-project relationships are composite foreign keys.
@@ -60,9 +60,9 @@ WHERE status IN (
 
 The slot is released only when a terminal job outcome is committed. A second managed job is rejected.
 
-A submission is accepted for an idle environment whose desired state is `RUNNING`, and for a stopped environment. Accepting a submission on a stopped environment atomically reserves the slot and sets desired state to `RUNNING`. The job stays `PENDING` until runtime readiness is confirmed. After the job reaches a terminal outcome, the environment stays running.
+A submission is accepted for an idle environment whose desired state is `RUNNING`, and for a stopped environment. It is also accepted when desired state is `RUNNING` and observed state is `STOPPED`, `CREATING`, or `STARTING`. Accepting a submission on a stopped environment atomically reserves the slot and sets desired state to `RUNNING`. The job stays `PENDING` until runtime readiness is confirmed. After the job reaches a terminal outcome, the environment stays running.
 
-A submission is rejected while the environment is stopping or deleting, while the observed runtime is `UNKNOWN`, and while the slot is already occupied.
+A submission is rejected while the environment is stopping or deleting, while the observed runtime is `UNKNOWN` or `ERROR`, and while the slot is already occupied. `internal/admission` owns these checks. It calls the lifecycle functions inside one store transaction.
 
 ### Job transitions
 
@@ -74,6 +74,8 @@ Non-terminal states are `PENDING`, `STARTING`, `RUNNING`, and `CANCELING`. Termi
 | `PENDING` | Preparation definitively fails | `FAILED` |
 | `PENDING` | Cancellation, and execution prevention verified | `CANCELED` |
 | `PENDING` | Preparation timeout, and execution prevention verified | `TIMED_OUT` |
+| `PENDING` | Cancellation requested, prevention not yet verified | `CANCELING` |
+| `PENDING` | Preparation timeout, prevention not yet verified | `CANCELING` |
 | `STARTING` | Execution confirmed | `RUNNING` |
 | `STARTING` | Launch definitively fails | `FAILED` |
 | `STARTING` | Cancellation requested | `CANCELING` |
@@ -86,6 +88,8 @@ Non-terminal states are `PENDING`, `STARTING`, `RUNNING`, and `CANCELING`. Termi
 | `RUNNING` | Execution timeout expires | `CANCELING` |
 | `CANCELING` | Natural successful exit | `SUCCEEDED` |
 | `CANCELING` | Natural unsuccessful exit | `FAILED` |
+| `CANCELING` | Launch definitively fails | `FAILED` |
+| `CANCELING` | Process start observed | `CANCELING` |
 | `CANCELING` | Cancellation-induced termination verified | `CANCELED` |
 | `CANCELING` | Cancellation-induced execution prevention verified | `CANCELED` |
 | `CANCELING` | Timeout-induced termination verified | `TIMED_OUT` |
@@ -105,7 +109,7 @@ Cancellation intent alone does not establish `CANCELED`. Timeout expiration alon
 
 Termination intent is persisted before any external effect. Cancellation and timeout use one termination mechanism and store the reason separately. The first committed termination intent wins. A later request does not change that reason. A repeated cancellation reuses the existing operation.
 
-During `STARTING`, the platform resolves whether execution occurred before it finalizes cancellation. The request asks for graceful termination, waits, escalates when necessary, and verifies the outcome. The wait duration and the physical mechanism are M3 decisions. No duration is accepted here.
+During `STARTING`, the platform resolves whether execution occurred before it finalizes cancellation. The request asks for graceful termination, waits, escalates when necessary, and verifies the outcome. The three durations are the daemon configuration recorded in ADR-0002. A deadline expiring is not the verified outcome. Admission stays closed until that outcome is committed through the rows in this ADR.
 
 Natural completion wins when the evidence supports it, including when a cancellation request is already recorded. Delivery of a signal, or an exit code alone, does not establish that the cancellation or the timeout caused the exit. `CANCELED` requires verified cancellation-induced termination or verified prevention of execution. `TIMED_OUT` requires verified timeout-induced termination or, on the rows above, verified timeout-induced prevention of execution.
 
@@ -136,7 +140,7 @@ A temporarily unavailable evidence source is not exhausted. A recovery deadline 
 
 A launch that definitively never happened follows the resume-or-resolve row. It is not an automatic `LOST`. `PENDING` has no `LOST` row.
 
-Physical evidence collection and escalation durations are M3 and M4 work.
+Physical evidence collection is M3 work for the launcher and the runtime, and M4 work where the evidence is held by the supervisor. The escalation durations are the daemon configuration in ADR-0002.
 
 ### Environment lifecycle
 
@@ -155,9 +159,10 @@ Observed states are `ABSENT`, `CREATING`, `STARTING`, `RUNNING`, `STOPPING`, `ST
 | `STOPPED` | Runtime removal confirmed | `ABSENT` |
 | Any | Inspection unavailable | `UNKNOWN` |
 | Any | Definitive lifecycle failure | `ERROR` |
-| Any | Authoritative reconciliation evidence | The verified actual state |
+| `UNKNOWN` | Authoritative inspection | The verified actual state |
+| `ERROR` | Authoritative inspection | The verified actual state |
 
-An evidence-based recovery move requires trustworthy evidence and a matching runtime identity and generation. It does not bypass retirement, admission, or fencing. The precise set of those evidence-based moves is still in the final review below.
+An evidence-based move from `UNKNOWN` or `ERROR` requires trustworthy inspection and a matching runtime identity and generation. It does not bypass retirement, admission, or fencing. Every other observed state moves only through the listed rows.
 
 Desired state and observed state are reconciled as follows:
 
@@ -196,7 +201,7 @@ Admission and desired-state changes commit in one database transaction. Desired-
 
 An environment request does not overwrite a job's observed outcome.
 
-This table supersedes ADR-0002's rule that conflicting lifecycle operations are rejected while a mutating operation is active, for environment start, stop, and delete. ADR-0002's cancellation-before-stop order remains. Its timeout defaults remain unaccepted.
+This table supersedes ADR-0002's rule that conflicting lifecycle operations are rejected while a mutating operation is active, for environment start, stop, and delete. ADR-0002's cancellation-before-stop order remains. The three termination durations are the daemon configuration recorded there.
 
 ### Event handling
 
@@ -245,6 +250,7 @@ Journal states, distinct from job states:
 | --- | --- | --- |
 | `PENDING` | Execution authorized | `EXECUTING` |
 | `PENDING` | Operation withdrawn | `ABORTED` |
+| `EXECUTING` | Operation withdrawn | Rejected |
 | `EXECUTING` | Intended effect verified | `SUCCEEDED` |
 | `EXECUTING` | Definitive failure verified | `FAILED` |
 | `EXECUTING` | Crash or ambiguous response | `UNCERTAIN` |
@@ -270,7 +276,7 @@ Keys are scoped by ownership:
 | Job operations | Project |
 | Other project-owned resource operations | Project |
 
-A key is unique among operations in the same scope. Each record stores the scope type, the scope ID, the idempotency key, the canonical request fingerprint, the stable operation ID, and the creation timestamp. The fingerprint is SHA-256 over a deterministic representation of the request that includes the operation type, the target, and the parameters. The byte encoding of that representation is part of the final review below.
+A key is unique among operations in the same scope. Each record stores the scope type, the scope ID, the idempotency key, the canonical request fingerprint, the stable operation ID, and the creation timestamp. The fingerprint is SHA-256 over the deterministic protobuf encoding of one `OperationRequest` message in `proto/api/v1`. That message carries the operation type, the target, and the parameters. `proto.Marshal` is the encoding. Field numbers are part of the fingerprint, so a schema change is a fingerprint change.
 
 | Condition | Behavior |
 | --- | --- |
@@ -333,39 +339,114 @@ SQLite enforces recorded consistency. The lifecycle functions decide whether a t
 
 For the paths this ADR records, it supersedes:
 
-- ADR-0001's open follow-ups on exact job transitions, submission to a stopped environment, stop and delete interaction with an active job, and `LOST` classification. Log retention in that follow-up list stays open.
-- ADR-0002's rejection of conflicting environment lifecycle operations while a mutation is active, as stated above. The shutdown procedure and the unaccepted timeouts in ADR-0002 stay in force.
+- ADR-0001's open follow-ups on exact job transitions, submission to a stopped environment, stop and delete interaction with an active job, and `LOST` classification. Log retention after the launcher is gone stays open. The live offset read is recorded in ADR-0010.
+- ADR-0002's rejection of conflicting environment lifecycle operations while a mutation is active, as stated above. The shutdown procedure stays in force. The three termination durations are the daemon configuration recorded in ADR-0002.
 - ADR-0003's statement that Phase 1.2 remains the authoritative lifecycle specification. ADR-0003's attempt identity, observation, cancellation evidence, and refusal to rerun an ambiguous command stay in force.
 - The earlier rows in this ADR for job transitions, journal shape, and `LOST`, where the tables above name a more specific path. An ambiguous launch no longer has a self-transition. It preserves state and is reconciled. `LOST` is not a row from `PENDING`.
 
-## Final review before implementation
+## Executable contract
 
-The decisions above are accepted. They are not yet the executable implementation contract. M2 code waits until this ADR also records, and the review accepts:
+The rows above are the allow-list. Every other state and event pair is an explicit rejection and does not change state. The lifecycle tests enumerate the full cartesian product.
 
-- Concrete event types and their required fields.
-- The evidence predicate for each evidence-gated transition.
-- Complete state-event matrices, including the explicit rejection for every unlisted pair.
-- The exact schema, constraints, indexes, and triggers.
-- The canonical request-fingerprint encoding.
-- Transaction boundaries and the conditional-update predicates.
-- Journal attempt identity and the rule that authorizes a safe retry.
-- Which recovery sources apply to an attempt, and the predicate that marks a source exhausted.
-- A qualification test mapped to each invariant.
+### Events and evidence
 
-In particular, the review resolves these cases. They follow the safety rules above, and implementation does not choose them:
+A live execution report carries the environment ID, runtime generation, job ID, attempt ID, session epoch, and the job or environment revision it read. A report whose epoch, generation, attempt, or revision is older than the stored value is stale. A report for a different attempt or generation is conflicting. A repeat of an already recorded observation is a duplicate.
 
-- `PENDING` cancellation or timeout when execution prevention is not yet verified.
-- A definitive launch failure discovered while the job is `CANCELING`.
-- A delayed observation that the process has started while the job is `CANCELING`.
-- Journal withdrawal after execution has been authorized.
-- The precise set of permitted evidence-based environment observed-state transitions.
-- Submission while desired state is `RUNNING` and observed state is `STOPPED`, `CREATING`, `STARTING`, or `ERROR`.
+Evidence-gated rows require:
 
-No unlisted transition, retry policy, or external effect is invented in implementation.
+| Row | Required evidence |
+| --- | --- |
+| `PENDING` to `CANCELED` or `TIMED_OUT` | A recorded termination reason, and a journal or launcher observation that the launch did not happen |
+| `PENDING` to `CANCELING` | A committed termination intent whose prevention flag is false |
+| `STARTING` to `RUNNING` | Launcher or supervisor observation that the process exists, bound to the attempt ID |
+| `STARTING` to `FAILED` | Launcher or journal observation that the launch failed and no process exists |
+| `CANCELING` to `FAILED` on launch failure | The same launch-failure observation, read while the job is `CANCELING` |
+| `CANCELING` process-start | The process-exists observation. State stays `CANCELING`. The observation is stored on the attempt. |
+| Natural success or failure | An exit observation with an exit code, and no verified cancellation or timeout cause |
+| `CANCELED` | Verified cancellation-induced termination, or verified prevention, and the stored reason is cancellation |
+| `TIMED_OUT` | Verified timeout-induced termination, or verified prevention, and the stored reason is timeout |
+| `LOST` | All four `LOST` conditions, persisted as a recovery finding |
+| `UNKNOWN` or `ERROR` to an inspected state | An inspection record naming the same runtime ID and generation |
+| Journal `SUCCEEDED` | An inspection that the intended effect exists |
+| Journal `FAILED` | An inspection that the effect did not happen and will not, with partial effects recorded |
+| Journal `ABORTED` from `UNCERTAIN` | An inspection that no effect happened, and a record that further execution is prevented |
+| Safe retry | The rule in the next section |
+
+A delivered signal, an exit code alone, a timeout deadline, a heartbeat gap, a daemon restart, or a host reboot does not satisfy a cause row.
+
+### Safe retry
+
+An `UNCERTAIN` operation may return to `EXECUTING` only when inspection of its stable operation ID shows the intended effect has not happened, the operation is still the latest authorized revision, and the effect kind is safe to repeat. Create is safe only when the named object is confirmed absent. Delete is safe only when the named object is confirmed still present. Job launch is never safe to repeat. Each retry inserts a new `operation_attempts` row and keeps the same operation ID. A new caller-facing operation needs a new idempotency key.
+
+### Recovery exhaustion
+
+The applicable sources are the operation journal, runtime inspection, launcher execution records, supervisor execution records, persisted exit and termination evidence, and the runtime generation and attempt identity. A source is exhausted when the inspector returns a definitive reading or a definitive irrecoverable result. Temporarily unavailable is not exhausted. `LOST` waits until every applicable source is exhausted and the other three conditions hold. The finding row stores the justification.
+
+### Schema
+
+`migrations/001_lifecycle.sql` is this schema. Identifiers are text. Timestamps are RFC3339 text. `projects` is unique on `(workspace_id, id)`. `environments` is unique on `(id, project_id)`. `jobs` is unique on `(id, project_id)`.
+
+- `workspaces(id, name, created_at)`
+- `projects(id, workspace_id, name, created_at)` with a foreign key to `workspaces`
+- `environments(id, project_id, workspace_id, name, desired_state, desired_revision, observed_state, created_at)` with a composite foreign key `(workspace_id, project_id)` to `projects`, checks on both state columns, and `desired_revision >= 1`
+- `runtime_instances(id, environment_id, project_id, generation, created_at)` unique on `(environment_id, generation)`, generation `>= 1`, composite foreign key to `environments`. A trigger rejects a generation less than or equal to the current maximum for that environment.
+- `jobs(id, environment_id, project_id, status, termination_reason, exit_code, revision, created_at, started_at, finished_at)` with the partial unique index `one_active_job_per_env`, a status check, and a reason check of null, `CANCEL`, or `TIMEOUT`
+- `attempts(id, job_id, environment_id, project_id, runtime_generation, process_observed, created_at)` unique on `id`
+- `sessions(runtime_instance_id, epoch, updated_at)` with `epoch >= 1`. A trigger rejects a stored epoch that decreases.
+- `operations(id, scope_type, scope_id, idempotency_key, fingerprint, payload, state, operation_type, target_id, revision, created_at)` unique on `(scope_type, scope_id, idempotency_key)`, all three not null. `payload` is the `OperationRequest` bytes. This row is the idempotency record.
+- `operation_attempts(id, operation_id, attempt_number, started_at, finished_at, outcome)` unique on `(operation_id, attempt_number)`
+- `recovery_findings(id, job_id, attempt_id, source, finding, exhausted, created_at)`
+
+Triggers reject an update of a terminal job status or a terminal operation state. Deletes of jobs, attempts, operations, operation attempts, and recovery findings are rejected. There is no cascading delete of execution history. Environment create inserts desired `STOPPED`, observed `ABSENT`, and revision 1. M2 does not start a runtime.
+
+### M3 records
+
+Migration `001_lifecycle.sql` stays the M2 schema. The rows below are constraints a later migration adds. They do not add an environment state or a job state, and they do not change the transitions in this ADR.
+
+Environment names are unique within a project among rows that are not yet a verified deletion. Verified deletion is the existing finalization: desired `DELETED` and observed `ABSENT`. The environment ID stays on that tombstone and is not reused. A new environment may take the name only after that finalization, and it receives a new ID. Recreation keeps the environment ID and allocates a new runtime generation.
+
+The uniqueness constraint is a partial unique index on `(project_id, name)` whose predicate excludes rows with desired `DELETED` and observed `ABSENT`. Equality is the stored text. No case folding is selected. Before the migration creates that index, it looks for two rows the index would include with the same project and the same name. If it finds any, the migration fails and leaves the rows unchanged.
+
+Desired runtime configuration is stored on the environment: the requested image reference and explicit CPU, memory, and PID limits. A runtime is not created without all three limits and a locally available image. Each runtime generation stores one immutable snapshot of the image reference, the resolved image ID, and those three limits. A trigger rejects an update of a snapshot once it has been inserted. The resolved image ID is the observation of a local image inspect. The platform does not pull an image. A missing local image is a definitive failure of that create.
+
+The operation fingerprint for a request that admits or recreates a runtime covers the requested image reference and the three limits. The resolved image ID is not a caller input, so it is not part of that fingerprint. It is stored on the snapshot. `log_max_bytes` is required on the launch request and is part of that request's fingerprint. There is no default.
+
+Starting a stopped runtime keeps that generation and that snapshot, including when the environment's desired configuration has since changed. Recreation is the operation that allocates a new generation and writes a new snapshot from the desired configuration. The journal order is unchanged: image inspect and container create run outside the database transaction.
+
+A termination operation stores the three durations in force and the deadlines computed from them, in the same transaction as the termination intent. Restart resumes that record. The record is not a job state. Column types for the durations, the deadlines, and the resource quantities are not selected in this ADR.
+
+### Conditional updates
+
+A desired-state change updates `environments` only `WHERE id = ? AND desired_revision = ?`, then sets `desired_revision = desired_revision + 1`. A job status change updates `jobs` only `WHERE id = ? AND revision = ?`. Zero rows means the revision was stale and the transaction aborts. Admission, cancellation, execution authorization, runtime generation allocation, job completion, and session replacement each run in one transaction, as the atomic-transaction table requires. The external effect runs after that transaction commits.
+
+### Tests
+
+| Invariant | Test |
+| --- | --- |
+| Cross-project reference rejected | `TestFR34CrossProjectEnvironmentRejected` |
+| One active job | `TestFR13SecondActiveJobRejected` |
+| Terminal job outcome immutable | `TestFR26TerminalOutcomeImmutable` |
+| Epoch cannot decrease | `TestFR22EpochCannotDecrease` |
+| Generation cannot be reused | `TestGenerationMonotonic` |
+| Idempotency conflict | `TestIdempotencyFingerprintConflict` |
+| Full transition matrix | `TestJobMatrix`, `TestEnvironmentMatrix`, `TestJournalMatrix` |
+| `LOST` evidence | `TestFR29LostRequiresFourConditions` |
+| Journal order | `TestJournalIntentBeforeExecuting` |
+
+The M3 acceptance checks are the "Check yourself" list in `docs/implementation-roadmap.md`. They are not implemented, and they are not part of the M2 qualification run.
 
 ## What this ADR does not decide
 
-M3 owns physical runtime creation and inspection, job execution and termination, launch fencing at the process, timeout durations, graceful and forced termination, reboot-safe deadline handling, and physical execution evidence. M4 owns reverse gRPC session establishment, session authentication, physical session fencing, supervisor reconnection, and retrieval of historical execution evidence from the supervisor. Firewall backend choice, certificate setup, and backup format stay outside M2. No numerical timeout from ADR-0002 is accepted by this record.
+M3 owns physical runtime creation and inspection, job execution and termination, launch fencing at the process, and physical execution evidence. The three termination durations are the daemon configuration in ADR-0002. The lab values there are experimental. They are not platform defaults. M4 owns reverse gRPC session establishment, session authentication, physical session fencing, supervisor reconnection, and retrieval of historical execution evidence from the supervisor. Firewall backend choice, certificate setup, and backup format stay outside M2.
+
+These implementation choices stay open. They do not add a state, a default duration, or a default resource limit:
+
+- The clock base of a stored deadline, and what a host reboot or a backward clock step does to it. A restart of `aicd` resumes the stored policy and the stored deadlines. That part is decided.
+- The configuration keys and the column representation of the three durations and of CPU, memory, and PID limits. Missing values are rejected. The lab durations are not a silent fill.
+- Protobuf field numbers for the log-read messages and for the configuration fields on `OperationRequest`. The fields are specified in ADR-0010 and in the M3 schema section above.
+- Whether a desired-configuration write is rejected while a generation exists, or stored and left unused until recreate. A start or stop of the current generation keeps that generation and its snapshot either way.
+- Where the job command is stored. This record does not add a command column. The launcher still requires `argv` on `Launch`.
+- What the loop does after the forced-termination verification deadline expires without a verified outcome, beyond staying in the current non-terminal state, keeping admission closed, and continuing inspection. Expiry does not add a terminal outcome.
 
 ## Qualification
 
@@ -391,4 +472,4 @@ M2 is closed only when this specification is finalized, the implementation match
 
 **Benefits:** M3 and later milestones share one admission rule, one journal state machine, one idempotency scope, and one crash-recovery contract. A completion that races a cancel has a recorded winner. A second job, a blind relaunch, and a stale session have recorded refusals. The database, not only Go checks, holds the single slot, the idempotency key, the terminal outcome, and the session epoch.
 
-**Costs:** The pure lifecycle function, the journal, and the store each enforce part of the same contract. The final-review list is still open, so the first implementation change cannot treat this ADR as a finished schema or a finished event matrix.
+**Costs:** The pure lifecycle function, the journal, and the store each enforce part of the same contract. M2 still does not run a workload, so the external-effect adapters and their crash tests arrive later.

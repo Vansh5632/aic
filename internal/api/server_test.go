@@ -8,14 +8,11 @@ import (
 	"time"
 
 	apiv1 "github.com/vansh5632/aic/gen/go/api/v1"
-	"github.com/vansh5632/aic/internal/buildinfo"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 )
 
 func TestVersion(t *testing.T) {
-	buildinfo.Version = "test-version"
-	buildinfo.Commit = "abc123"
 
 	sock := filepath.Join(t.TempDir(), "aicd.sock")
 	lis, err := net.Listen("unix", sock)
@@ -23,7 +20,7 @@ func TestVersion(t *testing.T) {
 		t.Fatalf("listen: %v", err)
 	}
 
-	srv := NewGRPCServer()
+	srv := NewGRPCServer(BuildInfo{Version: "test-version", Commit: "abc123"}, nil)
 	go func() {
 		if err := srv.Serve(lis); err != nil {
 			t.Errorf("serve: %v", err)

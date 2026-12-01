@@ -169,7 +169,7 @@ RUNNING -> TIMED_OUT (termination must be verified)
 
 The authoritative lifecycle specification remains Phase 1.2. The central rule is that a `CANCELING` request can race with natural completion; a terminal result requires trustworthy evidence and cannot be overwritten by stale events.
 
-> **Runtime-stop notice.** Phase 1.2 remains the proposed state-machine detail, including the completion-versus-cancel race. ADR-0005 applies that stop to both the workload container and the sidecar. No grace-period duration is accepted.
+> **Runtime-stop notice.** Phase 1.2 remains the proposed state-machine detail, including the completion-versus-cancel race. ADR-0005 applies that stop to both the workload container and the sidecar. The three termination durations are daemon configuration, recorded in ADR-0002. The lab values are experimental and are not platform defaults. A deadline or a delivered signal is not proof of termination.
 
 Environment desired states: `RUNNING`, `STOPPED`, `DELETED`. Stop admission must close atomically with persisting `STOPPED` intent. An environment reaches observed `STOPPED` only after runtime inspection confirms it is stopped.
 
@@ -279,4 +279,4 @@ Questions 1, 2, 3, and 7 were posed against the in-container placement. ADR-0004
 
 ADR-0008 records how the inherited network and resource envelope is realized. A job uses the environment budget already admitted for that runtime. It does not receive a second allocation. Dedicated per-job cgroups remain an experiment, not a V1 dependency. Cancellation must not depend on spawning an extra workload task when the PID ceiling is exhausted. ADR-0006's launcher channel and external runtime termination remain the supervision path. The historical text above is unchanged.
 
-ADR-0011 is the lifecycle specification for the environment and job paths it records. It supersedes the statement in §9 that Phase 1.2 remains the authoritative lifecycle specification. Attempt identity, observation, cancellation evidence, and the refusal to rerun an ambiguous command remain in force. Reconciliation status is not a job state. There is no V1 job queue. The final-review cases in ADR-0011 are not decided by the historical diagram in §9. An unlisted transition is rejected.
+ADR-0011 is the lifecycle specification for the environment and job paths it records. It supersedes the statement in §9 that Phase 1.2 remains the authoritative lifecycle specification. Attempt identity, observation, cancellation evidence, and the refusal to rerun an ambiguous command remain in force. Reconciliation status is not a job state. There is no V1 job queue. An unlisted transition is rejected. The historical diagram in §9 does not add a row.

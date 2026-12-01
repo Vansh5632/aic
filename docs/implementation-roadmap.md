@@ -151,7 +151,7 @@ The lab run on 2026-11-27 recorded gates 1 through 9 as pass. The two gate 5 win
 
 **Goal:** durable desired state, lifecycle rules, operation journaling, and crash-recovery contracts that later milestones reuse. M2 does not execute workload containers or implement physical termination.
 
-**Prerequisite decision:** ADR-0011 records the agreed admission rules, job and environment paths, journal states, idempotency scopes, `LOST` evidence rule, database constraints, and default-deny policy. Its final-review section is still open. That review, including the named unresolved cases, blocks implementation. Do not choose a next state, a retry, or a schema detail the ADR does not record.
+**Prerequisite decision:** ADR-0011, including its executable contract. An unlisted transition is rejected. Do not add a row the ADR does not record.
 
 **Build:**
 - SQLite setup that sets WAL, `synchronous=FULL`, and `foreign_keys=ON` on every connection and fails startup if a setting did not apply.
@@ -180,22 +180,61 @@ The lab run on 2026-11-27 recorded gates 1 through 9 as pass. The two gate 5 win
 
 ### M3 — Environments and jobs without the sidecar
 
-**Goal:** the first usable slice. Environments run `OFFLINE`, which is a valid V1 mode (FR-68), so this work is not replaced later.
+**Goal:** the first usable slice. Environments run `OFFLINE`, which is a valid V1 mode (FR-68), so this work is not replaced later. M3.1 through M3.4 are recorded decisions. They add no environment state and no job state. The milestone is not implemented.
 
 **Build:**
-- Broker in `aicd`: create, start, stop, recreate, delete, and inspect labelled workload containers bound to environment ID and runtime generation. Docker `none` network. Plain Docker CPU, memory, and PID limits until M6.
-- Job submit, inspect, logs with offsets, and cancel. One managed job per environment.
-- ADR-0002 shutdown order with configurable grace periods. Values are experimental, not accepted defaults.
-- Reconciliation on `aicd` start from journal and Docker inspection. `LOST` only after evidence is exhausted.
+- Broker in `aicd`: create, start, stop, recreate, delete, and inspect labelled workload containers bound to environment ID and runtime generation. Docker `none` network. Plain Docker CPU, memory, and PID limits until M6. No image pull.
+- Job submit, inspect, launcher-mediated log reads, and cancel. One managed job per environment.
+- ADR-0002 shutdown order. The three durations come from daemon configuration.
+- Reconciliation on `aicd` start from the journal, the stored termination record, and Docker inspection. `LOST` only after evidence is exhausted.
+
+#### M3.1 — Grace periods and termination
+
+The durations are daemon configuration, not constants in the lifecycle package, the launcher, or the schema. The lab configuration supplies 10 seconds for job cancellation, 15 seconds for runtime stop, and 5 seconds for forced-termination verification. Those are experimental lab values. They are not platform defaults. A daemon start that omits any of the three refuses to start and does not substitute the lab values.
+
+Authorizing a termination persists the durations then in force and the deadlines computed from them. A restart of `aicd` resumes that record. A deadline expiring, or a signal being delivered, is not proof that the attempt or the runtime has stopped. The job and the environment stay in the non-terminal states the existing rules already use, and admission stays closed, until verification.
+
+#### M3.2 — Runtime configuration
+
+Desired configuration is stored on the environment: the requested image reference and explicit CPU, memory, and PID limits. Each runtime generation stores an immutable snapshot of that image reference, the resolved image ID, and the three limits. The image must already be local. The fingerprint of a request that admits or recreates a runtime covers the requested image reference and the three limits. The resolved image ID is an observation on the snapshot.
+
+A change of desired configuration is applied only by recreation. Recreation keeps the environment ID and allocates a new generation. Start and stop of the current generation keep that generation and that snapshot.
+
+#### M3.3 — Log retrieval
+
+The launcher serves an attempt-specific read at a caller-supplied offset and a caller-supplied maximum length. Readers do not share a cursor. The reply reports the next offset, whether the attempt will write no further bytes, and whether output was discarded at `log_max_bytes`. `log_max_bytes` is required. Reaching it discards further output and does not block or terminate the job. `aic job logs -f` repeats the read. Long-term retention and reads from a stopped container are outside this milestone.
+
+#### M3.4 — Environment identity
+
+Environment names are unique within a project until deletion is verified. Verified deletion is desired `DELETED` and observed `ABSENT`. The environment ID is immutable and is what operations and recovery use. Recreation keeps that ID and allocates a new runtime generation. A name may be reused only after verified deletion, and the new row receives a new ID. The migration that adds the partial unique index checks existing rows first and fails, without rewriting them, if two unfinalized environments in one project share a name.
 
 **Check yourself:**
-- `aic env start web`, then `aic job run web -- sh -c 'for i in $(seq 100); do echo $i; sleep 1; done'`, then `aic job logs -f`.
+- `aic env start web`, then `aic job run web -- sh -c 'for i in $(seq 100); do echo $i; sleep 1; done'`, then `aic job logs -f`. The follow flag repeats the offset read.
 - `aic env stop web` during the job. The job reaches its terminal state before the container is removed.
 - `kill -9 aicd` during the job and restart it. The job finishes `SUCCEEDED` and no second copy ran.
 - Failpoint between launch dispatch and launch observation, with a job that appends one line to a file. After recovery the file has at most one line, and the job is reconciled or `LOST`.
 - Submitting a second managed job while one runs is rejected.
+- Starting `aicd` with any of the three durations unset fails. A lab run that uses 10 seconds, 15 seconds, and 5 seconds passes them in daemon configuration. Those numbers are not defaults in the lifecycle package or the launcher.
+- `kill -9 aicd` after cancellation is authorized and before the outcome is verified. Restart resumes the stored durations and deadlines. The deadline expiring without a verified exit does not record `CANCELED`, `TIMED_OUT`, or observed `STOPPED`, and a new job is still rejected.
+- A delivered `SIGTERM` or `SIGKILL`, with no reaped outcome, does not record `CANCELED`.
+- A start without an explicit CPU, memory, or PID limit is rejected. A start whose image is not present locally is rejected and does not pull.
+- The same idempotency key with a different image reference or a different limit conflicts.
+- Stop, change the desired image or a limit, then start. The generation and the snapshot are unchanged. Recreate keeps the environment ID, allocates a new generation, and writes a new snapshot.
+- Two log readers use different offsets and each sees the bytes from its own offset. After `log_max_bytes` is reached the job is still running, the read reports truncation, and further output is discarded. Omitting `log_max_bytes` is rejected. After the container is stopped, this milestone does not require the log to remain readable.
+- A second environment with the same name in the same project is rejected. After verified deletion the name can be used by a new environment ID, and the deleted ID is not reused. Seeding two unfinalized rows with the same project and name, then applying the uniqueness migration, fails and leaves both rows in place.
 
-**Requirements covered:** FR-04 through FR-13, FR-16, FR-18, FR-25 through FR-27, FR-29 (control-plane restart part), FR-30 (container-level limits).
+**Still unresolved at implementation level:**
+
+- The clock base of a stored deadline, and the effect of a host reboot or a backward clock step. Daemon restart resumes the stored record. That part is decided.
+- Configuration key names, and the column representation of durations and of CPU, memory, and PID quantities.
+- Protobuf field numbers for the log-read messages and for the new `OperationRequest` configuration fields.
+- Whether a desired-configuration write is rejected while a generation exists, or stored and left unused until recreate.
+- Where the job command is stored. These decisions do not add a command column. `Launch` still requires `argv`.
+- What happens after the forced-termination verification deadline expires without a verified outcome, other than remaining non-terminal, keeping admission closed, and continuing inspection.
+- Whether environment-name equality folds case. The constraint compares the stored text. No folding is selected.
+- A platform cap on one log read beyond the caller's `max_bytes`. None is selected.
+
+**Requirements covered:** FR-04 through FR-13, FR-16, FR-18, FR-25 through FR-27, FR-29 (control-plane restart part), FR-30 (container-level limits, as plain Docker limits).
 
 ### M4 — Sidecar, reverse gRPC, and the control network
 
@@ -303,14 +342,13 @@ Interactive terminal sessions (FR-05) need a design first. Reconnect behavior is
 
 | Item | Blocks | Source |
 | --- | --- | --- |
-| ADR-0011 final review: event fields, evidence predicates, rejection matrices, exact schema, fingerprint encoding, retry authorization, and the six named open cases | M2 implementation | ADR-0011 |
-| Grace periods (experimental values, configurable) | M3 | ADR-0002 |
 | Sidecar responsibilities relative to the launcher | M4 | ADR-0005, ADR-0006 |
 | Certificate issuance and rotation | M4 | ADR-0004 |
 | Terminal session model and reconnect | After M4 | `ARCHITECTURE.MD` |
 | Firewall backend qualification | M7 | FR-89 |
 | Numerical defaults in ADR-0008 | M6 to M8 | FR-72, FR-85, FR-91, FR-101, FR-105 |
-| Log retention, heartbeat timing, and reconnect backoff | After M1 | ADR-0010 |
+| Heartbeat timing and reconnect backoff | Launcher channel work beyond the M3 log read | ADR-0010 |
+| Log retention, and retrieval from a stopped container | Any work that keeps logs after the launcher exits | ADR-0010 |
 
 ## Scope note
 

@@ -9,17 +9,18 @@ LAUNCHER := target/x86_64-unknown-linux-musl/release/aic-launcher
 
 build: generate
 	mkdir -p $(BIN_DIR)
-	CGO_ENABLED=0 go build -trimpath -ldflags '$(LDFLAGS)' -o $(BIN_DIR)/aicd ./cmd/aicd
+	CGO_ENABLED=1 go build -trimpath -ldflags '$(LDFLAGS)' -o $(BIN_DIR)/aicd ./cmd/aicd
 	CGO_ENABLED=0 go build -trimpath -ldflags '$(LDFLAGS)' -o $(BIN_DIR)/aic ./cmd/aic
 	cargo build --release --target x86_64-unknown-linux-musl
 	cp $(LAUNCHER) $(BIN_DIR)/aic-launcher
 
 generate:
 	buf generate
+	sqlc generate
 
 test: $(LAUNCHER)
 	buf lint
-	go test ./...
+	CGO_ENABLED=1 go test ./...
 	cargo test
 	file $(LAUNCHER) | grep -E -q 'statically linked|static-pie linked'
 

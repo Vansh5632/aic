@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Proposed. The shutdown order below is unchanged. The configuration rule in Timeouts is the M3 record for the three termination durations. It does not accept those durations as platform defaults, and it does not mark the validation list as run.
 
 ## Context
 
@@ -62,15 +62,19 @@ A cancellation request does not automatically mean a job was canceled successful
 
 ### Timeouts
 
-Use separate configurable deadlines for managed job cancellation, runtime graceful shutdown, and forced-termination verification.
+Managed job cancellation, runtime stop, and forced-termination verification have three separate durations. They come from daemon configuration. They are not constants in the lifecycle rules, the launcher, or a database default.
 
-Initial proposed defaults:
+The lab configuration supplies these experimental values:
 
 - Job cancellation grace: 10 seconds
 - Runtime stop grace: 15 seconds
 - Forced-termination verification: 5 seconds
 
-These values require experimentation before being accepted as implementation defaults.
+A lab run sets those values in the daemon configuration. They are not compiled into the platform, and they are not accepted platform defaults. If any of the three is absent, the daemon refuses to start. It does not fill in the lab values.
+
+Authorizing a termination commits the durations then in force, and the deadlines computed from them, in the same transaction as the termination intent. A restart of `aicd` resumes that stored policy and those stored deadlines. It does not replace them with the configuration loaded at startup. A later configuration change applies to terminations authorized after the change.
+
+A deadline expiring, and delivery of `SIGTERM` or `SIGKILL`, are not observations that the process or the runtime has stopped. The job stays in its existing non-terminal state, and the environment stays in the observed state that closed admission, until the existing lifecycle rules verify the outcome. Admission stays closed for that wait. This record adds no environment state and no job state.
 
 ### Persistence
 
@@ -114,11 +118,14 @@ Before final acceptance, prototypes must demonstrate:
 5. Recovery from worker crashes at different shutdown phases.
 6. Correct handling of runtime inspection failures.
 7. No automatic duplicate execution of jobs after ambiguous failures.
+8. A daemon start without the three durations fails, and a lab run that supplies 10 seconds, 15 seconds, and 5 seconds does so through configuration.
+9. A restart during an authorized termination resumes the stored durations and deadlines. Expiry of a deadline without a verified outcome does not record `CANCELED`, `TIMED_OUT`, or observed `STOPPED`, and new job admission stays closed.
+10. A signal delivered to the attempt is not, by itself, that verified outcome.
 
 ## Later record
 
-ADR-0007 specifies the storage consequence of this shutdown procedure. Active bindings and their reservations remain while the environment is stopped. Verified detachment is required before a revoked binding can release its reservation. Shutdown does not delete a `StorageResource`. The procedure and the unaccepted timeout defaults in this ADR are unchanged. ADR-0005 applies the runtime stop to both the workload container and the sidecar.
+ADR-0007 specifies the storage consequence of this shutdown procedure. Active bindings and their reservations remain while the environment is stopped. Verified detachment is required before a revoked binding can release its reservation. Shutdown does not delete a `StorageResource`. The procedure is unchanged. The three durations are the daemon configuration in Timeouts. ADR-0005 applies the runtime stop to both the workload container and the sidecar.
 
 ADR-0008 adds physical retirement around this procedure and does not replace it. Close service admission, revoke or drain exposures, and quarantine when required, then follow the cancellation and runtime stop above. Before a conflicting generation is authorized, verify storage detachment, network endpoint and alias retirement, and resource-scope retirement. Network bindings, aliases, subnet reservations, listener reservations, and storage bindings can remain while the environment is stopped. The illustrative exposure drain deadline in ADR-0008 is not an accepted timeout. Supersession of this procedure is not approved.
 
-ADR-0011 records the state outcome of cancellation and timeout, and the priority among environment start, stop, and delete. That priority supersedes the concurrency bullet above that rejects conflicting lifecycle operations while a mutation is active, for environment start, stop, and delete. The shutdown order in this ADR remains. The timeout defaults in this ADR remain unaccepted. A `LOST` job is not rerun.
+ADR-0011 records the state outcome of cancellation and timeout, and the priority among environment start, stop, and delete. That priority supersedes the concurrency bullet above that rejects conflicting lifecycle operations while a mutation is active, for environment start, stop, and delete. The shutdown order in this ADR remains. The three durations are the daemon configuration in Timeouts. A `LOST` job is not rerun.

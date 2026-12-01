@@ -1,0 +1,131 @@
+syntax = "proto3";
+
+package api.v1;
+
+option go_package = "github.com/vansh5632/aic/gen/go/api/v1;apiv1";
+
+// OperationRequest is the canonical fingerprint input.
+// The idempotency key is not a field. SHA-256 covers the deterministic
+// protobuf encoding of this message.
+message OperationRequest {
+  string operation_type = 1;
+  string target_id = 2;
+  string name = 3;
+  string workspace_id = 4;
+  string project_id = 5;
+  string environment_id = 6;
+  string desired_state = 7;
+}
+
+service CatalogService {
+  rpc CreateWorkspace(CreateWorkspaceRequest) returns (CreateWorkspaceResponse);
+  rpc GetWorkspace(GetWorkspaceRequest) returns (GetWorkspaceResponse);
+  rpc ListWorkspaces(ListWorkspacesRequest) returns (ListWorkspacesResponse);
+
+  rpc CreateProject(CreateProjectRequest) returns (CreateProjectResponse);
+  rpc GetProject(GetProjectRequest) returns (GetProjectResponse);
+  rpc ListProjects(ListProjectsRequest) returns (ListProjectsResponse);
+
+  rpc CreateEnvironment(CreateEnvironmentRequest) returns (CreateEnvironmentResponse);
+  rpc GetEnvironment(GetEnvironmentRequest) returns (GetEnvironmentResponse);
+  rpc ListEnvironments(ListEnvironmentsRequest) returns (ListEnvironmentsResponse);
+}
+
+message CreateWorkspaceRequest {
+  string idempotency_key = 1;
+  string name = 2;
+}
+
+message GetWorkspaceRequest {
+  string id = 1;
+}
+
+message CreateWorkspaceResponse {
+  Workspace workspace = 1;
+}
+
+message GetWorkspaceResponse {
+  Workspace workspace = 1;
+}
+
+message ListWorkspacesRequest {}
+
+message ListWorkspacesResponse {
+  repeated Workspace workspaces = 1;
+}
+
+message Workspace {
+  string id = 1;
+  string name = 2;
+  string created_at = 3;
+}
+
+message CreateProjectRequest {
+  string idempotency_key = 1;
+  string workspace_id = 2;
+  string name = 3;
+}
+
+message GetProjectRequest {
+  string id = 1;
+}
+
+message CreateProjectResponse {
+  Project project = 1;
+}
+
+message GetProjectResponse {
+  Project project = 1;
+}
+
+message ListProjectsRequest {
+  string workspace_id = 1;
+}
+
+message ListProjectsResponse {
+  repeated Project projects = 1;
+}
+
+message Project {
+  string id = 1;
+  string workspace_id = 2;
+  string name = 3;
+  string created_at = 4;
+}
+
+message CreateEnvironmentRequest {
+  string idempotency_key = 1;
+  string project_id = 2;
+  string name = 3;
+}
+
+message GetEnvironmentRequest {
+  string id = 1;
+}
+
+message CreateEnvironmentResponse {
+  Environment environment = 1;
+}
+
+message GetEnvironmentResponse {
+  Environment environment = 1;
+}
+
+message ListEnvironmentsRequest {
+  string project_id = 1;
+}
+
+message ListEnvironmentsResponse {
+  repeated Environment environments = 1;
+}
+
+message Environment {
+  string id = 1;
+  string project_id = 2;
+  string workspace_id = 3;
+  string name = 4;
+  string desired_state = 5;
+  int64 desired_revision = 6;
+  string observed_state = 7;
+  string created_at = 8;
+}

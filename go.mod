@@ -3,6 +3,7 @@ module github.com/vansh5632/aic
 go 1.24.3
 
 require (
+	github.com/mattn/go-sqlite3 v1.14.32
 	github.com/moby/moby/api v1.57.0
 	github.com/moby/moby/client v0.6.3
 	github.com/spf13/cobra v1.9.1

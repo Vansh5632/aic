@@ -18,7 +18,7 @@ When the roadmap and an ADR disagree, the ADR and the requirements win for behav
 
 Go for orchestration and Rust for `aic-launcher` are proposed in ADR-0009. Describe them as the proposed selection. ADR-0009 is not yet accepted.
 
-ADR-0011 is accepted for the environment and job paths, admission rules, crash recovery, journal lifecycle, idempotency scope, and database constraints it records. Its final-review section is open. An unlisted transition is rejected. A case in that review has no chosen next state.
+ADR-0011 is accepted, including its executable contract. An unlisted transition is rejected. Its qualification run is not recorded.
 
 ## Read before editing
 
@@ -100,7 +100,7 @@ Reject a change that breaks any of these. The requirement text in `REQUIREMENTS.
 - **FR-18, FR-31.** Live process memory and undeclared container writable-layer data are outside the durability guarantee.
 - A verification gate in ADR-0006, ADR-0007, or ADR-0008 is unrun until a file under `docs/qualification/` records that run. ADR-0006 gates 1 through 9 are recorded in `docs/qualification/m1-2026-11-27.md`. `userns-remap`, iptables-nft, the cgroup hierarchy, backup, and restore stay unrun. The two gate 5 windows that need the execution journal were not run.
 - Numerical defaults in ADR-0008 (subnet prefix length, port pool, drain deadline, CPU overcommit, scheduler aging, pressure thresholds) stay experimental hypotheses.
-- Timeout defaults in ADR-0002 are not accepted.
+- The three ADR-0002 termination durations are daemon configuration. The lab values of 10 seconds, 15 seconds, and 5 seconds are experimental and are not compiled in as platform defaults. A deadline or a delivered signal is not proof of termination.
 
 ## Open decisions that stop implementation
 
@@ -108,12 +108,11 @@ The full list is "Open, and not part of a closed decision" in `ARCHITECTURE.MD` 
 
 | Item | Blocks |
 | --- | --- |
-| ADR-0011 final review (event contract, evidence predicates, exact schema, fingerprint encoding, safe-retry rule, and the named open cases) | M2 implementation |
-| Grace periods | M3 |
 | Certificate issuance and rotation, and sidecar responsibilities relative to the launcher | M4 |
 | Firewall backend qualification | M7 |
 | Numerical defaults in ADR-0008 | M6 through M8 |
-| Log retention, heartbeat timing, and reconnect backoff | After M1 |
+| Heartbeat timing and reconnect backoff | Launcher channel work beyond the M3 log read |
+| Log retention, and retrieval from a stopped container | Any work that keeps logs after the launcher exits |
 
 When a task needs one of these, write the design note or ask. Do not invent the schema, the timeout, or the constant in an implementation change.
 
@@ -121,7 +120,7 @@ When a task needs one of these, write the design note or ask. Do not invent the 
 
 A behavior change updates the requirement and the ADR in the same change as the code. A new decision becomes the next ADR. Edit an accepted ADR to match code only when the task asks for that design change.
 
-Supersession is explicit. ADR-0003's in-container placement is already superseded. ADR-0011 supersedes ADR-0003's Phase 1.2 lifecycle authority for the paths it records, and it supersedes ADR-0002's rejection of a conflicting environment start, stop, or delete while a mutation is active. ADR-0002's shutdown order and its unaccepted timeouts remain. ADR-0008's cgroup wording has not superseded the runtime-managed cgroup sentences in ADR-0005 and ADR-0006. ADR-0008's exposure and fencing steps are a proposed refinement of ADR-0002, not an approved replacement.
+Supersession is explicit. ADR-0003's in-container placement is already superseded. ADR-0011 supersedes ADR-0003's Phase 1.2 lifecycle authority for the paths it records, and it supersedes ADR-0002's rejection of a conflicting environment start, stop, or delete while a mutation is active. ADR-0002's shutdown order remains. Its three termination durations are daemon configuration, and the lab values are not platform defaults. ADR-0008's cgroup wording has not superseded the runtime-managed cgroup sentences in ADR-0005 and ADR-0006. ADR-0008's exposure and fencing steps are a proposed refinement of ADR-0002, not an approved replacement.
 
 ## Evidence
 

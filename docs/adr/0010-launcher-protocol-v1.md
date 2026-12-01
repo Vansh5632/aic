@@ -105,7 +105,7 @@ For the life of the process the launcher remembers the active slot and the last 
 
 ### Cancel
 
-`Cancel` carries `attempt_id` and `grace_ms`. The grace period is caller-supplied. This ADR sets no default, and ADR-0002 stays open.
+`Cancel` carries `attempt_id` and `grace_ms`. The launcher does not choose a duration. For environment shutdown, the daemon passes the job-cancellation grace from the configuration recorded in ADR-0002. `grace_ms` of 0 remains a legal frame and sends `SIGKILL` without waiting. The daemon does not send 0 unless the configured grace is 0. The lab value is 10 seconds, supplied as configuration, not as a default in this protocol.
 
 - An unknown attempt returns `UNKNOWN_ATTEMPT`.
 - An attempt that is already terminal returns the recorded observation and does not signal again.
@@ -140,17 +140,27 @@ Error text describes the rule that failed. It does not contain command arguments
 
 ### Logs
 
-Job stdout and stderr are the write end of a pipe. The launcher reads that pipe into `/run/aic-launcher/<attempt_id>.log`. The directory is mode `0700`. Writing stops after `log_max_bytes`. Further bytes are counted in `log_bytes_dropped` and discarded. The read buffer is fixed. A job that writes without bound does not grow the launcher's memory without bound.
+Job stdout and stderr are the write end of a pipe. The launcher reads that pipe into `/run/aic-launcher/<attempt_id>.log`. The directory is mode `0700`. Writing stops after `log_max_bytes`. Further bytes are counted in `log_bytes_dropped` and discarded. The read buffer is fixed. A job that writes without bound does not grow the launcher's memory without bound. Reaching `log_max_bytes` does not block the job and does not terminate it.
 
-The log file is how M1 keeps job output off the control stream. Reading the log back through the protocol is M3 work.
+The log file is how M1 keeps job output off the control stream. M3 reads it back through this protocol while the launcher process can answer. Retention after that process is gone, and any read after the container has stopped, are outside M3.
+
+### Log read
+
+`ReadLog` names one `attempt_id`, a byte `offset`, and a `max_bytes` greater than 0. There is no default for `log_max_bytes` on `Launch`, and there is no default for `max_bytes` on the read. The launcher returns at most `max_bytes` of the attempt's log, starting at `offset`. Each request carries its own offset. The launcher does not keep a cursor per reader.
+
+The reply reports the bytes, the next offset, whether the attempt will produce no further log bytes, and whether output was discarded because `log_max_bytes` was reached. An unknown attempt uses `UNKNOWN_ATTEMPT`. The read does not change the attempt and does not choose a job state.
+
+`aic job logs -f` repeats this read from the caller's offset. The launcher does not gain a subscription stream for that flag.
+
+Field numbers for `ReadLog` and its reply are assigned in the proto change that adds them. This record specifies the fields. It does not add them to `launcher.proto` yet.
 
 ### What stays open
 
 - Execution-journal durability beyond this process. The in-memory slot is the only M1 evidence. A launcher restart loses it. The broker must not launch the attempt again when it cannot tell whether the attempt ran.
 - Heartbeat timing and reconnect backoff.
-- Log retention after the attempt, and the API that reads the log.
+- Log retention after the launcher process is gone, and retrieval from a stopped container. The live offset read above is the M3 rule.
 - A job running as root with `CAP_SYS_PTRACE`. Channel isolation in M1 applies to a non-root uid and to a root job without that capability. FR-32 is the reason a hostile root job is outside this claim.
-- The numeric grace period. Callers pass `grace_ms`. ADR-0002 has not accepted a default.
+- A platform cap on one read beyond the caller's `max_bytes`. None is selected. The caller's `max_bytes` is the bound for that read.
 
 ## Consequences
 

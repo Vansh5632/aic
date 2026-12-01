@@ -3,3 +3,4 @@ bin/*
 target/
 lab/.vagrant/
 *.qcow2
+.worktrees/

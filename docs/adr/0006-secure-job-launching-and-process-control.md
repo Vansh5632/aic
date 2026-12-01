@@ -89,7 +89,7 @@ Reconnection to container stdio is **supported by Docker at the attach API level
 
 - Docker/container runtime manages environment-level CPU, memory, and PID limits via host cgroups.
 - Per-job cgroups are **not** a V1 dependency; evaluate broker-controlled per-job cgroup containment separately if process-group behavior proves insufficient.
-- For cancellation, validate the attempt identity, send `SIGTERM` to the tracked process group, wait through the configured grace period, then escalate to `SIGKILL` if required.
+- For cancellation, validate the attempt identity, send `SIGTERM` to the tracked process group, wait through the configured grace period, then escalate to `SIGKILL` if required. The duration is the daemon configuration recorded in ADR-0002. Delivery of the signal is not the observation that the attempt has ended.
 - Observe process exit and evidence of tracked scope cleanup before declaring `CANCELED`.
 - If descendants escape the supported process group, mark cancellation/cleanup incomplete and block new jobs; if stopping/recreating the environment, the broker may terminate the whole workload runtime.
 - Do not promise application-level data consistency after forced termination.

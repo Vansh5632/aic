@@ -1,0 +1,11 @@
+version: "2"
+sql:
+  - engine: sqlite
+    schema: migrations
+    queries: internal/store/query
+    gen:
+      go:
+        package: sqlcgen
+        out: internal/store/sqlcgen
+        emit_pointers_for_null_types: true
+        sql_package: database/sql
