@@ -1,6 +1,6 @@
 # ADR-0012: Sidecar Control Presence
 
-- **Status:** Accepted for the M4 decisions it records. Implemented in this tree. No qualification run is recorded.
+- **Status:** Accepted for the M4 decisions it records. Implemented in this tree. `docs/qualification/m4-2026-12-02.md` records a clean-tree pass at f155024 and closes M4.
 - **Date:** 2026-12-02
 - **Scope:** What the V1 sidecar holds, how its certificate is issued, and how startup, admission, and sidecar failure behave
 - **Related:** ADR-0004 (Supervisor Communication), ADR-0005 (Protected Sidecar Supervision), ADR-0006 (Secure Job Launching and Process Control), ADR-0008 (Networking, Service Exposure, and Resource Management), ADR-0010 (Launcher Protocol v1), ADR-0011 (Lifecycle, Journal, and Crash Recovery), FR-19, FR-20, FR-21, FR-22, FR-23, FR-24, FR-28, FR-29
@@ -128,7 +128,7 @@ The reconcile loop creates the workload, issues the certificate, creates the sid
 
 ## Qualification
 
-M4 is not closed by this ADR. A later run under `docs/qualification/` is what records the result. The checks for that run are:
+M4 is not closed by this ADR. The clean-tree pass is recorded in `docs/qualification/m4-2026-12-02.md`. The checks for that run are:
 
 - Kill the sidecar. The workload keeps running. Status shows the supervisor disconnected and the workload running. The job is unchanged. No replacement sidecar appears, and the environment stop path does not start.
 - Submit a new job while the supervisor is disconnected. The submit is rejected. Cancel, inspect, and log read for the running job still reach the launcher.

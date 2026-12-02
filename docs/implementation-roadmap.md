@@ -239,7 +239,7 @@ Environment names are unique within a project until deletion is verified. Verifi
 
 ### M4 — Sidecar, reverse gRPC, and the control network
 
-**Prerequisite decision:** ADR-0012. The sidecar is the control presence for one runtime generation. It holds that generation's certificate and a supervisor session. Job launch, cancel, inspect, and log read stay on the launcher. The sidecar keeps no execution journal.
+**Prerequisite decision:** ADR-0012. The sidecar is the control presence for one runtime generation. It holds that generation's certificate and a supervisor session. Job launch, cancel, inspect, and log read stay on the launcher. The sidecar keeps no execution journal. The lab gates passed on the pinned VM at f155024 with a clean worktree. The record is `docs/qualification/m4-2026-12-02.md`.
 
 **Build:**
 - An internal certificate authority in `aicd` that issues a per-runtime certificate to each sidecar. Mutual TLS on the stream.
