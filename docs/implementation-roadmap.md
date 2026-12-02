@@ -180,7 +180,7 @@ The lab run on 2026-11-27 recorded gates 1 through 9 as pass. The two gate 5 win
 
 ### M3 — Environments and jobs without the sidecar
 
-**Goal:** the first usable slice. Environments run `OFFLINE`, which is a valid V1 mode (FR-68), so this work is not replaced later. M3.1 through M3.4 are recorded decisions. They add no environment state and no job state. The milestone is not implemented.
+**Goal:** the first usable slice. Environments run `OFFLINE`, which is a valid V1 mode (FR-68), so this work is not replaced later. M3.1 through M3.4 are recorded decisions. They add no environment state and no job state. The lab gates passed on the pinned VM at 04f6efd with a clean worktree. The record is `docs/qualification/m3-2026-12-02.md`.
 
 **Build:**
 - Broker in `aicd`: create, start, stop, recreate, delete, and inspect labelled workload containers bound to environment ID and runtime generation. Docker `none` network. Plain Docker CPU, memory, and PID limits until M6. No image pull.
