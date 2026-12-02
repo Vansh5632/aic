@@ -26,7 +26,11 @@ func (r *RuntimeAPI) SetConfig(ctx context.Context, req *apiv1.SetConfigRequest)
 	if err != nil {
 		return nil, statusFrom(err)
 	}
-	return &apiv1.SetConfigResponse{Environment: environmentToProto(row)}, nil
+	msg, err := withSupervisor(ctx, r.Admission, row)
+	if err != nil {
+		return nil, statusFrom(err)
+	}
+	return &apiv1.SetConfigResponse{Environment: msg}, nil
 }
 
 func (r *RuntimeAPI) Start(ctx context.Context, req *apiv1.StartRequest) (*apiv1.StartResponse, error) {
@@ -37,7 +41,11 @@ func (r *RuntimeAPI) Start(ctx context.Context, req *apiv1.StartRequest) (*apiv1
 	if err != nil {
 		return nil, statusFrom(err)
 	}
-	return &apiv1.StartResponse{Environment: environmentToProto(row)}, nil
+	msg, err := withSupervisor(ctx, r.Admission, row)
+	if err != nil {
+		return nil, statusFrom(err)
+	}
+	return &apiv1.StartResponse{Environment: msg}, nil
 }
 
 func (r *RuntimeAPI) Stop(ctx context.Context, req *apiv1.StopRequest) (*apiv1.StopResponse, error) {
@@ -45,7 +53,11 @@ func (r *RuntimeAPI) Stop(ctx context.Context, req *apiv1.StopRequest) (*apiv1.S
 	if err != nil {
 		return nil, statusFrom(err)
 	}
-	return &apiv1.StopResponse{Environment: environmentToProto(row)}, nil
+	msg, err := withSupervisor(ctx, r.Admission, row)
+	if err != nil {
+		return nil, statusFrom(err)
+	}
+	return &apiv1.StopResponse{Environment: msg}, nil
 }
 
 func (r *RuntimeAPI) Recreate(ctx context.Context, req *apiv1.RecreateRequest) (*apiv1.RecreateResponse, error) {
@@ -58,7 +70,11 @@ func (r *RuntimeAPI) Recreate(ctx context.Context, req *apiv1.RecreateRequest) (
 	if err != nil {
 		return nil, statusFrom(err)
 	}
-	return &apiv1.RecreateResponse{Environment: environmentToProto(row)}, nil
+	msg, err := withSupervisor(ctx, r.Admission, row)
+	if err != nil {
+		return nil, statusFrom(err)
+	}
+	return &apiv1.RecreateResponse{Environment: msg}, nil
 }
 
 func (r *RuntimeAPI) Delete(ctx context.Context, req *apiv1.DeleteRequest) (*apiv1.DeleteResponse, error) {
@@ -66,7 +82,11 @@ func (r *RuntimeAPI) Delete(ctx context.Context, req *apiv1.DeleteRequest) (*api
 	if err != nil {
 		return nil, statusFrom(err)
 	}
-	return &apiv1.DeleteResponse{Environment: environmentToProto(row)}, nil
+	msg, err := withSupervisor(ctx, r.Admission, row)
+	if err != nil {
+		return nil, statusFrom(err)
+	}
+	return &apiv1.DeleteResponse{Environment: msg}, nil
 }
 
 func (r *RuntimeAPI) Status(ctx context.Context, req *apiv1.StatusRequest) (*apiv1.StatusResponse, error) {
@@ -74,7 +94,11 @@ func (r *RuntimeAPI) Status(ctx context.Context, req *apiv1.StatusRequest) (*api
 	if err != nil {
 		return nil, statusFrom(err)
 	}
-	resp := &apiv1.StatusResponse{Environment: environmentToProto(env)}
+	msg, err := withSupervisor(ctx, r.Admission, env)
+	if err != nil {
+		return nil, statusFrom(err)
+	}
+	resp := &apiv1.StatusResponse{Environment: msg}
 	job, ok, err := r.Admission.ActiveJob(ctx, env.ID)
 	if err != nil {
 		return nil, statusFrom(err)

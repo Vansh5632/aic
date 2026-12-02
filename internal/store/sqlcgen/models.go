@@ -94,19 +94,31 @@ type RuntimeConfig struct {
 }
 
 type RuntimeInstance struct {
-	ID                 string
-	EnvironmentID      string
-	ProjectID          string
-	Generation         int64
-	CreatedAt          string
-	ContainerID        *string
-	LauncherInstanceID *string
+	ID                  string
+	EnvironmentID       string
+	ProjectID           string
+	Generation          int64
+	CreatedAt           string
+	ContainerID         *string
+	LauncherInstanceID  *string
+	SidecarContainerID  *string
+	SidecarCertSerial   *string
+	SidecarCertNotAfter *string
 }
 
 type Session struct {
 	RuntimeInstanceID string
 	Epoch             int64
 	UpdatedAt         string
+}
+
+type SupervisorSession struct {
+	RuntimeInstanceID    string
+	SessionID            string
+	Epoch                int64
+	SupervisorInstanceID string
+	Connected            int64
+	UpdatedAt            string
 }
 
 type Termination struct {

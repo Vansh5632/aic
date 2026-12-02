@@ -42,6 +42,7 @@ type Container struct {
 	ID      string
 	Running bool
 	Status  string
+	Role    string
 }
 
 // Runtime is the Docker effect. Create is called only after a lookup shows absence.
@@ -100,17 +101,28 @@ type Policy struct {
 	UID          uint32
 	GID          uint32
 	LauncherPath string
+
+	SidecarPath     string
+	SidecarImage    string
+	SidecarCPU      int64
+	SidecarMemory   int64
+	SidecarPids     int64
+	SidecarRedial   time.Duration
+	ControlEndpoint string
+	ControlNetwork  string
 }
 
 // Loop reconciles desired environment state with Docker and the launcher.
 type Loop struct {
-	DB      *store.DB
-	Runtime Runtime
-	Dial    Dial
-	Now     func() time.Time
-	NewID   func() string
-	Policy  Policy
-	wait    map[string]time.Time
+	DB       *store.DB
+	Runtime  Runtime
+	Sidecars SidecarRuntime
+	Issuer   CertIssuer
+	Dial     Dial
+	Now      func() time.Time
+	NewID    func() string
+	Policy   Policy
+	wait     map[string]time.Time
 }
 
 // Pass runs one reconciliation of every environment.
@@ -156,13 +168,24 @@ func (l *Loop) one(ctx context.Context, env sqlcgen.Environment) error {
 		if err != nil {
 			return l.markUnknown(ctx, env)
 		}
-		if len(found) > 0 && (runtime.ContainerID == nil || *runtime.ContainerID == "") {
-			if err := l.DB.Queries().SetRuntimeObservation(ctx, sqlcgen.SetRuntimeObservationParams{
-				ContainerID: &found[0].ID, LauncherInstanceID: runtime.LauncherInstanceID, ID: runtime.ID,
-			}); err != nil {
+		workloads, sidecars := splitRoles(found)
+		if len(workloads) > 1 || len(sidecars) > 1 {
+			return l.markUnknown(ctx, env)
+		}
+		if (runtime.ContainerID == nil || *runtime.ContainerID == "") && len(workloads) == 1 {
+			if err := l.rememberWorkload(ctx, &runtime, workloads[0].ID); err != nil {
 				return err
 			}
-			runtime.ContainerID = &found[0].ID
+		}
+		if (runtime.SidecarContainerID == nil || *runtime.SidecarContainerID == "") && len(sidecars) == 1 {
+			if err := l.rememberSidecar(ctx, &runtime, sidecars[0].ID); err != nil {
+				return err
+			}
+		}
+	}
+	if env.ObservedState == string(lifecycle.EnvRunning) {
+		if err := l.noteSidecar(ctx, runtime); err != nil {
+			return err
 		}
 	}
 	action := lifecycle.NextRuntimeAction(env.DesiredState, lifecycle.EnvState(env.ObservedState), lifecycle.JobState(job.Status), hasJob)
@@ -246,57 +269,59 @@ func recreateAction(env sqlcgen.Environment, hasRuntime, hasJob bool) lifecycle.
 }
 
 func (l *Loop) create(ctx context.Context, env sqlcgen.Environment, runtime sqlcgen.RuntimeInstance, hasRuntime bool, found []Container) error {
-	if len(found) > 0 {
-		// The labeled container is the generation. Walk the legal create
-		// transitions and close RECREATE. The next pass starts it.
-		if err := l.applyEnv(ctx, env.ID, lifecycle.EnvCreateAuthorized); err != nil {
-			return err
-		}
-		if err := l.applyEnv(ctx, env.ID, lifecycle.EnvCreationConfirmed); err != nil {
-			return err
-		}
-		return l.finishRecreate(ctx, env.ID)
+	workloads, sidecars := splitRoles(found)
+	if len(workloads) > 1 || len(sidecars) > 1 {
+		return l.markUnknown(ctx, env)
+	}
+	enabled, err := l.sidecarEnabled()
+	if err != nil {
+		return err
+	}
+	if len(workloads) > 0 && l.sidecarSatisfied(enabled, runtime) {
+		return l.confirmCreated(ctx, env.ID)
 	}
 	if env.DesiredImage == nil || env.DesiredCpuMillis == nil || env.DesiredMemoryBytes == nil || env.DesiredPids == nil {
 		return nil
 	}
-	imageID, err := l.Runtime.ImageID(ctx, *env.DesiredImage)
-	if err != nil {
-		return err
-	}
-	if !hasRuntime || (runtime.ContainerID != nil && *runtime.ContainerID != "") {
-		var err error
-		runtime, err = l.allocate(ctx, env)
+	if len(workloads) == 0 {
+		imageID, err := l.Runtime.ImageID(ctx, *env.DesiredImage)
 		if err != nil {
 			return err
 		}
-	}
-	if err := l.ensureConfig(ctx, runtime.ID, *env.DesiredImage, imageID, *env.DesiredCpuMillis, *env.DesiredMemoryBytes, *env.DesiredPids); err != nil {
-		return err
+		if !hasRuntime || (runtime.ContainerID != nil && *runtime.ContainerID != "") {
+			runtime, err = l.allocate(ctx, env)
+			if err != nil {
+				return err
+			}
+		}
+		if err := l.ensureConfig(ctx, runtime.ID, *env.DesiredImage, imageID, *env.DesiredCpuMillis, *env.DesiredMemoryBytes, *env.DesiredPids); err != nil {
+			return err
+		}
+		if err := l.applyEnv(ctx, env.ID, lifecycle.EnvCreateAuthorized); err != nil {
+			return err
+		}
+		containerID, err := l.Runtime.Create(ctx, RuntimeSpec{
+			Name: "aic-" + runtime.ID, Image: *env.DesiredImage, LauncherPath: l.Policy.LauncherPath,
+			EnvironmentID: env.ID, ProjectID: env.ProjectID, Generation: runtime.Generation, RuntimeID: runtime.ID,
+			CPUMillis: *env.DesiredCpuMillis, MemoryBytes: *env.DesiredMemoryBytes, Pids: *env.DesiredPids,
+		})
+		if err != nil {
+			return err
+		}
+		if err := hit("after_docker_create"); err != nil {
+			return err
+		}
+		if err := l.rememberWorkload(ctx, &runtime, containerID); err != nil {
+			return err
+		}
 	}
 	if err := l.applyEnv(ctx, env.ID, lifecycle.EnvCreateAuthorized); err != nil {
 		return err
 	}
-	containerID, err := l.Runtime.Create(ctx, RuntimeSpec{
-		Name: "aic-" + runtime.ID, Image: *env.DesiredImage, LauncherPath: l.Policy.LauncherPath,
-		EnvironmentID: env.ID, ProjectID: env.ProjectID, Generation: runtime.Generation, RuntimeID: runtime.ID,
-		CPUMillis: *env.DesiredCpuMillis, MemoryBytes: *env.DesiredMemoryBytes, Pids: *env.DesiredPids,
-	})
-	if err != nil {
+	if err := l.ensureSidecar(ctx, env, &runtime); err != nil {
 		return err
 	}
-	if err := hit("after_docker_create"); err != nil {
-		return err
-	}
-	if err := l.DB.Queries().SetRuntimeObservation(ctx, sqlcgen.SetRuntimeObservationParams{
-		ContainerID: &containerID, ID: runtime.ID,
-	}); err != nil {
-		return err
-	}
-	if err := l.applyEnv(ctx, env.ID, lifecycle.EnvCreationConfirmed); err != nil {
-		return err
-	}
-	return l.finishRecreate(ctx, env.ID)
+	return l.confirmCreated(ctx, env.ID)
 }
 
 func (l *Loop) start(ctx context.Context, env sqlcgen.Environment, runtime sqlcgen.RuntimeInstance) error {
@@ -314,6 +339,9 @@ func (l *Loop) start(ctx context.Context, env sqlcgen.Environment, runtime sqlcg
 		if err := l.Runtime.Start(ctx, *runtime.ContainerID); err != nil {
 			return err
 		}
+	}
+	if err := l.startSidecar(ctx, runtime); err != nil {
+		return err
 	}
 	launcher, closeSession, err := l.Dial(ctx, *runtime.ContainerID)
 	if err != nil {
@@ -334,7 +362,14 @@ func (l *Loop) start(ctx context.Context, env sqlcgen.Environment, runtime sqlcg
 }
 
 func (l *Loop) launch(ctx context.Context, env sqlcgen.Environment, runtime sqlcgen.RuntimeInstance, job sqlcgen.Job) error {
-	if runtime.ContainerID == nil {
+	if runtime.ContainerID == nil || *runtime.ContainerID == "" {
+		return nil
+	}
+	ready, err := l.supervisorReady(ctx, runtime)
+	if err != nil {
+		return err
+	}
+	if !ready {
 		return nil
 	}
 	spec, ok := decodeLaunch(job.LaunchSpec)
@@ -345,9 +380,16 @@ func (l *Loop) launch(ctx context.Context, env sqlcgen.Environment, runtime sqlc
 		}
 		return l.applyJob(ctx, job, kind, nil)
 	}
-	attempt, err := l.ensureAttempt(ctx, job, runtime.Generation)
-	if err != nil {
-		return err
+	// A STARTING job is authorized only together with its attempt row.
+	// Launch is called with that attempt id, so a missing row was never dispatched.
+	if job.Status == string(lifecycle.JobStarting) {
+		_, err := l.DB.Queries().GetAttemptByJob(ctx, job.ID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return l.applyJob(ctx, job, lifecycle.JobLaunchFailed, nil)
+		}
+		if err != nil {
+			return err
+		}
 	}
 	launcher, closeSession, err := l.Dial(ctx, *runtime.ContainerID)
 	if err != nil {
@@ -357,8 +399,17 @@ func (l *Loop) launch(ctx context.Context, env sqlcgen.Environment, runtime sqlc
 	if err := l.hello(ctx, runtime, launcher); err != nil {
 		return err
 	}
+	// A different launcher instance is not this runtime's session. Do not
+	// authorize a launch that this pass will not deliver.
 	if runtime.LauncherInstanceID != nil && *runtime.LauncherInstanceID != "" && launcher.InstanceID() != *runtime.LauncherInstanceID {
 		return nil
+	}
+	attempt, err := l.ensureAttempt(ctx, job, runtime.Generation)
+	if errors.Is(err, ErrAttemptMissing) && job.Status == string(lifecycle.JobStarting) {
+		return l.applyJob(ctx, job, lifecycle.JobLaunchFailed, nil)
+	}
+	if err != nil {
+		return err
 	}
 	view, err := launcher.Inspect(ctx, l.NewID(), attempt.ID)
 	if err != nil {
@@ -394,12 +445,12 @@ func (l *Loop) resolve(ctx context.Context, env sqlcgen.Environment, runtime sql
 			return nil
 		}
 	}
-	term, err := l.DB.Queries().GetTerminationByJob(ctx, job.ID)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return err
+	term, termErr := l.DB.Queries().GetTerminationByJob(ctx, job.ID)
+	if termErr != nil && !errors.Is(termErr, sql.ErrNoRows) {
+		return termErr
 	}
 	reason := ""
-	if err == nil {
+	if termErr == nil {
 		reason = term.Reason
 	}
 	attempt, attemptErr := l.DB.Queries().GetAttemptByJob(ctx, job.ID)
@@ -421,7 +472,7 @@ func (l *Loop) resolve(ctx context.Context, env sqlcgen.Environment, runtime sql
 		return err
 	}
 	if runtime.LauncherInstanceID != nil && launcher.InstanceID() != *runtime.LauncherInstanceID {
-		return nil
+		return l.noteDeadline(ctx, job, attempt.ID, term, termErr == nil)
 	}
 	grace := l.Policy.JobCancel.Milliseconds()
 	if grace < 0 {
@@ -434,7 +485,7 @@ func (l *Loop) resolve(ctx context.Context, env sqlcgen.Environment, runtime sql
 	if err := l.applyLauncher(ctx, job, reason, view); err != nil {
 		return err
 	}
-	return l.noteDeadline(ctx, job, attempt.ID, term, err == nil)
+	return l.noteDeadline(ctx, job, attempt.ID, term, termErr == nil)
 }
 
 func (l *Loop) stop(ctx context.Context, env sqlcgen.Environment, runtime sqlcgen.RuntimeInstance) error {
@@ -442,6 +493,12 @@ func (l *Loop) stop(ctx context.Context, env sqlcgen.Environment, runtime sqlcge
 		return nil
 	}
 	seconds := int(l.Policy.RuntimeStop / time.Second)
+	if err := l.stopSidecar(ctx, runtime, seconds); err != nil {
+		if errors.Is(err, errSidecarRunning) {
+			return nil
+		}
+		return err
+	}
 	if err := l.Runtime.Stop(ctx, *runtime.ContainerID, seconds); err != nil {
 		return err
 	}
@@ -456,6 +513,16 @@ func (l *Loop) stop(ctx context.Context, env sqlcgen.Environment, runtime sqlcge
 }
 
 func (l *Loop) remove(ctx context.Context, env sqlcgen.Environment, runtime sqlcgen.RuntimeInstance) error {
+	if runtime.SidecarContainerID != nil && *runtime.SidecarContainerID != "" && l.Sidecars != nil {
+		if err := l.Sidecars.Remove(ctx, *runtime.SidecarContainerID); err != nil {
+			return err
+		}
+	}
+	if l.Issuer != nil && runtime.SidecarCertSerial != nil && *runtime.SidecarCertSerial != "" {
+		if err := l.Issuer.Remove(runtime.ID); err != nil {
+			return err
+		}
+	}
 	if runtime.ContainerID != nil && *runtime.ContainerID != "" {
 		if err := l.Runtime.Remove(ctx, *runtime.ContainerID); err != nil {
 			return err
@@ -685,7 +752,7 @@ func (l *Loop) ensureAttempt(ctx context.Context, job sqlcgen.Job, generation in
 	}
 	decision := lifecycle.ApplyJob(lifecycle.JobState(job.Status), lifecycle.JobInput{Kind: lifecycle.JobLaunchAuthorized})
 	if decision.Class != lifecycle.Valid {
-		return sqlcgen.Attempt{}, err
+		return sqlcgen.Attempt{}, ErrAttemptMissing
 	}
 	now := l.Now().UTC().Format(time.RFC3339Nano)
 	attempt := sqlcgen.Attempt{

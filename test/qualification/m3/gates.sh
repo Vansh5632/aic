@@ -7,9 +7,12 @@ cd "$dir"
 aicd="$dir/aicd"
 aic="$dir/aic"
 launcher="$dir/aic-launcher"
+sidecar="$dir/aic-sidecar"
 sql="$dir/m3-sql"
 migrations="$dir/migrations"
 image="${M3_IMAGE:-alpine:latest}"
+sidecar_image="${M3_SIDECAR_IMAGE:-debian:bookworm-slim}"
+ca=""
 fails=0
 pid=""
 socket=""
@@ -44,6 +47,7 @@ start_daemon() {
     tmp="$(mktemp -d)"
     socket="$tmp/aic.sock"
     db="$tmp/aic.db"
+    ca="$tmp/ca"
   fi
   if [[ -n "${M3_DAEMON_ENV:-}" ]]; then
     # shellcheck disable=SC2086
@@ -51,13 +55,19 @@ start_daemon() {
       --socket "$socket" --db "$db" --migrations "$migrations" \
       --launcher "$launcher" \
       --job-cancel-grace 10s --runtime-stop-grace 15s --termination-verify 5s \
-      --job-uid 65534 --job-gid 65534 &
+      --job-uid 65534 --job-gid 65534 \
+      --sidecar "$sidecar" --sidecar-image "$sidecar_image" \
+      --sidecar-cpu-millis 100 --sidecar-memory-bytes 67108864 --sidecar-pids 64 \
+      --sidecar-redial 1s --sidecar-cert-lifetime 24h --control-port 7443 --ca-dir "$ca" &
   else
     "$aicd" \
     --socket "$socket" --db "$db" --migrations "$migrations" \
     --launcher "$launcher" \
     --job-cancel-grace 10s --runtime-stop-grace 15s --termination-verify 5s \
-      --job-uid 65534 --job-gid 65534 &
+      --job-uid 65534 --job-gid 65534 \
+      --sidecar "$sidecar" --sidecar-image "$sidecar_image" \
+      --sidecar-cpu-millis 100 --sidecar-memory-bytes 67108864 --sidecar-pids 64 \
+      --sidecar-redial 1s --sidecar-cert-lifetime 24h --control-port 7443 --ca-dir "$ca" &
   fi
   pid="$!"
   for _ in $(seq 1 50); do

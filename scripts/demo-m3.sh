@@ -26,13 +26,17 @@ CGO_ENABLED=1 go build -o "$tmp/aicd" ./cmd/aicd
 CGO_ENABLED=0 go build -o "$tmp/aic" ./cmd/aic
 make -s target/x86_64-unknown-linux-musl/release/aic-launcher
 cp target/x86_64-unknown-linux-musl/release/aic-launcher "$tmp/aic-launcher"
+CGO_ENABLED=0 go build -o "$tmp/aic-sidecar" ./cmd/aic-sidecar
 
 echo "demo: start aicd"
 "$tmp/aicd" \
   --socket "$socket" --db "$db" --migrations "$root/migrations" \
   --launcher "$tmp/aic-launcher" \
   --job-cancel-grace 10s --runtime-stop-grace 15s --termination-verify 5s \
-  --job-uid 65534 --job-gid 65534 &
+  --job-uid 65534 --job-gid 65534 \
+  --sidecar "$tmp/aic-sidecar" --sidecar-image "${M3_SIDECAR_IMAGE:-debian:bookworm-slim}" \
+  --sidecar-cpu-millis 100 --sidecar-memory-bytes 67108864 --sidecar-pids 64 \
+  --sidecar-redial 1s --sidecar-cert-lifetime 24h --control-port 7443 --ca-dir "$tmp/ca" &
 pid="$!"
 for _ in $(seq 1 50); do
   [[ -S "$socket" ]] && break

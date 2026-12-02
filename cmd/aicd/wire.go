@@ -2,12 +2,15 @@ package main
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	launcherv1 "github.com/vansh5632/aic/gen/go/launcher/v1"
+	"github.com/vansh5632/aic/internal/admission"
 	"github.com/vansh5632/aic/internal/broker"
 	"github.com/vansh5632/aic/internal/journal"
 	"github.com/vansh5632/aic/internal/launcherclient"
+	"github.com/vansh5632/aic/internal/supervisor"
 )
 
 type dockerRuntime struct{ client *broker.Client }
@@ -40,7 +43,7 @@ func (d dockerRuntime) FindByLabels(ctx context.Context, labels map[string]strin
 	}
 	out := make([]journal.Container, 0, len(found))
 	for _, item := range found {
-		out = append(out, journal.Container{ID: item.ID, Running: item.Running, Status: item.Status})
+		out = append(out, journal.Container{ID: item.ID, Running: item.Running, Status: item.Status, Role: item.Labels[broker.LabelRole]})
 	}
 	return out, nil
 }
@@ -182,3 +185,70 @@ const (
 	lifecyclePhaseStartFailed = "START_FAILED"
 	lifecyclePhaseExited      = "EXITED"
 )
+
+type dockerSidecar struct{ client *broker.Client }
+
+func (d dockerSidecar) Create(ctx context.Context, spec journal.SidecarSpec) (string, error) {
+	return d.client.CreateSidecar(ctx, broker.SidecarSpec{
+		Name: spec.Name, Image: spec.Image, BinaryPath: spec.BinaryPath, CertDir: spec.CertDir,
+		Endpoint: spec.Endpoint, Redial: spec.Redial, Network: spec.Network,
+		EnvironmentID: spec.EnvironmentID, ProjectID: spec.ProjectID, Generation: spec.Generation, RuntimeID: spec.RuntimeID,
+		CPUMillis: spec.CPUMillis, MemoryBytes: spec.MemoryBytes, Pids: spec.Pids,
+	})
+}
+
+func (d dockerSidecar) Start(ctx context.Context, id string) error { return d.client.Start(ctx, id) }
+func (d dockerSidecar) Stop(ctx context.Context, id string, timeoutSeconds int) error {
+	return d.client.Stop(ctx, id, timeoutSeconds)
+}
+func (d dockerSidecar) Remove(ctx context.Context, id string) error { return d.client.Remove(ctx, id) }
+func (d dockerSidecar) Inspect(ctx context.Context, id string) (journal.Container, error) {
+	state, err := d.client.Inspect(ctx, id)
+	if err != nil {
+		return journal.Container{}, err
+	}
+	return journal.Container{ID: id, Running: state.Running, Status: state.Status, Role: broker.RoleSidecar}, nil
+}
+
+type certIssuer struct{ auth *supervisor.Authority }
+
+func (c certIssuer) Issue(runtimeID string, generation int64) (journal.CertMaterial, error) {
+	issued, err := c.auth.Issue(runtimeID, generation)
+	if err != nil {
+		return journal.CertMaterial{}, err
+	}
+	return journal.CertMaterial{Serial: issued.Serial, NotAfter: issued.NotAfter, Dir: issued.Dir}, nil
+}
+
+func (c certIssuer) Dir(runtimeID string) string { return c.auth.Dir(runtimeID) }
+func (c certIssuer) Remove(runtimeID string) error {
+	return c.auth.Remove(runtimeID)
+}
+
+type supervisorRegistrar struct{ svc *admission.Service }
+
+func (r supervisorRegistrar) Register(ctx context.Context, claim supervisor.Claim) (supervisor.Grant, error) {
+	grant, err := r.svc.RegisterSupervisor(ctx, admission.SupervisorClaim{
+		EnvironmentID: claim.EnvironmentID, RuntimeID: claim.RuntimeID, Generation: claim.Generation,
+		SupervisorInstanceID: claim.SupervisorInstanceID, Serial: claim.Serial,
+	})
+	if err != nil {
+		if errors.Is(err, journal.ErrStale) {
+			return supervisor.Grant{}, supervisor.ErrStale
+		}
+		return supervisor.Grant{}, supervisor.ErrRejected
+	}
+	return supervisor.Grant{SessionID: grant.SessionID, Epoch: grant.Epoch}, nil
+}
+
+func (r supervisorRegistrar) Report(ctx context.Context, runtimeID string, epoch uint64) error {
+	err := r.svc.ReportSupervisor(ctx, runtimeID, epoch)
+	if errors.Is(err, journal.ErrStale) {
+		return supervisor.ErrStale
+	}
+	return err
+}
+
+func (r supervisorRegistrar) Disconnect(ctx context.Context, runtimeID string, epoch uint64) error {
+	return r.svc.DisconnectSupervisor(ctx, runtimeID, epoch)
+}

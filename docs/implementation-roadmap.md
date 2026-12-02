@@ -239,7 +239,7 @@ Environment names are unique within a project until deletion is verified. Verifi
 
 ### M4 — Sidecar, reverse gRPC, and the control network
 
-**Prerequisite decision:** the sidecar's V1 responsibilities relative to the launcher. ADR-0005 assigns execution evidence and local journal state to the sidecar. ADR-0006 gives process ownership and the execution journal to the launcher and connects the launcher to the broker through Attach. The sidecar has a separate PID namespace, no Docker socket, and no shared writable directory with the workload, so it cannot observe the job directly. Decide what the sidecar holds and reports before building it, and record the decision.
+**Prerequisite decision:** ADR-0012. The sidecar is the control presence for one runtime generation. It holds that generation's certificate and a supervisor session. Job launch, cancel, inspect, and log read stay on the launcher. The sidecar keeps no execution journal.
 
 **Build:**
 - An internal certificate authority in `aicd` that issues a per-runtime certificate to each sidecar. Mutual TLS on the stream.
@@ -343,8 +343,7 @@ Interactive terminal sessions (FR-05) need a design first. Reconnect behavior is
 
 | Item | Blocks | Source |
 | --- | --- | --- |
-| Sidecar responsibilities relative to the launcher | M4 | ADR-0005, ADR-0006 |
-| Certificate issuance and rotation | M4 | ADR-0004 |
+| Certificate renewal within a generation, and authority rotation | After the M4 issuance recorded in ADR-0012 | ADR-0004, ADR-0012 |
 | Terminal session model and reconnect | After M4 | `ARCHITECTURE.MD` |
 | Firewall backend qualification | M7 | FR-89 |
 | Numerical defaults in ADR-0008 | M6 to M8 | FR-72, FR-85, FR-91, FR-101, FR-105 |

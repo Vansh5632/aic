@@ -1229,21 +1229,23 @@ func (x *ListEnvironmentsResponse) GetEnvironments() []*Environment {
 }
 
 type Environment struct {
-	state              protoimpl.MessageState `protogen:"open.v1"`
-	Id                 string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	ProjectId          string                 `protobuf:"bytes,2,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
-	WorkspaceId        string                 `protobuf:"bytes,3,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
-	Name               string                 `protobuf:"bytes,4,opt,name=name,proto3" json:"name,omitempty"`
-	DesiredState       string                 `protobuf:"bytes,5,opt,name=desired_state,json=desiredState,proto3" json:"desired_state,omitempty"`
-	DesiredRevision    int64                  `protobuf:"varint,6,opt,name=desired_revision,json=desiredRevision,proto3" json:"desired_revision,omitempty"`
-	ObservedState      string                 `protobuf:"bytes,7,opt,name=observed_state,json=observedState,proto3" json:"observed_state,omitempty"`
-	CreatedAt          string                 `protobuf:"bytes,8,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
-	DesiredImage       string                 `protobuf:"bytes,9,opt,name=desired_image,json=desiredImage,proto3" json:"desired_image,omitempty"`
-	DesiredCpuMillis   int64                  `protobuf:"varint,10,opt,name=desired_cpu_millis,json=desiredCpuMillis,proto3" json:"desired_cpu_millis,omitempty"`
-	DesiredMemoryBytes int64                  `protobuf:"varint,11,opt,name=desired_memory_bytes,json=desiredMemoryBytes,proto3" json:"desired_memory_bytes,omitempty"`
-	DesiredPids        int64                  `protobuf:"varint,12,opt,name=desired_pids,json=desiredPids,proto3" json:"desired_pids,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	state               protoimpl.MessageState `protogen:"open.v1"`
+	Id                  string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	ProjectId           string                 `protobuf:"bytes,2,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	WorkspaceId         string                 `protobuf:"bytes,3,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
+	Name                string                 `protobuf:"bytes,4,opt,name=name,proto3" json:"name,omitempty"`
+	DesiredState        string                 `protobuf:"bytes,5,opt,name=desired_state,json=desiredState,proto3" json:"desired_state,omitempty"`
+	DesiredRevision     int64                  `protobuf:"varint,6,opt,name=desired_revision,json=desiredRevision,proto3" json:"desired_revision,omitempty"`
+	ObservedState       string                 `protobuf:"bytes,7,opt,name=observed_state,json=observedState,proto3" json:"observed_state,omitempty"`
+	CreatedAt           string                 `protobuf:"bytes,8,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	DesiredImage        string                 `protobuf:"bytes,9,opt,name=desired_image,json=desiredImage,proto3" json:"desired_image,omitempty"`
+	DesiredCpuMillis    int64                  `protobuf:"varint,10,opt,name=desired_cpu_millis,json=desiredCpuMillis,proto3" json:"desired_cpu_millis,omitempty"`
+	DesiredMemoryBytes  int64                  `protobuf:"varint,11,opt,name=desired_memory_bytes,json=desiredMemoryBytes,proto3" json:"desired_memory_bytes,omitempty"`
+	DesiredPids         int64                  `protobuf:"varint,12,opt,name=desired_pids,json=desiredPids,proto3" json:"desired_pids,omitempty"`
+	SupervisorConnected bool                   `protobuf:"varint,13,opt,name=supervisor_connected,json=supervisorConnected,proto3" json:"supervisor_connected,omitempty"`
+	SupervisorEpoch     int64                  `protobuf:"varint,14,opt,name=supervisor_epoch,json=supervisorEpoch,proto3" json:"supervisor_epoch,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *Environment) Reset() {
@@ -1356,6 +1358,20 @@ func (x *Environment) GetDesiredMemoryBytes() int64 {
 func (x *Environment) GetDesiredPids() int64 {
 	if x != nil {
 		return x.DesiredPids
+	}
+	return 0
+}
+
+func (x *Environment) GetSupervisorConnected() bool {
+	if x != nil {
+		return x.SupervisorConnected
+	}
+	return false
+}
+
+func (x *Environment) GetSupervisorEpoch() int64 {
+	if x != nil {
+		return x.SupervisorEpoch
 	}
 	return 0
 }
@@ -2705,7 +2721,7 @@ const file_api_v1_metadata_proto_rawDesc = "" +
 	"\n" +
 	"project_id\x18\x01 \x01(\tR\tprojectId\"S\n" +
 	"\x18ListEnvironmentsResponse\x127\n" +
-	"\fenvironments\x18\x01 \x03(\v2\x13.api.v1.EnvironmentR\fenvironments\"\xb1\x03\n" +
+	"\fenvironments\x18\x01 \x03(\v2\x13.api.v1.EnvironmentR\fenvironments\"\x8f\x04\n" +
 	"\vEnvironment\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1d\n" +
 	"\n" +
@@ -2721,7 +2737,9 @@ const file_api_v1_metadata_proto_rawDesc = "" +
 	"\x12desired_cpu_millis\x18\n" +
 	" \x01(\x03R\x10desiredCpuMillis\x120\n" +
 	"\x14desired_memory_bytes\x18\v \x01(\x03R\x12desiredMemoryBytes\x12!\n" +
-	"\fdesired_pids\x18\f \x01(\x03R\vdesiredPids\"\xda\x01\n" +
+	"\fdesired_pids\x18\f \x01(\x03R\vdesiredPids\x121\n" +
+	"\x14supervisor_connected\x18\r \x01(\bR\x13supervisorConnected\x12)\n" +
+	"\x10supervisor_epoch\x18\x0e \x01(\x03R\x0fsupervisorEpoch\"\xda\x01\n" +
 	"\x10SetConfigRequest\x12'\n" +
 	"\x0fidempotency_key\x18\x01 \x01(\tR\x0eidempotencyKey\x12\x1d\n" +
 	"\n" +

@@ -676,12 +676,13 @@ None of the Docker Attach, `userns-remap`, mount-isolation, sync, crash, backup,
 - Go for orchestration and infrastructure programs, and Rust for `aic-launcher`. This is proposed in ADR-0009. M0 already used that selection.
 - Launcher protocol v1: the frame layout, `HELLO`, `LAUNCH`, `INSPECT`, `CANCEL`, shutdown, session epochs, and error codes. The M3 log read is recorded in ADR-0010 and is not yet in the proto file. This protocol is proposed in ADR-0010. ADR-0006 gates 1 through 9 passed on the lab VM; the record is `docs/qualification/m1-2026-11-27.md`. The two gate 5 windows that need the execution journal were not run.
 - Environment names unique within a project until verified deletion, immutable environment IDs, and recreation that keeps the ID and allocates a new runtime generation. Desired runtime configuration on the environment and an immutable snapshot on each generation, including an explicit image reference, resolved image ID, and CPU, memory, and PID limits. Recorded in ADR-0011. Not yet implemented.
+- The V1 sidecar is the control presence for one runtime generation. It holds that generation's certificate and a supervisor session whose epoch is separate from the launcher epoch. Job launch, cancel, inspect, and log read stay on the launcher. Start is complete when the workload is observed running. Sidecar exit leaves the workload running and does not restart the sidecar or stop the environment. Mutual TLS uses one host-issued certificate per generation. Recorded in ADR-0012. Implemented in this tree. Its qualification run is not recorded.
 
 **Open, and not part of a closed decision**
 
 - Log retention after the launcher process is gone, and retrieval from a stopped container. The live offset read is recorded in ADR-0010. Heartbeat timing and reconnect backoff for the launcher channel remain open.
 - Per-job cgroups and any guarantee that every descendant process can be canceled.
-- Sidecar and workload startup order, and the liveness policy after sidecar failure. The execution journal's location and intent-before-effect order are ADR-0011. Crash durability of that store is not a passed test.
+- The execution journal's location and intent-before-effect order are ADR-0011. Crash durability of that store is not a passed test. Sidecar startup order and the liveness policy after sidecar failure are recorded in ADR-0012.
 - Terminal session reconnect behavior.
 - Docker Engine, `userns-remap`, bind-mount, firewall-backend, cgroup, and Attach compatibility on the supported host. Failure of a critical gate reopens the affected mechanism. It does not silently drop the ownership, isolation, or admission invariants.
 - Whether the ADR-0008 hierarchy wording supersedes the runtime-managed cgroup sentences in ADR-0005 and ADR-0006. The stricter hierarchy is the direction documented here. Supersession is not approved.

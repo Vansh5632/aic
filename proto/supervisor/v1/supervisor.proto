@@ -1,0 +1,63 @@
+syntax = "proto3";
+
+package supervisor.v1;
+
+option go_package = "github.com/vansh5632/aic/gen/go/supervisor/v1;supervisorv1";
+
+// ErrorCode is the failure a supervisor stream reports.
+enum ErrorCode {
+  ERROR_CODE_UNSPECIFIED = 0;
+  ERROR_CODE_STALE_SESSION = 1;
+  ERROR_CODE_REJECTED = 2;
+}
+
+// Supervisor is the reverse control stream from one sidecar.
+service Supervisor {
+  // Connect is the sidecar's authenticated session.
+  rpc Connect(stream SidecarMessage) returns (stream DaemonMessage);
+}
+
+// SidecarMessage is one frame from the sidecar.
+message SidecarMessage {
+  oneof body {
+    Register register = 1;
+    Report report = 2;
+  }
+}
+
+// Register presents the runtime claims. The claims are not credentials.
+message Register {
+  string environment_id = 1;
+  string runtime_instance_id = 2;
+  int64 runtime_generation = 3;
+  string supervisor_instance_id = 4;
+  uint32 protocol_version = 5;
+}
+
+// Report carries the session epoch the sidecar was given.
+message Report {
+  uint64 epoch = 1;
+}
+
+// DaemonMessage is one frame from the broker.
+message DaemonMessage {
+  oneof body {
+    RegisterReply register_reply = 1;
+    Superseded superseded = 2;
+    Error error = 3;
+  }
+}
+
+// RegisterReply assigns the authoritative supervisor session.
+message RegisterReply {
+  string session_id = 1;
+  uint64 epoch = 2;
+}
+
+// Superseded tells a stream that a newer session replaced it.
+message Superseded {}
+
+// Error rejects the frame that was just received.
+message Error {
+  ErrorCode code = 1;
+}

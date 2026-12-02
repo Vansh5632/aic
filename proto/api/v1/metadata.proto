@@ -149,6 +149,8 @@ message Environment {
   int64 desired_cpu_millis = 10;
   int64 desired_memory_bytes = 11;
   int64 desired_pids = 12;
+  bool supervisor_connected = 13;
+  int64 supervisor_epoch = 14;
 }
 
 service EnvironmentService {

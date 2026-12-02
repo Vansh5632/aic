@@ -80,7 +80,11 @@ func (c *Catalog) CreateEnvironment(ctx context.Context, req *apiv1.CreateEnviro
 	if err != nil {
 		return nil, statusFrom(err)
 	}
-	return &apiv1.CreateEnvironmentResponse{Environment: environmentToProto(row)}, nil
+	msg, err := withSupervisor(ctx, c.Admission, row)
+	if err != nil {
+		return nil, statusFrom(err)
+	}
+	return &apiv1.CreateEnvironmentResponse{Environment: msg}, nil
 }
 
 func (c *Catalog) GetEnvironment(ctx context.Context, req *apiv1.GetEnvironmentRequest) (*apiv1.GetEnvironmentResponse, error) {
@@ -88,7 +92,11 @@ func (c *Catalog) GetEnvironment(ctx context.Context, req *apiv1.GetEnvironmentR
 	if err != nil {
 		return nil, statusFrom(err)
 	}
-	return &apiv1.GetEnvironmentResponse{Environment: environmentToProto(row)}, nil
+	msg, err := withSupervisor(ctx, c.Admission, row)
+	if err != nil {
+		return nil, statusFrom(err)
+	}
+	return &apiv1.GetEnvironmentResponse{Environment: msg}, nil
 }
 
 func (c *Catalog) ListEnvironments(ctx context.Context, req *apiv1.ListEnvironmentsRequest) (*apiv1.ListEnvironmentsResponse, error) {
@@ -98,7 +106,11 @@ func (c *Catalog) ListEnvironments(ctx context.Context, req *apiv1.ListEnvironme
 	}
 	out := &apiv1.ListEnvironmentsResponse{}
 	for _, row := range rows {
-		out.Environments = append(out.Environments, environmentToProto(row))
+		msg, err := withSupervisor(ctx, c.Admission, row)
+		if err != nil {
+			return nil, statusFrom(err)
+		}
+		out.Environments = append(out.Environments, msg)
 	}
 	return out, nil
 }
@@ -109,6 +121,17 @@ func workspaceToProto(row sqlcgen.Workspace) *apiv1.Workspace {
 
 func projectToProto(row sqlcgen.Project) *apiv1.Project {
 	return &apiv1.Project{Id: row.ID, WorkspaceId: row.WorkspaceID, Name: row.Name, CreatedAt: row.CreatedAt}
+}
+
+func withSupervisor(ctx context.Context, svc *admission.Service, row sqlcgen.Environment) (*apiv1.Environment, error) {
+	msg := environmentToProto(row)
+	connected, epoch, err := svc.SupervisorStatus(ctx, row.ID)
+	if err != nil {
+		return nil, err
+	}
+	msg.SupervisorConnected = connected
+	msg.SupervisorEpoch = epoch
+	return msg, nil
 }
 
 func environmentToProto(row sqlcgen.Environment) *apiv1.Environment {

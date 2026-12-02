@@ -441,7 +441,7 @@ The M3 acceptance checks are the "Check yourself" list in `docs/implementation-r
 
 ## What this ADR does not decide
 
-M3 owns physical runtime creation and inspection, job execution and termination, launch fencing at the process, and physical execution evidence. The three termination durations are the daemon configuration in ADR-0002. The lab values there are experimental. They are not platform defaults. M4 owns reverse gRPC session establishment, session authentication, physical session fencing, supervisor reconnection, and retrieval of historical execution evidence from the supervisor. Firewall backend choice, certificate setup, and backup format stay outside M2.
+M3 owns physical runtime creation and inspection, job execution and termination, launch fencing at the process, and physical execution evidence. The three termination durations are the daemon configuration in ADR-0002. The lab values there are experimental. They are not platform defaults. M4 owns reverse gRPC session establishment, session authentication, physical session fencing, and supervisor reconnection, as recorded in ADR-0012. The V1 sidecar keeps no execution journal, so supervisor execution records are not an applicable `LOST` source. Firewall backend choice and backup format stay outside M2. Certificate issuance for a runtime generation is ADR-0012.
 
 The M3 implementation choices that were open are recorded in the M3 records section: deadline clock, configuration flags and column types, protobuf field numbers, storing a desired-configuration change until recreate, the job command column, the post-deadline inspection loop, exact name equality, and the log-read cap. Missing durations and missing resource limits are still rejected. The lab durations are not a silent fill.
 

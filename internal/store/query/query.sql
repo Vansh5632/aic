@@ -65,11 +65,13 @@ INSERT INTO runtime_instances (id, environment_id, project_id, generation, creat
 VALUES (?, ?, ?, ?, ?);
 
 -- name: GetRuntimeInstance :one
-SELECT id, environment_id, project_id, generation, created_at, container_id, launcher_instance_id
+SELECT id, environment_id, project_id, generation, created_at, container_id, launcher_instance_id,
+  sidecar_container_id, sidecar_cert_serial, sidecar_cert_not_after
 FROM runtime_instances WHERE id = ?;
 
 -- name: GetLatestRuntime :one
-SELECT id, environment_id, project_id, generation, created_at, container_id, launcher_instance_id
+SELECT id, environment_id, project_id, generation, created_at, container_id, launcher_instance_id,
+  sidecar_container_id, sidecar_cert_serial, sidecar_cert_not_after
 FROM runtime_instances
 WHERE environment_id = ?
 ORDER BY generation DESC
@@ -144,6 +146,36 @@ SELECT runtime_instance_id, epoch, updated_at FROM sessions WHERE runtime_instan
 
 -- name: UpdateSessionEpoch :execrows
 UPDATE sessions SET epoch = ?, updated_at = ? WHERE runtime_instance_id = ?;
+
+-- name: SetSidecarCertificate :exec
+UPDATE runtime_instances
+SET sidecar_cert_serial = ?, sidecar_cert_not_after = ?
+WHERE id = ?;
+
+-- name: SetSidecarContainer :exec
+UPDATE runtime_instances SET sidecar_container_id = ? WHERE id = ?;
+
+-- name: InsertSupervisorSession :exec
+INSERT INTO supervisor_sessions (
+  runtime_instance_id, session_id, epoch, supervisor_instance_id, connected, updated_at
+) VALUES (?, ?, ?, ?, ?, ?);
+
+-- name: GetSupervisorSession :one
+SELECT runtime_instance_id, session_id, epoch, supervisor_instance_id, connected, updated_at
+FROM supervisor_sessions WHERE runtime_instance_id = ?;
+
+-- name: ReplaceSupervisorSession :execrows
+UPDATE supervisor_sessions
+SET session_id = ?, epoch = ?, supervisor_instance_id = ?, connected = 1, updated_at = ?
+WHERE runtime_instance_id = ? AND epoch < ?;
+
+-- name: DisconnectSupervisorSession :execrows
+UPDATE supervisor_sessions
+SET connected = 0, updated_at = ?
+WHERE runtime_instance_id = ? AND epoch = ? AND connected = 1;
+
+-- name: DisconnectAllSupervisorSessions :exec
+UPDATE supervisor_sessions SET connected = 0, updated_at = ? WHERE connected = 1;
 
 -- name: GetOperationByKey :one
 SELECT id, scope_type, scope_id, idempotency_key, fingerprint, payload, state, operation_type, target_id, revision, created_at

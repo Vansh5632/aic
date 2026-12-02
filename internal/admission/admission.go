@@ -176,6 +176,9 @@ func (s *Service) SubmitJob(ctx context.Context, key, environmentID string, spec
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
+		if err := s.supervisorAllowsSubmit(ctx, q, env); err != nil {
+			return err
+		}
 		if env.DesiredState == "STOPPED" {
 			rows, err := q.UpdateEnvironmentDesired(ctx, sqlcgen.UpdateEnvironmentDesiredParams{
 				DesiredState: "RUNNING", ID: env.ID, DesiredRevision: env.DesiredRevision,

@@ -321,6 +321,33 @@ func TestSetDesiredUnknownEnvironmentNotFound(t *testing.T) {
 	}
 }
 
+func TestStopLeavesStoppedObservation(t *testing.T) {
+	svc := newSvc(t)
+	ctx := context.Background()
+	env := seedRunning(t, svc)
+	rows, err := svc.DB.Queries().UpdateEnvironmentObserved(ctx, sqlcgen.UpdateEnvironmentObservedParams{
+		ObservedState: "STOPPED", ID: env.ID,
+	})
+	if err != nil || rows != 1 {
+		t.Fatal(err)
+	}
+	durations := Durations{JobCancel: time.Second, RuntimeStop: time.Second, Verify: time.Second}
+	got, err := svc.Stop(ctx, "stop", env.ProjectID, env.Name, durations)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.DesiredState != "STOPPED" || got.ObservedState != "STOPPED" {
+		t.Fatalf("desired %s observed %s", got.DesiredState, got.ObservedState)
+	}
+	again, err := svc.Stop(ctx, "stop-again", env.ProjectID, env.Name, durations)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.DesiredState != "STOPPED" || again.ObservedState != "STOPPED" {
+		t.Fatalf("second stop desired %s observed %s", again.DesiredState, again.ObservedState)
+	}
+}
+
 func TestCancelPreservesStartedAt(t *testing.T) {
 	svc := newSvc(t)
 	ctx := context.Background()
@@ -492,6 +519,138 @@ func newSvc(t *testing.T) *Service {
 	t.Cleanup(func() { _ = db.Close() })
 	return New(db)
 }
+
+func TestFR22SupervisorEpochLeavesLauncherEpoch(t *testing.T) {
+	svc := newSvc(t)
+	ctx := context.Background()
+	env := seedRunning(t, svc)
+	insertRuntime(t, svc, env, "rt", 1)
+	if err := svc.DB.Queries().InsertSession(ctx, sqlcgen.InsertSessionParams{
+		RuntimeInstanceID: "rt", Epoch: 4, UpdatedAt: "t",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	grant, err := svc.RegisterSupervisor(ctx, SupervisorClaim{
+		EnvironmentID: env.ID, RuntimeID: "rt", Generation: 1, SupervisorInstanceID: "side", Serial: "abc",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if grant.Epoch != 1 {
+		t.Fatalf("supervisor epoch %d", grant.Epoch)
+	}
+	session, err := svc.DB.Queries().GetSession(ctx, "rt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if session.Epoch != 4 {
+		t.Fatalf("launcher epoch %d", session.Epoch)
+	}
+}
+
+func TestFR22SupervisorEpochCannotDecrease(t *testing.T) {
+	svc := newSvc(t)
+	ctx := context.Background()
+	env := seedRunning(t, svc)
+	insertRuntime(t, svc, env, "rt", 1)
+	if _, err := svc.RegisterSupervisor(ctx, SupervisorClaim{
+		EnvironmentID: env.ID, RuntimeID: "rt", Generation: 1, SupervisorInstanceID: "side", Serial: "abc",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.RegisterSupervisor(ctx, SupervisorClaim{
+		EnvironmentID: env.ID, RuntimeID: "rt", Generation: 1, SupervisorInstanceID: "side", Serial: "abc",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := svc.DB.SQL.ExecContext(ctx, `UPDATE supervisor_sessions SET epoch = 1 WHERE runtime_instance_id = ?`, "rt")
+	if err == nil {
+		t.Fatal("decreasing supervisor epoch was accepted")
+	}
+	sess, err := svc.DB.Queries().GetSupervisorSession(ctx, "rt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sess.Epoch != 2 {
+		t.Fatalf("epoch %d", sess.Epoch)
+	}
+}
+
+func TestFR22ReportFromOlderEpochRejected(t *testing.T) {
+	svc := newSvc(t)
+	ctx := context.Background()
+	env := seedRunning(t, svc)
+	insertRuntime(t, svc, env, "rt", 1)
+	first, err := svc.RegisterSupervisor(ctx, SupervisorClaim{
+		EnvironmentID: env.ID, RuntimeID: "rt", Generation: 1, SupervisorInstanceID: "side", Serial: "abc",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := svc.RegisterSupervisor(ctx, SupervisorClaim{
+		EnvironmentID: env.ID, RuntimeID: "rt", Generation: 1, SupervisorInstanceID: "side-2", Serial: "abc",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.Epoch <= first.Epoch {
+		t.Fatalf("epoch %d then %d", first.Epoch, second.Epoch)
+	}
+	if err := svc.ReportSupervisor(ctx, "rt", first.Epoch); !errors.Is(err, journal.ErrStale) {
+		t.Fatalf("older report: %v", err)
+	}
+}
+
+func TestADR0012SubmitRejectedWhileDisconnected(t *testing.T) {
+	svc := newSvc(t)
+	svc.Now = func() time.Time { return time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC) }
+	ctx := context.Background()
+	env := seedRunning(t, svc)
+	insertRuntime(t, svc, env, "rt", 1)
+	spec := &apiv1.LaunchSpec{Argv: []string{"echo"}}
+	if _, err := svc.SubmitJob(ctx, "down", env.ID, spec, 128); !errors.Is(err, ErrRejected) {
+		t.Fatalf("disconnected submit: %v", err)
+	}
+	if _, err := svc.RegisterSupervisor(ctx, SupervisorClaim{
+		EnvironmentID: env.ID, RuntimeID: "rt", Generation: 1, SupervisorInstanceID: "side", Serial: "abc",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.SubmitJob(ctx, "up", env.ID, spec, 128); err != nil {
+		t.Fatal(err)
+	}
+	past := svc.Now().Add(-time.Hour).Format(time.RFC3339Nano)
+	if err := svc.DB.Queries().SetSidecarCertificate(ctx, sqlcgen.SetSidecarCertificateParams{
+		SidecarCertSerial: strPtr("abc"), SidecarCertNotAfter: &past, ID: "rt",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.SubmitJob(ctx, "expired", env.ID, spec, 128); !errors.Is(err, ErrRejected) {
+		t.Fatalf("expired submit: %v", err)
+	}
+}
+
+func insertRuntime(t *testing.T, svc *Service, env sqlcgen.Environment, id string, generation int64) {
+	t.Helper()
+	ctx := context.Background()
+	if err := svc.DB.Queries().InsertRuntimeInstance(ctx, sqlcgen.InsertRuntimeInstanceParams{
+		ID: id, EnvironmentID: env.ID, ProjectID: env.ProjectID, Generation: generation, CreatedAt: "t",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	serial := "abc"
+	until := time.Now().Add(time.Hour).UTC().Format(time.RFC3339Nano)
+	if svc.Now != nil {
+		until = svc.Now().Add(time.Hour).UTC().Format(time.RFC3339Nano)
+	}
+	if err := svc.DB.Queries().SetSidecarCertificate(ctx, sqlcgen.SetSidecarCertificateParams{
+		SidecarCertSerial: &serial, SidecarCertNotAfter: &until, ID: id,
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func strPtr(v string) *string { return &v }
 
 func migrationsDir(t *testing.T) string {
 	t.Helper()

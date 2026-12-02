@@ -186,7 +186,10 @@ func (s *Service) stopOrDelete(ctx context.Context, key, projectID, name, desire
 	}
 	req := &apiv1.OperationRequest{OperationType: opType, ProjectId: projectID, Name: name, TargetId: env.ID, DesiredState: desired}
 	err = s.record(ctx, env.ProjectID, key, env.ID, req, func(q *sqlcgen.Queries, operationID string) error {
-		current := env
+		current, err := q.GetEnvironment(ctx, env.ID)
+		if err != nil {
+			return err
+		}
 		if current.DesiredState != desired {
 			rows, err := q.UpdateEnvironmentDesired(ctx, sqlcgen.UpdateEnvironmentDesiredParams{
 				DesiredState: desired, ID: current.ID, DesiredRevision: current.DesiredRevision,
@@ -197,10 +200,9 @@ func (s *Service) stopOrDelete(ctx context.Context, key, projectID, name, desire
 			if rows != 1 {
 				return journal.ErrStale
 			}
-			current.DesiredRevision++
 		}
 		if current.ObservedState == string(lifecycle.EnvRunning) {
-			decision := lifecycle.ApplyEnv(lifecycle.EnvRunning, lifecycle.EnvInput{Kind: lifecycle.EnvStopAuthorized})
+			decision := lifecycle.ApplyEnv(lifecycle.EnvState(current.ObservedState), lifecycle.EnvInput{Kind: lifecycle.EnvStopAuthorized})
 			if decision.Class != lifecycle.Valid {
 				return fmt.Errorf("stop from %s: %w", current.ObservedState, ErrRejected)
 			}

@@ -14,6 +14,14 @@ const (
 	LabelProject     = "aic.project_id"
 	LabelGeneration  = "aic.generation"
 	LabelRuntime     = "aic.runtime_id"
+	LabelRole        = "aic.role"
+	RoleWorkload     = "workload"
+	RoleSidecar      = "sidecar"
+
+	// ControlNetworkName is the Docker network the sidecar uses to dial aicd.
+	ControlNetworkName = "aic-control"
+	LabelNetwork       = "aic.network"
+	NetworkControl     = "control"
 )
 
 // RuntimeSpec is one offline runtime generation. The caller supplies the image
@@ -139,5 +147,6 @@ func runtimeLabels(spec RuntimeSpec) map[string]string {
 		LabelProject:     spec.ProjectID,
 		LabelGeneration:  strconv.FormatInt(spec.Generation, 10),
 		LabelRuntime:     spec.RuntimeID,
+		LabelRole:        RoleWorkload,
 	}
 }

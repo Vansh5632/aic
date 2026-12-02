@@ -19,6 +19,7 @@ CGO_ENABLED=1 go test -c -o "$stage/admission.test" ./internal/admission
 CGO_ENABLED=1 go test -c -o "$stage/api.test" ./internal/api
 CGO_ENABLED=1 go build -o "$stage/aicd" ./cmd/aicd
 CGO_ENABLED=0 go build -o "$stage/aic" ./cmd/aic
+CGO_ENABLED=0 go build -o "$stage/aic-sidecar" ./cmd/aic-sidecar
 CGO_ENABLED=1 go build -o "$stage/m3-sql" ./test/qualification/m3
 make -s target/x86_64-unknown-linux-musl/release/aic-launcher
 cp target/x86_64-unknown-linux-musl/release/aic-launcher "$stage/aic-launcher"

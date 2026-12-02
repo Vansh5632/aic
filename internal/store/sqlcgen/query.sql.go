@@ -9,6 +9,35 @@ import (
 	"context"
 )
 
+const disconnectAllSupervisorSessions = `-- name: DisconnectAllSupervisorSessions :exec
+UPDATE supervisor_sessions SET connected = 0, updated_at = ? WHERE connected = 1
+`
+
+func (q *Queries) DisconnectAllSupervisorSessions(ctx context.Context, updatedAt string) error {
+	_, err := q.db.ExecContext(ctx, disconnectAllSupervisorSessions, updatedAt)
+	return err
+}
+
+const disconnectSupervisorSession = `-- name: DisconnectSupervisorSession :execrows
+UPDATE supervisor_sessions
+SET connected = 0, updated_at = ?
+WHERE runtime_instance_id = ? AND epoch = ? AND connected = 1
+`
+
+type DisconnectSupervisorSessionParams struct {
+	UpdatedAt         string
+	RuntimeInstanceID string
+	Epoch             int64
+}
+
+func (q *Queries) DisconnectSupervisorSession(ctx context.Context, arg DisconnectSupervisorSessionParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, disconnectSupervisorSession, arg.UpdatedAt, arg.RuntimeInstanceID, arg.Epoch)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const finishOperationAttempt = `-- name: FinishOperationAttempt :exec
 UPDATE operation_attempts
 SET finished_at = ?, outcome = ?
@@ -185,7 +214,8 @@ func (q *Queries) GetJob(ctx context.Context, id string) (Job, error) {
 }
 
 const getLatestRuntime = `-- name: GetLatestRuntime :one
-SELECT id, environment_id, project_id, generation, created_at, container_id, launcher_instance_id
+SELECT id, environment_id, project_id, generation, created_at, container_id, launcher_instance_id,
+  sidecar_container_id, sidecar_cert_serial, sidecar_cert_not_after
 FROM runtime_instances
 WHERE environment_id = ?
 ORDER BY generation DESC
@@ -203,6 +233,9 @@ func (q *Queries) GetLatestRuntime(ctx context.Context, environmentID string) (R
 		&i.CreatedAt,
 		&i.ContainerID,
 		&i.LauncherInstanceID,
+		&i.SidecarContainerID,
+		&i.SidecarCertSerial,
+		&i.SidecarCertNotAfter,
 	)
 	return i, err
 }
@@ -321,7 +354,8 @@ func (q *Queries) GetRuntimeConfig(ctx context.Context, runtimeInstanceID string
 }
 
 const getRuntimeInstance = `-- name: GetRuntimeInstance :one
-SELECT id, environment_id, project_id, generation, created_at, container_id, launcher_instance_id
+SELECT id, environment_id, project_id, generation, created_at, container_id, launcher_instance_id,
+  sidecar_container_id, sidecar_cert_serial, sidecar_cert_not_after
 FROM runtime_instances WHERE id = ?
 `
 
@@ -336,6 +370,9 @@ func (q *Queries) GetRuntimeInstance(ctx context.Context, id string) (RuntimeIns
 		&i.CreatedAt,
 		&i.ContainerID,
 		&i.LauncherInstanceID,
+		&i.SidecarContainerID,
+		&i.SidecarCertSerial,
+		&i.SidecarCertNotAfter,
 	)
 	return i, err
 }
@@ -348,6 +385,25 @@ func (q *Queries) GetSession(ctx context.Context, runtimeInstanceID string) (Ses
 	row := q.db.QueryRowContext(ctx, getSession, runtimeInstanceID)
 	var i Session
 	err := row.Scan(&i.RuntimeInstanceID, &i.Epoch, &i.UpdatedAt)
+	return i, err
+}
+
+const getSupervisorSession = `-- name: GetSupervisorSession :one
+SELECT runtime_instance_id, session_id, epoch, supervisor_instance_id, connected, updated_at
+FROM supervisor_sessions WHERE runtime_instance_id = ?
+`
+
+func (q *Queries) GetSupervisorSession(ctx context.Context, runtimeInstanceID string) (SupervisorSession, error) {
+	row := q.db.QueryRowContext(ctx, getSupervisorSession, runtimeInstanceID)
+	var i SupervisorSession
+	err := row.Scan(
+		&i.RuntimeInstanceID,
+		&i.SessionID,
+		&i.Epoch,
+		&i.SupervisorInstanceID,
+		&i.Connected,
+		&i.UpdatedAt,
+	)
 	return i, err
 }
 
@@ -674,6 +730,33 @@ func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) er
 	return err
 }
 
+const insertSupervisorSession = `-- name: InsertSupervisorSession :exec
+INSERT INTO supervisor_sessions (
+  runtime_instance_id, session_id, epoch, supervisor_instance_id, connected, updated_at
+) VALUES (?, ?, ?, ?, ?, ?)
+`
+
+type InsertSupervisorSessionParams struct {
+	RuntimeInstanceID    string
+	SessionID            string
+	Epoch                int64
+	SupervisorInstanceID string
+	Connected            int64
+	UpdatedAt            string
+}
+
+func (q *Queries) InsertSupervisorSession(ctx context.Context, arg InsertSupervisorSessionParams) error {
+	_, err := q.db.ExecContext(ctx, insertSupervisorSession,
+		arg.RuntimeInstanceID,
+		arg.SessionID,
+		arg.Epoch,
+		arg.SupervisorInstanceID,
+		arg.Connected,
+		arg.UpdatedAt,
+	)
+	return err
+}
+
 const insertTermination = `-- name: InsertTermination :exec
 INSERT INTO terminations (
   operation_id, job_id, reason, job_cancel_grace_ms, runtime_stop_grace_ms, termination_verify_ms,
@@ -976,6 +1059,36 @@ func (q *Queries) NextOperationAttemptNumber(ctx context.Context, operationID st
 	return column_1, err
 }
 
+const replaceSupervisorSession = `-- name: ReplaceSupervisorSession :execrows
+UPDATE supervisor_sessions
+SET session_id = ?, epoch = ?, supervisor_instance_id = ?, connected = 1, updated_at = ?
+WHERE runtime_instance_id = ? AND epoch < ?
+`
+
+type ReplaceSupervisorSessionParams struct {
+	SessionID            string
+	Epoch                int64
+	SupervisorInstanceID string
+	UpdatedAt            string
+	RuntimeInstanceID    string
+	Epoch_2              int64
+}
+
+func (q *Queries) ReplaceSupervisorSession(ctx context.Context, arg ReplaceSupervisorSessionParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, replaceSupervisorSession,
+		arg.SessionID,
+		arg.Epoch,
+		arg.SupervisorInstanceID,
+		arg.UpdatedAt,
+		arg.RuntimeInstanceID,
+		arg.Epoch_2,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const setJobLaunch = `-- name: SetJobLaunch :exec
 UPDATE jobs SET launch_spec = ?, log_max_bytes = ? WHERE id = ?
 `
@@ -1005,6 +1118,37 @@ type SetRuntimeObservationParams struct {
 
 func (q *Queries) SetRuntimeObservation(ctx context.Context, arg SetRuntimeObservationParams) error {
 	_, err := q.db.ExecContext(ctx, setRuntimeObservation, arg.ContainerID, arg.LauncherInstanceID, arg.ID)
+	return err
+}
+
+const setSidecarCertificate = `-- name: SetSidecarCertificate :exec
+UPDATE runtime_instances
+SET sidecar_cert_serial = ?, sidecar_cert_not_after = ?
+WHERE id = ?
+`
+
+type SetSidecarCertificateParams struct {
+	SidecarCertSerial   *string
+	SidecarCertNotAfter *string
+	ID                  string
+}
+
+func (q *Queries) SetSidecarCertificate(ctx context.Context, arg SetSidecarCertificateParams) error {
+	_, err := q.db.ExecContext(ctx, setSidecarCertificate, arg.SidecarCertSerial, arg.SidecarCertNotAfter, arg.ID)
+	return err
+}
+
+const setSidecarContainer = `-- name: SetSidecarContainer :exec
+UPDATE runtime_instances SET sidecar_container_id = ? WHERE id = ?
+`
+
+type SetSidecarContainerParams struct {
+	SidecarContainerID *string
+	ID                 string
+}
+
+func (q *Queries) SetSidecarContainer(ctx context.Context, arg SetSidecarContainerParams) error {
+	_, err := q.db.ExecContext(ctx, setSidecarContainer, arg.SidecarContainerID, arg.ID)
 	return err
 }
 

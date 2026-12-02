@@ -278,6 +278,11 @@ func jobTerminal(ctx context.Context, client apiv1.JobServiceClient, id string) 
 
 func printEnv(row *apiv1.Environment) {
 	fmt.Printf("%s\t%s\t%s\t%s\n", row.GetId(), row.GetName(), row.GetDesiredState(), row.GetObservedState())
+	state := "disconnected"
+	if row.GetSupervisorConnected() {
+		state = "connected"
+	}
+	fmt.Printf("supervisor\t%s\tepoch\t%d\n", state, row.GetSupervisorEpoch())
 }
 
 func withEnv(socketPath string, fn func(context.Context, apiv1.EnvironmentServiceClient) error) error {
