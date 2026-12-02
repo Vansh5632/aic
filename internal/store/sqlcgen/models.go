@@ -15,14 +15,18 @@ type Attempt struct {
 }
 
 type Environment struct {
-	ID              string
-	ProjectID       string
-	WorkspaceID     string
-	Name            string
-	DesiredState    string
-	DesiredRevision int64
-	ObservedState   string
-	CreatedAt       string
+	ID                 string
+	ProjectID          string
+	WorkspaceID        string
+	Name               string
+	DesiredState       string
+	DesiredRevision    int64
+	ObservedState      string
+	CreatedAt          string
+	DesiredImage       *string
+	DesiredCpuMillis   *int64
+	DesiredMemoryBytes *int64
+	DesiredPids        *int64
 }
 
 type Job struct {
@@ -36,6 +40,8 @@ type Job struct {
 	CreatedAt         string
 	StartedAt         *string
 	FinishedAt        *string
+	LaunchSpec        []byte
+	LogMaxBytes       *int64
 }
 
 type Operation struct {
@@ -78,18 +84,42 @@ type RecoveryFinding struct {
 	CreatedAt string
 }
 
+type RuntimeConfig struct {
+	RuntimeInstanceID string
+	ImageRef          string
+	ResolvedImageID   string
+	CpuMillis         int64
+	MemoryBytes       int64
+	Pids              int64
+}
+
 type RuntimeInstance struct {
-	ID            string
-	EnvironmentID string
-	ProjectID     string
-	Generation    int64
-	CreatedAt     string
+	ID                 string
+	EnvironmentID      string
+	ProjectID          string
+	Generation         int64
+	CreatedAt          string
+	ContainerID        *string
+	LauncherInstanceID *string
 }
 
 type Session struct {
 	RuntimeInstanceID string
 	Epoch             int64
 	UpdatedAt         string
+}
+
+type Termination struct {
+	OperationID         string
+	JobID               string
+	Reason              string
+	JobCancelGraceMs    int64
+	RuntimeStopGraceMs  int64
+	TerminationVerifyMs int64
+	JobCancelDeadline   string
+	RuntimeStopDeadline string
+	VerifyDeadline      string
+	CreatedAt           string
 }
 
 type Workspace struct {

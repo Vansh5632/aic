@@ -152,7 +152,7 @@ The reply reports the bytes, the next offset, whether the attempt will produce n
 
 `aic job logs -f` repeats this read from the caller's offset. The launcher does not gain a subscription stream for that flag.
 
-Field numbers for `ReadLog` and its reply are assigned in the proto change that adds them. This record specifies the fields. It does not add them to `launcher.proto` yet.
+`ReadLog` is field 15 of `ClientFrame`. `ReadLogReply` is field 17 of `LauncherFrame`. A reply carries at most `min(max_bytes, frame payload limit minus the reply envelope)`. The frame payload limit is the existing 1 MiB bound.
 
 ### What stays open
 
@@ -160,7 +160,7 @@ Field numbers for `ReadLog` and its reply are assigned in the proto change that 
 - Heartbeat timing and reconnect backoff.
 - Log retention after the launcher process is gone, and retrieval from a stopped container. The live offset read above is the M3 rule.
 - A job running as root with `CAP_SYS_PTRACE`. Channel isolation in M1 applies to a non-root uid and to a root job without that capability. FR-32 is the reason a hostile root job is outside this claim.
-- A platform cap on one read beyond the caller's `max_bytes`. None is selected. The caller's `max_bytes` is the bound for that read.
+- A read is bounded by the caller's `max_bytes` and by the existing 1 MiB frame payload limit minus the reply envelope. No separate retention cap is selected.
 
 ## Consequences
 

@@ -3,7 +3,9 @@ package launcherclient
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -147,6 +149,50 @@ func TestChangedInstanceDoesNotSendLaunch(t *testing.T) {
 	}
 	if launches.Load() != 0 {
 		t.Fatalf("launch frames sent: %d", launches.Load())
+	}
+}
+
+func TestConcurrentReadLogSameRequestID(t *testing.T) {
+	peerRead, clientWrite := io.Pipe()
+	clientRead, peerWrite := io.Pipe()
+	defer clientWrite.Close()
+	defer peerWrite.Close()
+	go scriptedPeer(peerRead, peerWrite, func(frame *launcherv1.ClientFrame) []*launcherv1.LauncherFrame {
+		read := frame.GetReadLog()
+		if read == nil {
+			return nil
+		}
+		return []*launcherv1.LauncherFrame{{
+			RequestId: frame.GetRequestId(),
+			Body: &launcherv1.LauncherFrame_ReadLogReply{ReadLogReply: &launcherv1.ReadLogReply{
+				Data:       []byte(frame.GetRequestId()),
+				NextOffset: read.GetOffset() + 1,
+			}},
+		}}
+	})
+	session := New(clientRead, clientWrite)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	var wg sync.WaitGroup
+	errCh := make(chan error, 2)
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func(offset uint64) {
+			defer wg.Done()
+			reply, err := session.ReadLog(ctx, "job-1", "attempt", offset, 10)
+			if err != nil {
+				errCh <- err
+				return
+			}
+			if reply.GetNextOffset() != offset+1 {
+				errCh <- fmt.Errorf("offset %d reply %d", offset, reply.GetNextOffset())
+			}
+		}(uint64(i))
+	}
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Error(err)
 	}
 }
 

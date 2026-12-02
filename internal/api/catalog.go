@@ -116,7 +116,23 @@ func environmentToProto(row sqlcgen.Environment) *apiv1.Environment {
 		Id: row.ID, ProjectId: row.ProjectID, WorkspaceId: row.WorkspaceID, Name: row.Name,
 		DesiredState: row.DesiredState, DesiredRevision: row.DesiredRevision,
 		ObservedState: row.ObservedState, CreatedAt: row.CreatedAt,
+		DesiredImage: valueOrEmpty(row.DesiredImage), DesiredCpuMillis: valueOrZero(row.DesiredCpuMillis),
+		DesiredMemoryBytes: valueOrZero(row.DesiredMemoryBytes), DesiredPids: valueOrZero(row.DesiredPids),
 	}
+}
+
+func valueOrEmpty(v *string) string {
+	if v == nil {
+		return ""
+	}
+	return *v
+}
+
+func valueOrZero(v *int64) int64 {
+	if v == nil {
+		return 0
+	}
+	return *v
 }
 
 func statusFrom(err error) error {
@@ -125,7 +141,7 @@ func statusFrom(err error) error {
 		return nil
 	case errors.Is(err, admission.ErrNotFound):
 		return status.Error(codes.NotFound, err.Error())
-	case errors.Is(err, journal.ErrConflict):
+	case errors.Is(err, journal.ErrConflict), errors.Is(err, admission.ErrAlreadyExists):
 		return status.Error(codes.AlreadyExists, err.Error())
 	case errors.Is(err, admission.ErrRejected), errors.Is(err, journal.ErrStale):
 		return status.Error(codes.FailedPrecondition, err.Error())

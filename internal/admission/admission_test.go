@@ -8,7 +8,9 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
+	apiv1 "github.com/vansh5632/aic/gen/go/api/v1"
 	"github.com/vansh5632/aic/internal/journal"
 	"github.com/vansh5632/aic/internal/store"
 	"github.com/vansh5632/aic/internal/store/sqlcgen"
@@ -186,6 +188,49 @@ func TestCreateAfterEffectBeforeObserveResolvesOnce(t *testing.T) {
 	}
 }
 
+func TestSubmitWithCommandRequiresLogMaxBytes(t *testing.T) {
+	svc := newSvc(t)
+	ctx := context.Background()
+	env := seedRunning(t, svc)
+	spec := &apiv1.LaunchSpec{Argv: []string{"echo", "hi"}}
+	if _, err := svc.SubmitJob(ctx, "missing", env.ID, spec, 0); !errors.Is(err, ErrRejected) {
+		t.Fatalf("omitted log_max_bytes: %v", err)
+	}
+	if _, err := svc.SubmitJob(ctx, "negative", env.ID, spec, -1); !errors.Is(err, ErrRejected) {
+		t.Fatalf("negative log_max_bytes: %v", err)
+	}
+	if _, err := svc.SubmitJob(ctx, "empty", env.ID, &apiv1.LaunchSpec{}, 32); !errors.Is(err, ErrRejected) {
+		t.Fatalf("empty command: %v", err)
+	}
+	job, err := svc.SubmitJob(ctx, "ok", env.ID, spec, 32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if job.LogMaxBytes == nil || *job.LogMaxBytes != 32 {
+		t.Fatalf("log_max_bytes %+v", job.LogMaxBytes)
+	}
+}
+
+func TestSetConfigSameKeyDifferentImageConflicts(t *testing.T) {
+	svc := newSvc(t)
+	ctx := context.Background()
+	env := seedRunning(t, svc)
+	if _, err := svc.SetConfig(ctx, "cfg", env.ProjectID, env.Name, "alpine:3", 100, 1024, 16); err != nil {
+		t.Fatal(err)
+	}
+	_, err := svc.SetConfig(ctx, "cfg", env.ProjectID, env.Name, "other:image", 100, 1024, 16)
+	if !errors.Is(err, journal.ErrConflict) {
+		t.Fatalf("different image: %v", err)
+	}
+	got, err := svc.DB.Queries().GetEnvironment(ctx, env.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.DesiredImage == nil || *got.DesiredImage != "alpine:3" {
+		t.Fatalf("image changed to %v", got.DesiredImage)
+	}
+}
+
 func TestSubmitJobSetsDesiredRunning(t *testing.T) {
 	svc := newSvc(t)
 	ctx := context.Background()
@@ -204,7 +249,7 @@ func TestSubmitJobSetsDesiredRunning(t *testing.T) {
 	if env.DesiredState != "STOPPED" || env.ObservedState != "ABSENT" {
 		t.Fatalf("created %+v", env)
 	}
-	job, err := svc.SubmitJob(ctx, "j", env.ID)
+	job, err := svc.SubmitJob(ctx, "j", env.ID, nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +263,7 @@ func TestSubmitJobSetsDesiredRunning(t *testing.T) {
 	if got.DesiredState != "RUNNING" || got.DesiredRevision != 2 {
 		t.Fatalf("desired %+v", got)
 	}
-	_, err = svc.SubmitJob(ctx, "j2", env.ID)
+	_, err = svc.SubmitJob(ctx, "j2", env.ID, nil, 0)
 	if !errors.Is(err, ErrRejected) {
 		t.Fatalf("got %v", err)
 	}
@@ -234,7 +279,7 @@ func TestSubmitWhileObservedErrorRejected(t *testing.T) {
 	if err != nil || rows != 1 {
 		t.Fatal(err)
 	}
-	if _, err := svc.SubmitJob(ctx, "j", env.ID); !errors.Is(err, ErrRejected) {
+	if _, err := svc.SubmitJob(ctx, "j", env.ID, nil, 0); !errors.Is(err, ErrRejected) {
 		t.Fatalf("got %v", err)
 	}
 }
@@ -248,7 +293,7 @@ func TestConcurrentSubmitOneSlot(t *testing.T) {
 		wg.Add(1)
 		go func(key string) {
 			defer wg.Done()
-			_, err := svc.SubmitJob(context.Background(), key, env.ID)
+			_, err := svc.SubmitJob(context.Background(), key, env.ID, nil, 0)
 			errs <- err
 		}(key)
 	}
@@ -276,11 +321,37 @@ func TestSetDesiredUnknownEnvironmentNotFound(t *testing.T) {
 	}
 }
 
+func TestCancelPreservesStartedAt(t *testing.T) {
+	svc := newSvc(t)
+	ctx := context.Background()
+	env := seedRunning(t, svc)
+	job, err := svc.SubmitJob(ctx, "j", env.ID, nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := "2020-01-01T00:00:00Z"
+	rows, err := svc.DB.Queries().UpdateJobStatus(ctx, sqlcgen.UpdateJobStatusParams{
+		Status: "PENDING", StartedAt: &started, ID: job.ID, Revision: job.Revision,
+	})
+	if err != nil || rows != 1 {
+		t.Fatal(err)
+	}
+	got, err := svc.CancelJob(ctx, "cancel", job.ID, Durations{
+		JobCancel: time.Second, RuntimeStop: time.Second, Verify: time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "CANCELING" || got.StartedAt == nil || *got.StartedAt != started || got.FinishedAt != nil {
+		t.Fatalf("job %+v", got)
+	}
+}
+
 func TestAuthorizeLaunchRecordsAttempt(t *testing.T) {
 	svc := newSvc(t)
 	ctx := context.Background()
 	env := seedRunning(t, svc)
-	job, err := svc.SubmitJob(ctx, "j", env.ID)
+	job, err := svc.SubmitJob(ctx, "j", env.ID, nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

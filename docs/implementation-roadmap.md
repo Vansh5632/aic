@@ -223,16 +223,17 @@ Environment names are unique within a project until deletion is verified. Verifi
 - Two log readers use different offsets and each sees the bytes from its own offset. After `log_max_bytes` is reached the job is still running, the read reports truncation, and further output is discarded. Omitting `log_max_bytes` is rejected. After the container is stopped, this milestone does not require the log to remain readable.
 - A second environment with the same name in the same project is rejected. After verified deletion the name can be used by a new environment ID, and the deleted ID is not reused. Seeding two unfinalized rows with the same project and name, then applying the uniqueness migration, fails and leaves both rows in place.
 
-**Still unresolved at implementation level:**
+**Implementation choices recorded in ADR-0011:**
 
-- The clock base of a stored deadline, and the effect of a host reboot or a backward clock step. Daemon restart resumes the stored record. That part is decided.
-- Configuration key names, and the column representation of durations and of CPU, memory, and PID quantities.
-- Protobuf field numbers for the log-read messages and for the new `OperationRequest` configuration fields.
-- Whether a desired-configuration write is rejected while a generation exists, or stored and left unused until recreate.
-- Where the job command is stored. These decisions do not add a command column. `Launch` still requires `argv`.
-- What happens after the forced-termination verification deadline expires without a verified outcome, other than remaining non-terminal, keeping admission closed, and continuing inspection.
-- Whether environment-name equality folds case. The constraint compares the stored text. No folding is selected.
-- A platform cap on one log read beyond the caller's `max_bytes`. None is selected.
+- Daemon flags `--job-cancel-grace`, `--runtime-stop-grace`, and `--termination-verify`, as Go durations with no default. Stored as integer milliseconds. The lab scripts pass `10s`, `15s`, and `5s`.
+- Deadlines are UTC RFC3339 values taken when termination is authorized. A deadline already past on restart advances to the next escalation step. A backward clock step only delays escalation. Expiry does not choose an outcome.
+- Limits are `cpu_millis`, `memory_bytes`, and `pids`, each a positive integer. Docker receives `NanoCPUs = cpu_millis * 1000000`, `Memory`, and `PidsLimit`.
+- A desired-configuration write while a generation exists is stored and unused until recreate.
+- The job command is `jobs.launch_spec` plus `log_max_bytes`, both in the submit fingerprint. `--job-uid` and `--job-gid` are required daemon flags with no default. The lab uses `65534`.
+- After the verification deadline with no verified outcome, record a recovery finding, stay non-terminal, keep admission closed, and inspect again after one verification duration.
+- Environment names compare as stored text, with no case folding.
+- One log read returns at most the caller's `max_bytes`, and never more than the existing 1 MiB frame payload limit minus the reply envelope.
+- `ClientFrame.read_log` is field 15. `LauncherFrame.read_log_reply` is field 17. New `OperationRequest` fields start at field 8.
 
 **Requirements covered:** FR-04 through FR-13, FR-16, FR-18, FR-25 through FR-27, FR-29 (control-plane restart part), FR-30 (container-level limits, as plain Docker limits).
 

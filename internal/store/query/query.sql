@@ -23,12 +23,32 @@ INSERT INTO environments (
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: GetEnvironment :one
-SELECT id, project_id, workspace_id, name, desired_state, desired_revision, observed_state, created_at
+SELECT id, project_id, workspace_id, name, desired_state, desired_revision, observed_state, created_at,
+  desired_image, desired_cpu_millis, desired_memory_bytes, desired_pids
 FROM environments WHERE id = ?;
 
 -- name: ListEnvironmentsByProject :many
-SELECT id, project_id, workspace_id, name, desired_state, desired_revision, observed_state, created_at
+SELECT id, project_id, workspace_id, name, desired_state, desired_revision, observed_state, created_at,
+  desired_image, desired_cpu_millis, desired_memory_bytes, desired_pids
 FROM environments WHERE project_id = ? ORDER BY created_at, id;
+
+-- name: ListEnvironments :many
+SELECT id, project_id, workspace_id, name, desired_state, desired_revision, observed_state, created_at,
+  desired_image, desired_cpu_millis, desired_memory_bytes, desired_pids
+FROM environments ORDER BY created_at, id;
+
+-- name: GetEnvironmentByName :one
+SELECT id, project_id, workspace_id, name, desired_state, desired_revision, observed_state, created_at,
+  desired_image, desired_cpu_millis, desired_memory_bytes, desired_pids
+FROM environments
+WHERE project_id = ? AND name = ?
+  AND NOT (desired_state = 'DELETED' AND observed_state = 'ABSENT');
+
+-- name: UpdateEnvironmentConfig :execrows
+UPDATE environments
+SET desired_image = ?, desired_cpu_millis = ?, desired_memory_bytes = ?, desired_pids = ?,
+  desired_revision = desired_revision + 1
+WHERE id = ? AND desired_revision = ? AND desired_state != 'DELETED';
 
 -- name: UpdateEnvironmentDesired :execrows
 UPDATE environments
@@ -45,11 +65,32 @@ INSERT INTO runtime_instances (id, environment_id, project_id, generation, creat
 VALUES (?, ?, ?, ?, ?);
 
 -- name: GetRuntimeInstance :one
-SELECT id, environment_id, project_id, generation, created_at
+SELECT id, environment_id, project_id, generation, created_at, container_id, launcher_instance_id
 FROM runtime_instances WHERE id = ?;
+
+-- name: GetLatestRuntime :one
+SELECT id, environment_id, project_id, generation, created_at, container_id, launcher_instance_id
+FROM runtime_instances
+WHERE environment_id = ?
+ORDER BY generation DESC
+LIMIT 1;
+
+-- name: SetRuntimeObservation :exec
+UPDATE runtime_instances
+SET container_id = ?, launcher_instance_id = ?
+WHERE id = ?;
 
 -- name: MaxRuntimeGeneration :one
 SELECT COALESCE(MAX(generation), 0) FROM runtime_instances WHERE environment_id = ?;
+
+-- name: InsertRuntimeConfig :exec
+INSERT INTO runtime_configs (
+  runtime_instance_id, image_ref, resolved_image_id, cpu_millis, memory_bytes, pids
+) VALUES (?, ?, ?, ?, ?, ?);
+
+-- name: GetRuntimeConfig :one
+SELECT runtime_instance_id, image_ref, resolved_image_id, cpu_millis, memory_bytes, pids
+FROM runtime_configs WHERE runtime_instance_id = ?;
 
 -- name: InsertJob :exec
 INSERT INTO jobs (
@@ -57,12 +98,27 @@ INSERT INTO jobs (
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: GetJob :one
-SELECT id, environment_id, project_id, status, termination_reason, exit_code, revision, created_at, started_at, finished_at
+SELECT id, environment_id, project_id, status, termination_reason, exit_code, revision, created_at, started_at, finished_at,
+  launch_spec, log_max_bytes
 FROM jobs WHERE id = ?;
+
+-- name: GetActiveJob :one
+SELECT id, environment_id, project_id, status, termination_reason, exit_code, revision, created_at, started_at, finished_at,
+  launch_spec, log_max_bytes
+FROM jobs
+WHERE environment_id = ? AND status IN ('PENDING', 'STARTING', 'RUNNING', 'CANCELING');
+
+-- name: SetJobLaunch :exec
+UPDATE jobs SET launch_spec = ?, log_max_bytes = ? WHERE id = ?;
 
 -- name: UpdateJobStatus :execrows
 UPDATE jobs
-SET status = ?, termination_reason = ?, exit_code = ?, revision = revision + 1, started_at = ?, finished_at = ?
+SET status = ?,
+    termination_reason = COALESCE(?, termination_reason),
+    exit_code = COALESCE(?, exit_code),
+    revision = revision + 1,
+    started_at = COALESCE(?, started_at),
+    finished_at = COALESCE(?, finished_at)
 WHERE id = ? AND revision = ?;
 
 -- name: InsertAttempt :exec
@@ -72,6 +128,10 @@ VALUES (?, ?, ?, ?, ?, ?, ?);
 -- name: GetAttempt :one
 SELECT id, job_id, environment_id, project_id, runtime_generation, process_observed, created_at
 FROM attempts WHERE id = ?;
+
+-- name: GetAttemptByJob :one
+SELECT id, job_id, environment_id, project_id, runtime_generation, process_observed, created_at
+FROM attempts WHERE job_id = ? ORDER BY created_at DESC LIMIT 1;
 
 -- name: MarkAttemptProcessObserved :exec
 UPDATE attempts SET process_observed = 1 WHERE id = ?;
@@ -135,3 +195,19 @@ VALUES (?, ?, ?, ?, ?, ?, ?);
 -- name: ListRecoveryFindingsByAttempt :many
 SELECT id, job_id, attempt_id, source, finding, exhausted, created_at
 FROM recovery_findings WHERE attempt_id = ? ORDER BY created_at, id;
+
+-- name: InsertTermination :exec
+INSERT INTO terminations (
+  operation_id, job_id, reason, job_cancel_grace_ms, runtime_stop_grace_ms, termination_verify_ms,
+  job_cancel_deadline, runtime_stop_deadline, verify_deadline, created_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+-- name: GetTermination :one
+SELECT operation_id, job_id, reason, job_cancel_grace_ms, runtime_stop_grace_ms, termination_verify_ms,
+  job_cancel_deadline, runtime_stop_deadline, verify_deadline, created_at
+FROM terminations WHERE operation_id = ?;
+
+-- name: GetTerminationByJob :one
+SELECT operation_id, job_id, reason, job_cancel_grace_ms, runtime_stop_grace_ms, termination_verify_ms,
+  job_cancel_deadline, runtime_stop_deadline, verify_deadline, created_at
+FROM terminations WHERE job_id = ?;

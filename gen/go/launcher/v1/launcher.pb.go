@@ -492,6 +492,67 @@ func (*Shutdown) Descriptor() ([]byte, []int) {
 	return file_launcher_v1_launcher_proto_rawDescGZIP(), []int{5}
 }
 
+// ReadLog returns one bounded slice of an attempt log.
+type ReadLog struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	AttemptId     string                 `protobuf:"bytes,1,opt,name=attempt_id,json=attemptId,proto3" json:"attempt_id,omitempty"`
+	Offset        uint64                 `protobuf:"varint,2,opt,name=offset,proto3" json:"offset,omitempty"`
+	MaxBytes      uint64                 `protobuf:"varint,3,opt,name=max_bytes,json=maxBytes,proto3" json:"max_bytes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReadLog) Reset() {
+	*x = ReadLog{}
+	mi := &file_launcher_v1_launcher_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReadLog) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReadLog) ProtoMessage() {}
+
+func (x *ReadLog) ProtoReflect() protoreflect.Message {
+	mi := &file_launcher_v1_launcher_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReadLog.ProtoReflect.Descriptor instead.
+func (*ReadLog) Descriptor() ([]byte, []int) {
+	return file_launcher_v1_launcher_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *ReadLog) GetAttemptId() string {
+	if x != nil {
+		return x.AttemptId
+	}
+	return ""
+}
+
+func (x *ReadLog) GetOffset() uint64 {
+	if x != nil {
+		return x.Offset
+	}
+	return 0
+}
+
+func (x *ReadLog) GetMaxBytes() uint64 {
+	if x != nil {
+		return x.MaxBytes
+	}
+	return 0
+}
+
 // ClientFrame is one length-prefixed message from the broker to the launcher.
 type ClientFrame struct {
 	state        protoimpl.MessageState `protogen:"open.v1"`
@@ -504,6 +565,7 @@ type ClientFrame struct {
 	//	*ClientFrame_Inspect
 	//	*ClientFrame_Cancel
 	//	*ClientFrame_Shutdown
+	//	*ClientFrame_ReadLog
 	Body          isClientFrame_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -511,7 +573,7 @@ type ClientFrame struct {
 
 func (x *ClientFrame) Reset() {
 	*x = ClientFrame{}
-	mi := &file_launcher_v1_launcher_proto_msgTypes[6]
+	mi := &file_launcher_v1_launcher_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -523,7 +585,7 @@ func (x *ClientFrame) String() string {
 func (*ClientFrame) ProtoMessage() {}
 
 func (x *ClientFrame) ProtoReflect() protoreflect.Message {
-	mi := &file_launcher_v1_launcher_proto_msgTypes[6]
+	mi := &file_launcher_v1_launcher_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -536,7 +598,7 @@ func (x *ClientFrame) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClientFrame.ProtoReflect.Descriptor instead.
 func (*ClientFrame) Descriptor() ([]byte, []int) {
-	return file_launcher_v1_launcher_proto_rawDescGZIP(), []int{6}
+	return file_launcher_v1_launcher_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *ClientFrame) GetSessionEpoch() uint64 {
@@ -605,6 +667,15 @@ func (x *ClientFrame) GetShutdown() *Shutdown {
 	return nil
 }
 
+func (x *ClientFrame) GetReadLog() *ReadLog {
+	if x != nil {
+		if x, ok := x.Body.(*ClientFrame_ReadLog); ok {
+			return x.ReadLog
+		}
+	}
+	return nil
+}
+
 type isClientFrame_Body interface {
 	isClientFrame_Body()
 }
@@ -629,6 +700,10 @@ type ClientFrame_Shutdown struct {
 	Shutdown *Shutdown `protobuf:"bytes,14,opt,name=shutdown,proto3,oneof"`
 }
 
+type ClientFrame_ReadLog struct {
+	ReadLog *ReadLog `protobuf:"bytes,15,opt,name=read_log,json=readLog,proto3,oneof"`
+}
+
 func (*ClientFrame_Hello) isClientFrame_Body() {}
 
 func (*ClientFrame_Launch) isClientFrame_Body() {}
@@ -638,6 +713,8 @@ func (*ClientFrame_Inspect) isClientFrame_Body() {}
 func (*ClientFrame_Cancel) isClientFrame_Body() {}
 
 func (*ClientFrame_Shutdown) isClientFrame_Body() {}
+
+func (*ClientFrame_ReadLog) isClientFrame_Body() {}
 
 // AttemptObservation is the launcher's evidence for one attempt.
 type AttemptObservation struct {
@@ -664,7 +741,7 @@ type AttemptObservation struct {
 
 func (x *AttemptObservation) Reset() {
 	*x = AttemptObservation{}
-	mi := &file_launcher_v1_launcher_proto_msgTypes[7]
+	mi := &file_launcher_v1_launcher_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -676,7 +753,7 @@ func (x *AttemptObservation) String() string {
 func (*AttemptObservation) ProtoMessage() {}
 
 func (x *AttemptObservation) ProtoReflect() protoreflect.Message {
-	mi := &file_launcher_v1_launcher_proto_msgTypes[7]
+	mi := &file_launcher_v1_launcher_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -689,7 +766,7 @@ func (x *AttemptObservation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AttemptObservation.ProtoReflect.Descriptor instead.
 func (*AttemptObservation) Descriptor() ([]byte, []int) {
-	return file_launcher_v1_launcher_proto_rawDescGZIP(), []int{7}
+	return file_launcher_v1_launcher_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *AttemptObservation) GetAttemptId() string {
@@ -822,7 +899,7 @@ type HelloReply struct {
 
 func (x *HelloReply) Reset() {
 	*x = HelloReply{}
-	mi := &file_launcher_v1_launcher_proto_msgTypes[8]
+	mi := &file_launcher_v1_launcher_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -834,7 +911,7 @@ func (x *HelloReply) String() string {
 func (*HelloReply) ProtoMessage() {}
 
 func (x *HelloReply) ProtoReflect() protoreflect.Message {
-	mi := &file_launcher_v1_launcher_proto_msgTypes[8]
+	mi := &file_launcher_v1_launcher_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -847,7 +924,7 @@ func (x *HelloReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HelloReply.ProtoReflect.Descriptor instead.
 func (*HelloReply) Descriptor() ([]byte, []int) {
-	return file_launcher_v1_launcher_proto_rawDescGZIP(), []int{8}
+	return file_launcher_v1_launcher_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *HelloReply) GetProtocolVersion() uint32 {
@@ -882,7 +959,7 @@ type LaunchReply struct {
 
 func (x *LaunchReply) Reset() {
 	*x = LaunchReply{}
-	mi := &file_launcher_v1_launcher_proto_msgTypes[9]
+	mi := &file_launcher_v1_launcher_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -894,7 +971,7 @@ func (x *LaunchReply) String() string {
 func (*LaunchReply) ProtoMessage() {}
 
 func (x *LaunchReply) ProtoReflect() protoreflect.Message {
-	mi := &file_launcher_v1_launcher_proto_msgTypes[9]
+	mi := &file_launcher_v1_launcher_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -907,7 +984,7 @@ func (x *LaunchReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LaunchReply.ProtoReflect.Descriptor instead.
 func (*LaunchReply) Descriptor() ([]byte, []int) {
-	return file_launcher_v1_launcher_proto_rawDescGZIP(), []int{9}
+	return file_launcher_v1_launcher_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *LaunchReply) GetDuplicate() bool {
@@ -935,7 +1012,7 @@ type InspectReply struct {
 
 func (x *InspectReply) Reset() {
 	*x = InspectReply{}
-	mi := &file_launcher_v1_launcher_proto_msgTypes[10]
+	mi := &file_launcher_v1_launcher_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -947,7 +1024,7 @@ func (x *InspectReply) String() string {
 func (*InspectReply) ProtoMessage() {}
 
 func (x *InspectReply) ProtoReflect() protoreflect.Message {
-	mi := &file_launcher_v1_launcher_proto_msgTypes[10]
+	mi := &file_launcher_v1_launcher_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -960,7 +1037,7 @@ func (x *InspectReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InspectReply.ProtoReflect.Descriptor instead.
 func (*InspectReply) Descriptor() ([]byte, []int) {
-	return file_launcher_v1_launcher_proto_rawDescGZIP(), []int{10}
+	return file_launcher_v1_launcher_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *InspectReply) GetPresent() bool {
@@ -987,7 +1064,7 @@ type CancelReply struct {
 
 func (x *CancelReply) Reset() {
 	*x = CancelReply{}
-	mi := &file_launcher_v1_launcher_proto_msgTypes[11]
+	mi := &file_launcher_v1_launcher_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -999,7 +1076,7 @@ func (x *CancelReply) String() string {
 func (*CancelReply) ProtoMessage() {}
 
 func (x *CancelReply) ProtoReflect() protoreflect.Message {
-	mi := &file_launcher_v1_launcher_proto_msgTypes[11]
+	mi := &file_launcher_v1_launcher_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1012,7 +1089,7 @@ func (x *CancelReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelReply.ProtoReflect.Descriptor instead.
 func (*CancelReply) Descriptor() ([]byte, []int) {
-	return file_launcher_v1_launcher_proto_rawDescGZIP(), []int{11}
+	return file_launcher_v1_launcher_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *CancelReply) GetObservation() *AttemptObservation {
@@ -1034,7 +1111,7 @@ type ShutdownReply struct {
 
 func (x *ShutdownReply) Reset() {
 	*x = ShutdownReply{}
-	mi := &file_launcher_v1_launcher_proto_msgTypes[12]
+	mi := &file_launcher_v1_launcher_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1046,7 +1123,7 @@ func (x *ShutdownReply) String() string {
 func (*ShutdownReply) ProtoMessage() {}
 
 func (x *ShutdownReply) ProtoReflect() protoreflect.Message {
-	mi := &file_launcher_v1_launcher_proto_msgTypes[12]
+	mi := &file_launcher_v1_launcher_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1059,7 +1136,7 @@ func (x *ShutdownReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ShutdownReply.ProtoReflect.Descriptor instead.
 func (*ShutdownReply) Descriptor() ([]byte, []int) {
-	return file_launcher_v1_launcher_proto_rawDescGZIP(), []int{12}
+	return file_launcher_v1_launcher_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *ShutdownReply) GetAdmissionClosed() bool {
@@ -1093,7 +1170,7 @@ type AttemptEvent struct {
 
 func (x *AttemptEvent) Reset() {
 	*x = AttemptEvent{}
-	mi := &file_launcher_v1_launcher_proto_msgTypes[13]
+	mi := &file_launcher_v1_launcher_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1105,7 +1182,7 @@ func (x *AttemptEvent) String() string {
 func (*AttemptEvent) ProtoMessage() {}
 
 func (x *AttemptEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_launcher_v1_launcher_proto_msgTypes[13]
+	mi := &file_launcher_v1_launcher_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1118,7 +1195,7 @@ func (x *AttemptEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AttemptEvent.ProtoReflect.Descriptor instead.
 func (*AttemptEvent) Descriptor() ([]byte, []int) {
-	return file_launcher_v1_launcher_proto_rawDescGZIP(), []int{13}
+	return file_launcher_v1_launcher_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *AttemptEvent) GetObservation() *AttemptObservation {
@@ -1126,6 +1203,75 @@ func (x *AttemptEvent) GetObservation() *AttemptObservation {
 		return x.Observation
 	}
 	return nil
+}
+
+// ReadLogReply is one bounded slice. It does not choose a job state.
+type ReadLogReply struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Data          []byte                 `protobuf:"bytes,1,opt,name=data,proto3" json:"data,omitempty"`
+	NextOffset    uint64                 `protobuf:"varint,2,opt,name=next_offset,json=nextOffset,proto3" json:"next_offset,omitempty"`
+	Complete      bool                   `protobuf:"varint,3,opt,name=complete,proto3" json:"complete,omitempty"`
+	Truncated     bool                   `protobuf:"varint,4,opt,name=truncated,proto3" json:"truncated,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReadLogReply) Reset() {
+	*x = ReadLogReply{}
+	mi := &file_launcher_v1_launcher_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReadLogReply) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReadLogReply) ProtoMessage() {}
+
+func (x *ReadLogReply) ProtoReflect() protoreflect.Message {
+	mi := &file_launcher_v1_launcher_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReadLogReply.ProtoReflect.Descriptor instead.
+func (*ReadLogReply) Descriptor() ([]byte, []int) {
+	return file_launcher_v1_launcher_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *ReadLogReply) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
+func (x *ReadLogReply) GetNextOffset() uint64 {
+	if x != nil {
+		return x.NextOffset
+	}
+	return 0
+}
+
+func (x *ReadLogReply) GetComplete() bool {
+	if x != nil {
+		return x.Complete
+	}
+	return false
+}
+
+func (x *ReadLogReply) GetTruncated() bool {
+	if x != nil {
+		return x.Truncated
+	}
+	return false
 }
 
 // Error is a rejected frame or command.
@@ -1139,7 +1285,7 @@ type Error struct {
 
 func (x *Error) Reset() {
 	*x = Error{}
-	mi := &file_launcher_v1_launcher_proto_msgTypes[14]
+	mi := &file_launcher_v1_launcher_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1151,7 +1297,7 @@ func (x *Error) String() string {
 func (*Error) ProtoMessage() {}
 
 func (x *Error) ProtoReflect() protoreflect.Message {
-	mi := &file_launcher_v1_launcher_proto_msgTypes[14]
+	mi := &file_launcher_v1_launcher_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1164,7 +1310,7 @@ func (x *Error) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Error.ProtoReflect.Descriptor instead.
 func (*Error) Descriptor() ([]byte, []int) {
-	return file_launcher_v1_launcher_proto_rawDescGZIP(), []int{14}
+	return file_launcher_v1_launcher_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *Error) GetCode() ErrorCode {
@@ -1196,6 +1342,7 @@ type LauncherFrame struct {
 	//	*LauncherFrame_ShutdownReply
 	//	*LauncherFrame_AttemptEvent
 	//	*LauncherFrame_Error
+	//	*LauncherFrame_ReadLogReply
 	Body          isLauncherFrame_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1203,7 +1350,7 @@ type LauncherFrame struct {
 
 func (x *LauncherFrame) Reset() {
 	*x = LauncherFrame{}
-	mi := &file_launcher_v1_launcher_proto_msgTypes[15]
+	mi := &file_launcher_v1_launcher_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1215,7 +1362,7 @@ func (x *LauncherFrame) String() string {
 func (*LauncherFrame) ProtoMessage() {}
 
 func (x *LauncherFrame) ProtoReflect() protoreflect.Message {
-	mi := &file_launcher_v1_launcher_proto_msgTypes[15]
+	mi := &file_launcher_v1_launcher_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1228,7 +1375,7 @@ func (x *LauncherFrame) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LauncherFrame.ProtoReflect.Descriptor instead.
 func (*LauncherFrame) Descriptor() ([]byte, []int) {
-	return file_launcher_v1_launcher_proto_rawDescGZIP(), []int{15}
+	return file_launcher_v1_launcher_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *LauncherFrame) GetLauncherInstanceId() string {
@@ -1322,6 +1469,15 @@ func (x *LauncherFrame) GetError() *Error {
 	return nil
 }
 
+func (x *LauncherFrame) GetReadLogReply() *ReadLogReply {
+	if x != nil {
+		if x, ok := x.Body.(*LauncherFrame_ReadLogReply); ok {
+			return x.ReadLogReply
+		}
+	}
+	return nil
+}
+
 type isLauncherFrame_Body interface {
 	isLauncherFrame_Body()
 }
@@ -1354,6 +1510,10 @@ type LauncherFrame_Error struct {
 	Error *Error `protobuf:"bytes,16,opt,name=error,proto3,oneof"`
 }
 
+type LauncherFrame_ReadLogReply struct {
+	ReadLogReply *ReadLogReply `protobuf:"bytes,17,opt,name=read_log_reply,json=readLogReply,proto3,oneof"`
+}
+
 func (*LauncherFrame_HelloReply) isLauncherFrame_Body() {}
 
 func (*LauncherFrame_LaunchReply) isLauncherFrame_Body() {}
@@ -1367,6 +1527,8 @@ func (*LauncherFrame_ShutdownReply) isLauncherFrame_Body() {}
 func (*LauncherFrame_AttemptEvent) isLauncherFrame_Body() {}
 
 func (*LauncherFrame_Error) isLauncherFrame_Body() {}
+
+func (*LauncherFrame_ReadLogReply) isLauncherFrame_Body() {}
 
 var File_launcher_v1_launcher_proto protoreflect.FileDescriptor
 
@@ -1399,7 +1561,12 @@ const file_launcher_v1_launcher_proto_rawDesc = "" +
 	"attempt_id\x18\x01 \x01(\tR\tattemptId\x12\x19\n" +
 	"\bgrace_ms\x18\x02 \x01(\x04R\agraceMs\"\n" +
 	"\n" +
-	"\bShutdown\"\xca\x02\n" +
+	"\bShutdown\"]\n" +
+	"\aReadLog\x12\x1d\n" +
+	"\n" +
+	"attempt_id\x18\x01 \x01(\tR\tattemptId\x12\x16\n" +
+	"\x06offset\x18\x02 \x01(\x04R\x06offset\x12\x1b\n" +
+	"\tmax_bytes\x18\x03 \x01(\x04R\bmaxBytes\"\xfd\x02\n" +
 	"\vClientFrame\x12#\n" +
 	"\rsession_epoch\x18\x01 \x01(\x04R\fsessionEpoch\x12\x1d\n" +
 	"\n" +
@@ -1409,7 +1576,8 @@ const file_launcher_v1_launcher_proto_rawDesc = "" +
 	"\x06launch\x18\v \x01(\v2\x13.launcher.v1.LaunchH\x00R\x06launch\x120\n" +
 	"\ainspect\x18\f \x01(\v2\x14.launcher.v1.InspectH\x00R\ainspect\x12-\n" +
 	"\x06cancel\x18\r \x01(\v2\x13.launcher.v1.CancelH\x00R\x06cancel\x123\n" +
-	"\bshutdown\x18\x0e \x01(\v2\x15.launcher.v1.ShutdownH\x00R\bshutdownB\x06\n" +
+	"\bshutdown\x18\x0e \x01(\v2\x15.launcher.v1.ShutdownH\x00R\bshutdown\x121\n" +
+	"\bread_log\x18\x0f \x01(\v2\x14.launcher.v1.ReadLogH\x00R\areadLogB\x06\n" +
 	"\x04body\"\xff\x03\n" +
 	"\x12AttemptObservation\x12\x1d\n" +
 	"\n" +
@@ -1450,10 +1618,16 @@ const file_launcher_v1_launcher_proto_rawDesc = "" +
 	"slot_empty\x18\x02 \x01(\bR\tslotEmpty\x12!\n" +
 	"\fescaped_pids\x18\x03 \x03(\x05R\vescapedPids\"Q\n" +
 	"\fAttemptEvent\x12A\n" +
-	"\vobservation\x18\x01 \x01(\v2\x1f.launcher.v1.AttemptObservationR\vobservation\"M\n" +
+	"\vobservation\x18\x01 \x01(\v2\x1f.launcher.v1.AttemptObservationR\vobservation\"}\n" +
+	"\fReadLogReply\x12\x12\n" +
+	"\x04data\x18\x01 \x01(\fR\x04data\x12\x1f\n" +
+	"\vnext_offset\x18\x02 \x01(\x04R\n" +
+	"nextOffset\x12\x1a\n" +
+	"\bcomplete\x18\x03 \x01(\bR\bcomplete\x12\x1c\n" +
+	"\ttruncated\x18\x04 \x01(\bR\ttruncated\"M\n" +
 	"\x05Error\x12*\n" +
 	"\x04code\x18\x01 \x01(\x0e2\x16.launcher.v1.ErrorCodeR\x04code\x12\x18\n" +
-	"\amessage\x18\x02 \x01(\tR\amessage\"\xbc\x04\n" +
+	"\amessage\x18\x02 \x01(\tR\amessage\"\xff\x04\n" +
 	"\rLauncherFrame\x120\n" +
 	"\x14launcher_instance_id\x18\x01 \x01(\tR\x12launcherInstanceId\x12#\n" +
 	"\rsession_epoch\x18\x02 \x01(\x04R\fsessionEpoch\x12\x1d\n" +
@@ -1467,7 +1641,8 @@ const file_launcher_v1_launcher_proto_rawDesc = "" +
 	"\fcancel_reply\x18\r \x01(\v2\x18.launcher.v1.CancelReplyH\x00R\vcancelReply\x12C\n" +
 	"\x0eshutdown_reply\x18\x0e \x01(\v2\x1a.launcher.v1.ShutdownReplyH\x00R\rshutdownReply\x12@\n" +
 	"\rattempt_event\x18\x0f \x01(\v2\x19.launcher.v1.AttemptEventH\x00R\fattemptEvent\x12*\n" +
-	"\x05error\x18\x10 \x01(\v2\x12.launcher.v1.ErrorH\x00R\x05errorB\x06\n" +
+	"\x05error\x18\x10 \x01(\v2\x12.launcher.v1.ErrorH\x00R\x05error\x12A\n" +
+	"\x0eread_log_reply\x18\x11 \x01(\v2\x19.launcher.v1.ReadLogReplyH\x00R\freadLogReplyB\x06\n" +
 	"\x04body*\xfe\x01\n" +
 	"\tErrorCode\x12\x1a\n" +
 	"\x16ERROR_CODE_UNSPECIFIED\x10\x00\x12\x1c\n" +
@@ -1498,7 +1673,7 @@ func file_launcher_v1_launcher_proto_rawDescGZIP() []byte {
 }
 
 var file_launcher_v1_launcher_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_launcher_v1_launcher_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
+var file_launcher_v1_launcher_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
 var file_launcher_v1_launcher_proto_goTypes = []any{
 	(ErrorCode)(0),             // 0: launcher.v1.ErrorCode
 	(AttemptPhase)(0),          // 1: launcher.v1.AttemptPhase
@@ -1508,16 +1683,18 @@ var file_launcher_v1_launcher_proto_goTypes = []any{
 	(*Inspect)(nil),            // 5: launcher.v1.Inspect
 	(*Cancel)(nil),             // 6: launcher.v1.Cancel
 	(*Shutdown)(nil),           // 7: launcher.v1.Shutdown
-	(*ClientFrame)(nil),        // 8: launcher.v1.ClientFrame
-	(*AttemptObservation)(nil), // 9: launcher.v1.AttemptObservation
-	(*HelloReply)(nil),         // 10: launcher.v1.HelloReply
-	(*LaunchReply)(nil),        // 11: launcher.v1.LaunchReply
-	(*InspectReply)(nil),       // 12: launcher.v1.InspectReply
-	(*CancelReply)(nil),        // 13: launcher.v1.CancelReply
-	(*ShutdownReply)(nil),      // 14: launcher.v1.ShutdownReply
-	(*AttemptEvent)(nil),       // 15: launcher.v1.AttemptEvent
-	(*Error)(nil),              // 16: launcher.v1.Error
-	(*LauncherFrame)(nil),      // 17: launcher.v1.LauncherFrame
+	(*ReadLog)(nil),            // 8: launcher.v1.ReadLog
+	(*ClientFrame)(nil),        // 9: launcher.v1.ClientFrame
+	(*AttemptObservation)(nil), // 10: launcher.v1.AttemptObservation
+	(*HelloReply)(nil),         // 11: launcher.v1.HelloReply
+	(*LaunchReply)(nil),        // 12: launcher.v1.LaunchReply
+	(*InspectReply)(nil),       // 13: launcher.v1.InspectReply
+	(*CancelReply)(nil),        // 14: launcher.v1.CancelReply
+	(*ShutdownReply)(nil),      // 15: launcher.v1.ShutdownReply
+	(*AttemptEvent)(nil),       // 16: launcher.v1.AttemptEvent
+	(*ReadLogReply)(nil),       // 17: launcher.v1.ReadLogReply
+	(*Error)(nil),              // 18: launcher.v1.Error
+	(*LauncherFrame)(nil),      // 19: launcher.v1.LauncherFrame
 }
 var file_launcher_v1_launcher_proto_depIdxs = []int32{
 	2,  // 0: launcher.v1.Launch.env:type_name -> launcher.v1.EnvVar
@@ -1526,24 +1703,26 @@ var file_launcher_v1_launcher_proto_depIdxs = []int32{
 	5,  // 3: launcher.v1.ClientFrame.inspect:type_name -> launcher.v1.Inspect
 	6,  // 4: launcher.v1.ClientFrame.cancel:type_name -> launcher.v1.Cancel
 	7,  // 5: launcher.v1.ClientFrame.shutdown:type_name -> launcher.v1.Shutdown
-	1,  // 6: launcher.v1.AttemptObservation.phase:type_name -> launcher.v1.AttemptPhase
-	9,  // 7: launcher.v1.LaunchReply.observation:type_name -> launcher.v1.AttemptObservation
-	9,  // 8: launcher.v1.InspectReply.observation:type_name -> launcher.v1.AttemptObservation
-	9,  // 9: launcher.v1.CancelReply.observation:type_name -> launcher.v1.AttemptObservation
-	9,  // 10: launcher.v1.AttemptEvent.observation:type_name -> launcher.v1.AttemptObservation
-	0,  // 11: launcher.v1.Error.code:type_name -> launcher.v1.ErrorCode
-	10, // 12: launcher.v1.LauncherFrame.hello_reply:type_name -> launcher.v1.HelloReply
-	11, // 13: launcher.v1.LauncherFrame.launch_reply:type_name -> launcher.v1.LaunchReply
-	12, // 14: launcher.v1.LauncherFrame.inspect_reply:type_name -> launcher.v1.InspectReply
-	13, // 15: launcher.v1.LauncherFrame.cancel_reply:type_name -> launcher.v1.CancelReply
-	14, // 16: launcher.v1.LauncherFrame.shutdown_reply:type_name -> launcher.v1.ShutdownReply
-	15, // 17: launcher.v1.LauncherFrame.attempt_event:type_name -> launcher.v1.AttemptEvent
-	16, // 18: launcher.v1.LauncherFrame.error:type_name -> launcher.v1.Error
-	19, // [19:19] is the sub-list for method output_type
-	19, // [19:19] is the sub-list for method input_type
-	19, // [19:19] is the sub-list for extension type_name
-	19, // [19:19] is the sub-list for extension extendee
-	0,  // [0:19] is the sub-list for field type_name
+	8,  // 6: launcher.v1.ClientFrame.read_log:type_name -> launcher.v1.ReadLog
+	1,  // 7: launcher.v1.AttemptObservation.phase:type_name -> launcher.v1.AttemptPhase
+	10, // 8: launcher.v1.LaunchReply.observation:type_name -> launcher.v1.AttemptObservation
+	10, // 9: launcher.v1.InspectReply.observation:type_name -> launcher.v1.AttemptObservation
+	10, // 10: launcher.v1.CancelReply.observation:type_name -> launcher.v1.AttemptObservation
+	10, // 11: launcher.v1.AttemptEvent.observation:type_name -> launcher.v1.AttemptObservation
+	0,  // 12: launcher.v1.Error.code:type_name -> launcher.v1.ErrorCode
+	11, // 13: launcher.v1.LauncherFrame.hello_reply:type_name -> launcher.v1.HelloReply
+	12, // 14: launcher.v1.LauncherFrame.launch_reply:type_name -> launcher.v1.LaunchReply
+	13, // 15: launcher.v1.LauncherFrame.inspect_reply:type_name -> launcher.v1.InspectReply
+	14, // 16: launcher.v1.LauncherFrame.cancel_reply:type_name -> launcher.v1.CancelReply
+	15, // 17: launcher.v1.LauncherFrame.shutdown_reply:type_name -> launcher.v1.ShutdownReply
+	16, // 18: launcher.v1.LauncherFrame.attempt_event:type_name -> launcher.v1.AttemptEvent
+	18, // 19: launcher.v1.LauncherFrame.error:type_name -> launcher.v1.Error
+	17, // 20: launcher.v1.LauncherFrame.read_log_reply:type_name -> launcher.v1.ReadLogReply
+	21, // [21:21] is the sub-list for method output_type
+	21, // [21:21] is the sub-list for method input_type
+	21, // [21:21] is the sub-list for extension type_name
+	21, // [21:21] is the sub-list for extension extendee
+	0,  // [0:21] is the sub-list for field type_name
 }
 
 func init() { file_launcher_v1_launcher_proto_init() }
@@ -1551,18 +1730,19 @@ func file_launcher_v1_launcher_proto_init() {
 	if File_launcher_v1_launcher_proto != nil {
 		return
 	}
-	file_launcher_v1_launcher_proto_msgTypes[6].OneofWrappers = []any{
+	file_launcher_v1_launcher_proto_msgTypes[7].OneofWrappers = []any{
 		(*ClientFrame_Hello)(nil),
 		(*ClientFrame_Launch)(nil),
 		(*ClientFrame_Inspect)(nil),
 		(*ClientFrame_Cancel)(nil),
 		(*ClientFrame_Shutdown)(nil),
+		(*ClientFrame_ReadLog)(nil),
 	}
-	file_launcher_v1_launcher_proto_msgTypes[7].OneofWrappers = []any{
+	file_launcher_v1_launcher_proto_msgTypes[8].OneofWrappers = []any{
 		(*AttemptObservation_ExitCode)(nil),
 		(*AttemptObservation_TermSignal)(nil),
 	}
-	file_launcher_v1_launcher_proto_msgTypes[15].OneofWrappers = []any{
+	file_launcher_v1_launcher_proto_msgTypes[17].OneofWrappers = []any{
 		(*LauncherFrame_HelloReply)(nil),
 		(*LauncherFrame_LaunchReply)(nil),
 		(*LauncherFrame_InspectReply)(nil),
@@ -1570,6 +1750,7 @@ func file_launcher_v1_launcher_proto_init() {
 		(*LauncherFrame_ShutdownReply)(nil),
 		(*LauncherFrame_AttemptEvent)(nil),
 		(*LauncherFrame_Error)(nil),
+		(*LauncherFrame_ReadLogReply)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
@@ -1577,7 +1758,7 @@ func file_launcher_v1_launcher_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_launcher_v1_launcher_proto_rawDesc), len(file_launcher_v1_launcher_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   16,
+			NumMessages:   18,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

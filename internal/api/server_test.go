@@ -20,7 +20,7 @@ func TestVersion(t *testing.T) {
 		t.Fatalf("listen: %v", err)
 	}
 
-	srv := NewGRPCServer(BuildInfo{Version: "test-version", Commit: "abc123"}, nil)
+	srv := NewGRPCServer(BuildInfo{Version: "test-version", Commit: "abc123"}, nil, nil)
 	go func() {
 		if err := srv.Serve(lis); err != nil {
 			t.Errorf("serve: %v", err)
