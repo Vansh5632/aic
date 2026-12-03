@@ -180,7 +180,7 @@ The lab run on 2026-11-27 recorded gates 1 through 9 as pass. The two gate 5 win
 
 ### M3 — Environments and jobs without the sidecar
 
-**Goal:** the first usable slice. Environments run `OFFLINE`, which is a valid V1 mode (FR-68), so this work is not replaced later. M3.1 through M3.4 are recorded decisions. They add no environment state and no job state. The milestone is not implemented.
+**Goal:** the first usable slice. Environments run `OFFLINE`, which is a valid V1 mode (FR-68), so this work is not replaced later. M3.1 through M3.4 are recorded decisions. They add no environment state and no job state. The lab gates passed on the pinned VM at 04f6efd with a clean worktree. The record is `docs/qualification/m3-2026-12-02.md`.
 
 **Build:**
 - Broker in `aicd`: create, start, stop, recreate, delete, and inspect labelled workload containers bound to environment ID and runtime generation. Docker `none` network. Plain Docker CPU, memory, and PID limits until M6. No image pull.
@@ -223,22 +223,23 @@ Environment names are unique within a project until deletion is verified. Verifi
 - Two log readers use different offsets and each sees the bytes from its own offset. After `log_max_bytes` is reached the job is still running, the read reports truncation, and further output is discarded. Omitting `log_max_bytes` is rejected. After the container is stopped, this milestone does not require the log to remain readable.
 - A second environment with the same name in the same project is rejected. After verified deletion the name can be used by a new environment ID, and the deleted ID is not reused. Seeding two unfinalized rows with the same project and name, then applying the uniqueness migration, fails and leaves both rows in place.
 
-**Still unresolved at implementation level:**
+**Implementation choices recorded in ADR-0011:**
 
-- The clock base of a stored deadline, and the effect of a host reboot or a backward clock step. Daemon restart resumes the stored record. That part is decided.
-- Configuration key names, and the column representation of durations and of CPU, memory, and PID quantities.
-- Protobuf field numbers for the log-read messages and for the new `OperationRequest` configuration fields.
-- Whether a desired-configuration write is rejected while a generation exists, or stored and left unused until recreate.
-- Where the job command is stored. These decisions do not add a command column. `Launch` still requires `argv`.
-- What happens after the forced-termination verification deadline expires without a verified outcome, other than remaining non-terminal, keeping admission closed, and continuing inspection.
-- Whether environment-name equality folds case. The constraint compares the stored text. No folding is selected.
-- A platform cap on one log read beyond the caller's `max_bytes`. None is selected.
+- Daemon flags `--job-cancel-grace`, `--runtime-stop-grace`, and `--termination-verify`, as Go durations with no default. Stored as integer milliseconds. The lab scripts pass `10s`, `15s`, and `5s`.
+- Deadlines are UTC RFC3339 values taken when termination is authorized. A deadline already past on restart advances to the next escalation step. A backward clock step only delays escalation. Expiry does not choose an outcome.
+- Limits are `cpu_millis`, `memory_bytes`, and `pids`, each a positive integer. Docker receives `NanoCPUs = cpu_millis * 1000000`, `Memory`, and `PidsLimit`.
+- A desired-configuration write while a generation exists is stored and unused until recreate.
+- The job command is `jobs.launch_spec` plus `log_max_bytes`, both in the submit fingerprint. `--job-uid` and `--job-gid` are required daemon flags with no default. The lab uses `65534`.
+- After the verification deadline with no verified outcome, record a recovery finding, stay non-terminal, keep admission closed, and inspect again after one verification duration.
+- Environment names compare as stored text, with no case folding.
+- One log read returns at most the caller's `max_bytes`, and never more than the existing 1 MiB frame payload limit minus the reply envelope.
+- `ClientFrame.read_log` is field 15. `LauncherFrame.read_log_reply` is field 17. New `OperationRequest` fields start at field 8.
 
 **Requirements covered:** FR-04 through FR-13, FR-16, FR-18, FR-25 through FR-27, FR-29 (control-plane restart part), FR-30 (container-level limits, as plain Docker limits).
 
 ### M4 — Sidecar, reverse gRPC, and the control network
 
-**Prerequisite decision:** the sidecar's V1 responsibilities relative to the launcher. ADR-0005 assigns execution evidence and local journal state to the sidecar. ADR-0006 gives process ownership and the execution journal to the launcher and connects the launcher to the broker through Attach. The sidecar has a separate PID namespace, no Docker socket, and no shared writable directory with the workload, so it cannot observe the job directly. Decide what the sidecar holds and reports before building it, and record the decision.
+**Prerequisite decision:** ADR-0012. The sidecar is the control presence for one runtime generation. It holds that generation's certificate and a supervisor session. Job launch, cancel, inspect, and log read stay on the launcher. The sidecar keeps no execution journal. The lab gates passed on the pinned VM at f155024 with a clean worktree. The record is `docs/qualification/m4-2026-12-02.md`.
 
 **Build:**
 - An internal certificate authority in `aicd` that issues a per-runtime certificate to each sidecar. Mutual TLS on the stream.
@@ -261,13 +262,19 @@ Interactive terminal sessions (FR-05) need a design first. Reconnect behavior is
 
 ### M5 — Project storage
 
+**Prerequisite decision:** ADR-0013. It records the M5 state tables, detach rule, revoke behavior, mount targets, host layout, import root, and anonymous Git clone. It does not supersede ADR-0007. The lab gates passed on the pinned VM at 8905a9a with a clean worktree. The record is `docs/qualification/m5-2026-12-03.md`.
+
+M5 is two stages. M5a runs on the current Docker daemon. M5b enables `userns-remap`.
+
+#### M5a — Host directories, bindings, and verified mounts
+
 **Build:**
 - Host-directory backend on the XFS disk with private staging, flush, no-replace rename publication, and identity verification before `READY`.
-- Directory import and standalone `git clone` into `SOURCE_TREE`. `DATA` resources.
+- Directory import from `--import-root` and standalone anonymous `git clone` into `SOURCE_TREE`. `DATA` resources.
 - Bindings with the many-`READ_ONLY` or one-`EXCLUSIVE_RW` matrix checked in one serialized transaction.
 - Deterministic mount plans, protected destinations, descriptor-relative path checks, post-create inspection before job admission.
 - Writer fencing, revoke flow (`ACTIVE`, `REVOKING`, `DETACHED_VERIFIED`, `REMOVED`), and resource deletion through quarantine with a tombstone.
-- `userns-remap` and tracked project UID/GID, with the compatibility test.
+- File owner recorded as `--job-uid` and `--job-gid` while `--remap-user` is `none`.
 
 **Check yourself:**
 - Bind one resource `EXCLUSIVE_RW` to environment A. An `EXCLUSIVE_RW` binding to B is rejected. A `READ_ONLY` binding to B is also rejected.
@@ -276,24 +283,47 @@ Interactive terminal sessions (FR-05) need a design first. Reconnect behavior is
 - A mount target of `/run/platform` is rejected. A symlink swapped into the source path is refused.
 - Failpoints at commit, publication, Docker create, inspect, detach, quarantine, and partial purge each recover without an empty replacement resource.
 
-**Requirements covered:** FR-33 through FR-63, with FR-66 as the gate list.
+**Requirements covered:** FR-33 through FR-51, FR-53 through FR-63, and the FR-66 cases other than clean-install restore. Clean-install restore stays with M9.
 
-### M6 — Resource budgets and admission
+#### M5b — userns-remap and project identity
+
+**Prerequisite:** the M5b addendum in ADR-0013. The lab remap user is `dockremap`. The container id range is daemon configuration: base `1` and count `65534`. Those numbers are experimental lab values.
 
 **Build:**
-- systemd parent slices: `platform-control.slice`, `platform-workload.slice`, and one slice per project. Docker `CgroupParent` set per runtime.
-- Read effective limits from `/sys/fs/cgroup` and block admission on a missing controller or a mismatch.
-- Admission ledger with full memory, swap, and PID reservations and bounded CPU-limit overcommit. Allocation states `RESERVED` through `RELEASED`.
-- Per-project FIFO queue with a durable enqueue sequence. Bypass and aging come after basic FIFO passes.
-- Cancellation path that does not need a new process inside an exhausted PID budget.
+- Docker `userns-remap` set to `default` in the lab provisioning file, with subordinate ids read from `/etc/subuid` and `/etc/subgid`.
+- One container uid and gid allocated per project, passed on the launcher `Launch` message.
+- `CHANGE_OWNER` for a resource created before remap, refused while a mount is still verified or unknown.
+- The FR-52 compatibility gate on alpine, distroless, and debian, then a rerun of the M3 and M4 gates on the remapped daemon.
+
+**Requirements covered:** FR-52 for the recorded image, project-identity, and bind-mount cases. The record does not call that a hostile-code sandbox.
+
+### M6 — Resource enforcement, host capacity, and scheduling
+
+M6 is in V1. The contract is ADR-0014. M7 through M9 are not started until the M6 gates have a recorded pass. No pool size, PSI threshold, or overcommit factor is compiled in. The first CPU overcommit experiment uses 1.0. A 4 GB workload pool is a lab fixture for one check, not a platform default.
+
+**Build, in order:**
+
+| Stage | Work |
+| --- | --- |
+| M6.1 | systemd slices through the D-Bus API, Docker `CgroupParent` from the internal project id, control and workload budgets, fail closed when cgroup v2 or the systemd cgroup driver is missing. |
+| M6.2 | Capacity ledger, the allocation allow-list, idempotent reserve and release, startup reconciliation. |
+| M6.3 | Read-only kernel verification before job admission, bound to the runtime generation. |
+| M6.4 | Weighted dominant-resource fairness and strict per-project FIFO. No bypass and no aging. |
+| M6.5 | When the launcher `Cancel` cannot finish, the broker stops that generation's workload container. No `docker exec` and no new sidecar channel. |
+| M6.6 | PSI admission states `NORMAL`, `PRESSURED`, and `CRITICAL`, with hysteresis. |
+| M6.7 | XFS project quotas on storage resources. Writable layers, images, container logs, temporary files, and shared metadata stay documented limitations. |
+| M6.8 | The lab gates. The milestone is not complete when this row is written. |
 
 **Check yourself:**
-- `systemd-cgls` shows the slice tree in `ARCHITECTURE.MD`.
-- With a 4 GB workload pool, two 2 GB environments start and a third waits as `WAITING_CAPACITY`.
-- A fork bomb reaches the PID limit and `aic job cancel` still ends it.
-- `cat memory.max` in the runtime's cgroup matches the requested limit.
+- `systemd-cgls` shows `platform.slice`, `platform-control.slice`, `platform-workload.slice`, and `platform-workload-<project-id>.slice`. The sidecar is under the control slice.
+- With a 4 GB workload-pool fixture, two 2 GB environments start and a third waits as `WAITING_CAPACITY`.
+- A fork bomb reaches the PID limit and `aic job cancel` still ends it, including when the launcher session is down.
+- `memory.max` in the runtime cgroup matches the reservation.
+- Two projects with different weights admit in the order the ADR-0014 formula specifies.
+- A crash after the reservation commit does not create a second container and does not drop the charge.
+- Filling the byte quota or the inode quota stops that write. Deleting the environment leaves the resource in place. The charge remains until purge and the XFS report agree.
 
-**Requirements covered:** FR-17, FR-30, FR-93 through FR-107, gates VG-07, VG-08, VG-10, VG-11, VG-13.
+**Requirements covered:** FR-17, FR-30, FR-93 through FR-107, gates VG-07, VG-08, VG-09, VG-10, VG-11, VG-13, and VG-14. The failpoints in ADR-0014 are the M6 part of VG-12.
 
 ### M7 — Networks, discovery, and firewall
 
@@ -342,14 +372,15 @@ Interactive terminal sessions (FR-05) need a design first. Reconnect behavior is
 
 | Item | Blocks | Source |
 | --- | --- | --- |
-| Sidecar responsibilities relative to the launcher | M4 | ADR-0005, ADR-0006 |
-| Certificate issuance and rotation | M4 | ADR-0004 |
+| Certificate renewal within a generation, and authority rotation | After the M4 issuance recorded in ADR-0012 | ADR-0004, ADR-0012 |
 | Terminal session model and reconnect | After M4 | `ARCHITECTURE.MD` |
 | Firewall backend qualification | M7 | FR-89 |
-| Numerical defaults in ADR-0008 | M6 to M8 | FR-72, FR-85, FR-91, FR-101, FR-105 |
+| Subnet prefix, port pool, and exposure drain deadline | M7 to M8 | FR-72, FR-85, FR-91 |
+| Go package for the systemd D-Bus client | First M6 code that would add a package | ADR-0014 |
+| M6 numeric configuration (pool sizes, `memory.low`, `cpu.weight`, PSI thresholds) | Compiling a default | FR-101, FR-105. The policy is decided. The numbers stay daemon configuration. |
 | Heartbeat timing and reconnect backoff | Launcher channel work beyond the M3 log read | ADR-0010 |
 | Log retention, and retrieval from a stopped container | Any work that keeps logs after the launcher exits | ADR-0010 |
 
 ## Scope note
 
-The requirements contain 111 functional requirements. M3 is the first slice that is usable day to day. Decide where V1 stops, for example after M5, before committing effort to M6 through M9.
+The requirements contain 111 functional requirements. M3 is the first slice that is usable day to day. M6 is in V1. M7 through M9 wait until the M6 validation file records a pass. M6 is not complete when ADR-0014 is accepted.

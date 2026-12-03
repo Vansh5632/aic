@@ -1,6 +1,6 @@
 # ADR-0008 — Networking, Service Exposure, and Resource Management
 
-- **Status:** Proposed for acceptance as V1 architectural direction; implementation qualification pending.
+- **Status:** Proposed for acceptance as V1 architectural direction for networking, exposure, and firewall. Resource hierarchy, capacity accounting, scheduling, and pressure admission are superseded where ADR-0014 says so. Implementation qualification is pending for every gate.
 - **Date:** 2026-11-26
 - **Scope:** Single-host Linux/Docker; Phase 1.5.1–1.5.7.
 - **Related:** [ADR-0001](0001-environments-and-jobs.md), [ADR-0002](0002-graceful-environment-shutdown.md), [ADR-0003](0003-job-execution-and-process-supervision.md), [ADR-0004](0004-supervisor-communication.md), [ADR-0005](0005-protected-sidecar-supervision.md), [ADR-0006](0006-secure-job-launching-and-process-control.md), [ADR-0007](0007-storage-persistence-and-consistency.md).
@@ -24,7 +24,7 @@ Goals: intentional peer connectivity, isolated control traffic, stable internal 
 | 1.5.4 | Independent unprivileged host-side TCP exposure gateway; IPv4 loopback listeners; existing SSH forwarding for remote owner access; HTTP proxy extension later. |
 | 1.5.5 | Default-deny restrictions for managed network paths; Docker keeps its own NAT/filtering; platform-owned Netfilter guard, including host-local, bridge and gateway paths. |
 | 1.5.6 | Unified cgroups v2; systemd-managed parent slices and Docker-managed runtime cgroups; mandatory CPU, memory and PID ceilings; separate bounded protected infrastructure. |
-| 1.5.7 | Single-host transactional admission, full memory/PID reservations, bounded CPU-limit overcommit, persistent discrete-resource ledgers, project-aware FIFO with bounded bypass and pressure gating. |
+| 1.5.7 | Superseded for scheduling and overcommit by ADR-0014. The surviving contract is single-host transactional admission, full memory, swap, and PID reservations, a configured static CPU-limit factor, a persistent ledger, and pressure gating. The scheduler is weighted dominant-resource fairness with strict per-project FIFO. Round-robin, bypass, and aging are not the V1 policy. |
 
 Architectural contracts take precedence over implementation convenience. A required control that cannot be enforced on a deployment blocks admission. Optional capabilities must be reported as unsupported, not silently claimed as enforced. Reopen the affected decision if qualification disproves its mechanism.
 
@@ -292,12 +292,14 @@ Admission and kernel enforcement are separate. The internal single-host schedule
 
 ### 9.1 Capacity pools and accounting
 
+**Superseded in part by ADR-0014.** M6 uses three configured quantities: headroom, the control-plane budget, and the workload budget. Sidecars are inside the control budget. The five pool names below are the historical split. M6 also has one CPU quantity per environment, the existing limit, so the separate CPU-request row is not used.
+
 Compute effective capacity from supported host/VM and ancestor constraints, less host/OS/Docker allowances, protected infrastructure and safety headroom. Explicitly budget WORKLOAD, SUPERVISOR, CONTROL, GATEWAY and MAINTENANCE pools without double counting. Charge the actual cost of sidecars, runtime helpers, image pulls/extraction, Git imports, backups and cleanup. Size allowances experimentally. Limit environment count, supervisor count, startup/maintenance concurrency and pending requests. Normally retire sidecar and workload when an environment stops; retaining a stopped physical runtime is an optional optimization requiring fresh admission and revalidation before restart. Retained live sidecars and unresolved effects remain charged.
 
 | Resource | Admission rule |
 | --- | --- |
 | CPU requests | Sum of requested millicores must fit request pool; request <= limit; no minimum CPU guarantee. |
-| CPU limits | Sum of configured limits bounded by configured overcommit factor times pool quota; kernel parent ceiling stays fixed. Proposed factor 1.5x, benchmark before fixing. |
+| CPU limits | Sum of configured limits bounded by the configured overcommit factor times the pool quota; kernel parent ceiling stays fixed. ADR-0014 sets the first experiment at 1.0 and leaves 1.25, 1.5, and 2.0 as unapproved candidates. M6 has one CPU quantity per environment, the existing limit. It does not add a separate CPU request. |
 | Memory | Reserve full hard limit; no intentional managed-workload overcommit. Low actual usage does not free reservations. |
 | Swap | Reserve full approved bounded allowance; default zero. |
 | PIDs/threads | Reserve full task limit; no intentional overcommit; account for ancestors and host task headroom. |
@@ -327,6 +329,8 @@ Persistent storage binding/quotas, logical networks/subnets and exposure ports c
 
 ### 9.3 Scheduler policy and backpressure
 
+**Superseded by ADR-0014.** The V1 scheduler is weighted dominant-resource fairness over charged reservations, with strict FIFO inside each project queue. Round-robin, bounded bypass, and aging are the historical proposal, kept in the next paragraph. They are not the V1 policy.
+
 Use per-project FIFO queues with durable enqueue sequence, round-robin selection among eligible project heads, and bounded bypass of temporarily non-fitting requests. Implement and validate basic FIFO first. Track bypass/aging durably; for an aged, repeatedly skipped request enter protected waiting: do not admit younger competing requests that consume the capacity it needs, while allowing unrelated noninterfering work. Proposed triggers (five bypasses or ten minutes) require measurement. Revalidate protected waiting eligibility; a canceled, invalid, dependency-blocked or permanently unschedulable request must not hold capacity hostage. No partial execution reservations while queued. No guaranteed bounded waiting time because admitted persistent environments may never stop. Full weighted fairness/DRF is deferred for comparison experiments.
 
 Classify requests as `UNSCHEDULABLE` (invalid or cannot fit maximum allowed capacity), `WAITING_CAPACITY`, `WAITING_DEPENDENCY`, `WAITING_PRESSURE`, admitted/provisioning, or canceled/failed with structured reasons. Do not silently reduce resource budgets. Revalidate desired state/spec/budget generation while queued; cancel obsolete requests. One pending start per environment; idempotency key plus request fingerprint; finite per-project/global queue and API rate limits, startup/maintenance concurrency, explicit retry guidance. Separate protected cancellation, fencing and recovery path must not wait behind ordinary starts or require a fresh workload slot.
@@ -335,7 +339,7 @@ Job admission is separate: an already running environment's managed job inherits
 
 ### 9.4 Host health and reclamation
 
-Use generation/boot-bound fresh observations: effective limits, `MemAvailable`, memory/CPU/I/O PSI, OOM counters, disk/inode floors, conntrack, infrastructure usage and route/policy health. Usage is a second gate, not a replacement for reservations. `NORMAL`: ordinary admission; `CONSTRAINED`: reduce provisioning/maintenance concurrency and admit conservatively; `CRITICAL`: block increases, preserve recovery; `UNKNOWN`: stale/missing required evidence blocks increases. Use hysteresis and sustained recovery before reopening. Illustrative experiments: memory PSI some avg10 10%/30%, full avg10 1%/5%, conntrack 75%/90%, recovery hold 30 seconds; tune, do not treat as universal thresholds. High CPU utilization alone is not an emergency.
+Use generation/boot-bound fresh observations: effective limits, `MemAvailable`, memory/CPU/I/O PSI, OOM counters, disk/inode floors, conntrack, infrastructure usage and route/policy health. Usage is a second gate, not a replacement for reservations. ADR-0014 replaces the pressure name `CONSTRAINED` with `PRESSURED` and records the admission effect of each state. `NORMAL` allows ordinary admission. `PRESSURED` pauses new environment starts. `CRITICAL` blocks new workload admission and keeps cancellation, cleanup, and recovery running. `UNKNOWN` fails closed for new environment starts. `OVERALLOCATED` remains the mark for a shrunk pool. Hysteresis and the sustain interval are required configuration. The illustrative thresholds that were written here (memory PSI some avg10 10%/30%, full avg10 1%/5%, conntrack 75%/90%, recovery hold 30 seconds) are not accepted values. High CPU utilization alone is not an emergency.
 
 Reclaim in order: backpressure, safely pause/cancel optional maintenance, remove verified unused ephemeral/cache objects and expired output under retention policy, report and let owner stop environments, emergency audited containment where platform recoverability is threatened. No automatic ordinary eviction, preemption or deletion of durable project storage, Git history or backups. Low CPU usage is not proof an environment is idle or disposable.
 
@@ -496,13 +500,11 @@ The following upstream documentation supports implementation review; pin exact v
 - Linux filesystem capacity: https://man7.org/linux/man-pages/man3/statvfs.3.html
 - SQLite transactions: https://www.sqlite.org/lang_transaction.html
 - OpenSSH local forwarding: https://man.openbsd.org/ssh
-- Dominant Resource Fairness (comparison research): https://www.usenix.org/conference/nsdi11/dominant-resource-fairness-fair-allocation-multiple-resource-types
+- Dominant Resource Fairness, the paper behind the M6 scheduler in ADR-0014: https://www.usenix.org/conference/nsdi11/dominant-resource-fairness-fair-allocation-multiple-resource-types
 
 ## 16. Adoption and follow-up
 
-This ADR closes the Phase 1.5 design discussion once accepted by the project owner. It does not close implementation qualification. Architecture and requirements restate this contract. Earlier ADRs keep their original decision text. Later records in ADR-0001 through ADR-0007 point here. No earlier decision is superseded by this documentation pass.
-
-Two wording conflicts are recorded for review and are not approved supersessions. ADR-0005 and ADR-0006 describe environment CPU, memory, and PID limits as runtime-managed cgroups. Section 8 refines the hierarchy: systemd-managed parent slices plus Docker-managed runtime cgroups, with admission blocked when a mandatory controller is missing. Per-job cgroups stay deferred, and the restricted launcher stays the launch path. ADR-0002's shutdown procedure stays in force. Its three termination durations are daemon configuration, and the lab values are not platform defaults. Section 10.3 adds exposure draining and storage, network, and resource fencing around that procedure. The illustrative exposure drain deadline is not an accepted timeout.
+This ADR does not close implementation qualification. Architecture and requirements restate the contract that is still in force. ADR-0014 supersedes the resource-hierarchy conflict with ADR-0005 and ADR-0006, the §9.3 scheduler, the 1.5 overcommit hypothesis as the value under test, and the pressure name `CONSTRAINED`. Section 8 remains the background for the hierarchy ADR-0014 adopts. Per-job cgroups stay deferred, and the restricted launcher stays the launch path. ADR-0002's shutdown procedure stays in force. Its three termination durations are daemon configuration, and the lab values are not platform defaults. Section 10.3 adds exposure draining and storage, network, and resource fencing around that procedure. The illustrative exposure drain deadline is not an accepted timeout. Network, exposure, and firewall decisions in this ADR are not superseded.
 
 ADR-0007 remains the storage-ownership contract. Stop-time physical retirement is a proposed V1 refinement of runtime lifecycle, not a rewrite of logical environment semantics.
 

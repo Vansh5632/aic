@@ -151,6 +151,27 @@ func (s *Session) Inspect(ctx context.Context, requestID, attemptID string) (*la
 	return reply, nil
 }
 
+// ReadLog returns one bounded slice of an attempt log.
+func (s *Session) ReadLog(ctx context.Context, requestID, attemptID string, offset, maxBytes uint64) (*launcherv1.ReadLogReply, error) {
+	frame, err := s.roundTrip(ctx, &launcherv1.ClientFrame{
+		SessionEpoch: s.Epoch(),
+		RequestId:    requestID,
+		Body: &launcherv1.ClientFrame_ReadLog{ReadLog: &launcherv1.ReadLog{
+			AttemptId: attemptID,
+			Offset:    offset,
+			MaxBytes:  maxBytes,
+		}},
+	})
+	if err != nil {
+		return nil, err
+	}
+	reply := frame.GetReadLogReply()
+	if reply == nil {
+		return nil, fmt.Errorf("read log response was %T", frame.GetBody())
+	}
+	return reply, nil
+}
+
 // Cancel signals an attempt. graceMS is the caller-supplied grace period.
 func (s *Session) Cancel(ctx context.Context, requestID, attemptID string, graceMS uint64) (*launcherv1.CancelReply, error) {
 	frame, err := s.roundTrip(ctx, &launcherv1.ClientFrame{
@@ -189,9 +210,6 @@ func (s *Session) Shutdown(ctx context.Context, requestID string) (*launcherv1.S
 }
 
 func (s *Session) roundTrip(ctx context.Context, frame *launcherv1.ClientFrame) (*launcherv1.LauncherFrame, error) {
-	if frame.GetRequestId() == "" {
-		frame.RequestId = newRequestID()
-	}
 	ch := make(chan *launcherv1.LauncherFrame, 1)
 	s.mu.Lock()
 	select {
@@ -203,6 +221,9 @@ func (s *Session) roundTrip(ctx context.Context, frame *launcherv1.ClientFrame) 
 		}
 		return nil, err
 	default:
+	}
+	if frame.GetRequestId() == "" || s.pending[frame.GetRequestId()] != nil {
+		frame.RequestId = uniqueRequestID(s.pending)
 	}
 	s.pending[frame.GetRequestId()] = ch
 	s.mu.Unlock()
@@ -306,4 +327,13 @@ func newRequestID() string {
 	var b [8]byte
 	_, _ = rand.Read(b[:])
 	return fmt.Sprintf("%x", b[:])
+}
+
+func uniqueRequestID(pending map[string]chan *launcherv1.LauncherFrame) string {
+	for {
+		id := newRequestID()
+		if _, used := pending[id]; !used {
+			return id
+		}
+	}
 }

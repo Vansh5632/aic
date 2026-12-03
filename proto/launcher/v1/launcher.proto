@@ -64,6 +64,13 @@ message Cancel {
 // Shutdown closes admission of new launches.
 message Shutdown {}
 
+// ReadLog returns one bounded slice of an attempt log.
+message ReadLog {
+  string attempt_id = 1;
+  uint64 offset = 2;
+  uint64 max_bytes = 3;
+}
+
 // ClientFrame is one length-prefixed message from the broker to the launcher.
 message ClientFrame {
   uint64 session_epoch = 1;
@@ -74,6 +81,7 @@ message ClientFrame {
     Inspect inspect = 12;
     Cancel cancel = 13;
     Shutdown shutdown = 14;
+    ReadLog read_log = 15;
   }
 }
 
@@ -132,6 +140,14 @@ message AttemptEvent {
   AttemptObservation observation = 1;
 }
 
+// ReadLogReply is one bounded slice. It does not choose a job state.
+message ReadLogReply {
+  bytes data = 1;
+  uint64 next_offset = 2;
+  bool complete = 3;
+  bool truncated = 4;
+}
+
 // Error is a rejected frame or command.
 message Error {
   ErrorCode code = 1;
@@ -151,5 +167,6 @@ message LauncherFrame {
     ShutdownReply shutdown_reply = 14;
     AttemptEvent attempt_event = 15;
     Error error = 16;
+    ReadLogReply read_log_reply = 17;
   }
 }

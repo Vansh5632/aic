@@ -25,16 +25,32 @@ const (
 // The idempotency key is not a field. SHA-256 covers the deterministic
 // protobuf encoding of this message.
 type OperationRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	OperationType string                 `protobuf:"bytes,1,opt,name=operation_type,json=operationType,proto3" json:"operation_type,omitempty"`
-	TargetId      string                 `protobuf:"bytes,2,opt,name=target_id,json=targetId,proto3" json:"target_id,omitempty"`
-	Name          string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
-	WorkspaceId   string                 `protobuf:"bytes,4,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
-	ProjectId     string                 `protobuf:"bytes,5,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
-	EnvironmentId string                 `protobuf:"bytes,6,opt,name=environment_id,json=environmentId,proto3" json:"environment_id,omitempty"`
-	DesiredState  string                 `protobuf:"bytes,7,opt,name=desired_state,json=desiredState,proto3" json:"desired_state,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state               protoimpl.MessageState `protogen:"open.v1"`
+	OperationType       string                 `protobuf:"bytes,1,opt,name=operation_type,json=operationType,proto3" json:"operation_type,omitempty"`
+	TargetId            string                 `protobuf:"bytes,2,opt,name=target_id,json=targetId,proto3" json:"target_id,omitempty"`
+	Name                string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	WorkspaceId         string                 `protobuf:"bytes,4,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
+	ProjectId           string                 `protobuf:"bytes,5,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	EnvironmentId       string                 `protobuf:"bytes,6,opt,name=environment_id,json=environmentId,proto3" json:"environment_id,omitempty"`
+	DesiredState        string                 `protobuf:"bytes,7,opt,name=desired_state,json=desiredState,proto3" json:"desired_state,omitempty"`
+	Image               string                 `protobuf:"bytes,8,opt,name=image,proto3" json:"image,omitempty"`
+	CpuMillis           int64                  `protobuf:"varint,9,opt,name=cpu_millis,json=cpuMillis,proto3" json:"cpu_millis,omitempty"`
+	MemoryBytes         int64                  `protobuf:"varint,10,opt,name=memory_bytes,json=memoryBytes,proto3" json:"memory_bytes,omitempty"`
+	Pids                int64                  `protobuf:"varint,11,opt,name=pids,proto3" json:"pids,omitempty"`
+	LaunchSpec          *LaunchSpec            `protobuf:"bytes,12,opt,name=launch_spec,json=launchSpec,proto3" json:"launch_spec,omitempty"`
+	LogMaxBytes         int64                  `protobuf:"varint,13,opt,name=log_max_bytes,json=logMaxBytes,proto3" json:"log_max_bytes,omitempty"`
+	ResourceKind        string                 `protobuf:"bytes,14,opt,name=resource_kind,json=resourceKind,proto3" json:"resource_kind,omitempty"`
+	ImportPath          string                 `protobuf:"bytes,15,opt,name=import_path,json=importPath,proto3" json:"import_path,omitempty"`
+	GitUrl              string                 `protobuf:"bytes,16,opt,name=git_url,json=gitUrl,proto3" json:"git_url,omitempty"`
+	MountTarget         string                 `protobuf:"bytes,17,opt,name=mount_target,json=mountTarget,proto3" json:"mount_target,omitempty"`
+	AccessMode          string                 `protobuf:"bytes,18,opt,name=access_mode,json=accessMode,proto3" json:"access_mode,omitempty"`
+	ExpectedGeneration  int64                  `protobuf:"varint,19,opt,name=expected_generation,json=expectedGeneration,proto3" json:"expected_generation,omitempty"`
+	DiscardLocalHistory bool                   `protobuf:"varint,20,opt,name=discard_local_history,json=discardLocalHistory,proto3" json:"discard_local_history,omitempty"`
+	BindingId           string                 `protobuf:"bytes,21,opt,name=binding_id,json=bindingId,proto3" json:"binding_id,omitempty"`
+	OwnerUid            int64                  `protobuf:"varint,22,opt,name=owner_uid,json=ownerUid,proto3" json:"owner_uid,omitempty"`
+	OwnerGid            int64                  `protobuf:"varint,23,opt,name=owner_gid,json=ownerGid,proto3" json:"owner_gid,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *OperationRequest) Reset() {
@@ -116,6 +132,230 @@ func (x *OperationRequest) GetDesiredState() string {
 	return ""
 }
 
+func (x *OperationRequest) GetImage() string {
+	if x != nil {
+		return x.Image
+	}
+	return ""
+}
+
+func (x *OperationRequest) GetCpuMillis() int64 {
+	if x != nil {
+		return x.CpuMillis
+	}
+	return 0
+}
+
+func (x *OperationRequest) GetMemoryBytes() int64 {
+	if x != nil {
+		return x.MemoryBytes
+	}
+	return 0
+}
+
+func (x *OperationRequest) GetPids() int64 {
+	if x != nil {
+		return x.Pids
+	}
+	return 0
+}
+
+func (x *OperationRequest) GetLaunchSpec() *LaunchSpec {
+	if x != nil {
+		return x.LaunchSpec
+	}
+	return nil
+}
+
+func (x *OperationRequest) GetLogMaxBytes() int64 {
+	if x != nil {
+		return x.LogMaxBytes
+	}
+	return 0
+}
+
+func (x *OperationRequest) GetResourceKind() string {
+	if x != nil {
+		return x.ResourceKind
+	}
+	return ""
+}
+
+func (x *OperationRequest) GetImportPath() string {
+	if x != nil {
+		return x.ImportPath
+	}
+	return ""
+}
+
+func (x *OperationRequest) GetGitUrl() string {
+	if x != nil {
+		return x.GitUrl
+	}
+	return ""
+}
+
+func (x *OperationRequest) GetMountTarget() string {
+	if x != nil {
+		return x.MountTarget
+	}
+	return ""
+}
+
+func (x *OperationRequest) GetAccessMode() string {
+	if x != nil {
+		return x.AccessMode
+	}
+	return ""
+}
+
+func (x *OperationRequest) GetExpectedGeneration() int64 {
+	if x != nil {
+		return x.ExpectedGeneration
+	}
+	return 0
+}
+
+func (x *OperationRequest) GetDiscardLocalHistory() bool {
+	if x != nil {
+		return x.DiscardLocalHistory
+	}
+	return false
+}
+
+func (x *OperationRequest) GetBindingId() string {
+	if x != nil {
+		return x.BindingId
+	}
+	return ""
+}
+
+func (x *OperationRequest) GetOwnerUid() int64 {
+	if x != nil {
+		return x.OwnerUid
+	}
+	return 0
+}
+
+func (x *OperationRequest) GetOwnerGid() int64 {
+	if x != nil {
+		return x.OwnerGid
+	}
+	return 0
+}
+
+type EnvVar struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Key           string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	Value         string                 `protobuf:"bytes,2,opt,name=value,proto3" json:"value,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EnvVar) Reset() {
+	*x = EnvVar{}
+	mi := &file_api_v1_metadata_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EnvVar) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EnvVar) ProtoMessage() {}
+
+func (x *EnvVar) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_metadata_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EnvVar.ProtoReflect.Descriptor instead.
+func (*EnvVar) Descriptor() ([]byte, []int) {
+	return file_api_v1_metadata_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *EnvVar) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *EnvVar) GetValue() string {
+	if x != nil {
+		return x.Value
+	}
+	return ""
+}
+
+type LaunchSpec struct {
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	Argv             []string               `protobuf:"bytes,1,rep,name=argv,proto3" json:"argv,omitempty"`
+	Env              []*EnvVar              `protobuf:"bytes,2,rep,name=env,proto3" json:"env,omitempty"`
+	WorkingDirectory string                 `protobuf:"bytes,3,opt,name=working_directory,json=workingDirectory,proto3" json:"working_directory,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
+}
+
+func (x *LaunchSpec) Reset() {
+	*x = LaunchSpec{}
+	mi := &file_api_v1_metadata_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LaunchSpec) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LaunchSpec) ProtoMessage() {}
+
+func (x *LaunchSpec) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_metadata_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LaunchSpec.ProtoReflect.Descriptor instead.
+func (*LaunchSpec) Descriptor() ([]byte, []int) {
+	return file_api_v1_metadata_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *LaunchSpec) GetArgv() []string {
+	if x != nil {
+		return x.Argv
+	}
+	return nil
+}
+
+func (x *LaunchSpec) GetEnv() []*EnvVar {
+	if x != nil {
+		return x.Env
+	}
+	return nil
+}
+
+func (x *LaunchSpec) GetWorkingDirectory() string {
+	if x != nil {
+		return x.WorkingDirectory
+	}
+	return ""
+}
+
 type CreateWorkspaceRequest struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	IdempotencyKey string                 `protobuf:"bytes,1,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
@@ -126,7 +366,7 @@ type CreateWorkspaceRequest struct {
 
 func (x *CreateWorkspaceRequest) Reset() {
 	*x = CreateWorkspaceRequest{}
-	mi := &file_api_v1_metadata_proto_msgTypes[1]
+	mi := &file_api_v1_metadata_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -138,7 +378,7 @@ func (x *CreateWorkspaceRequest) String() string {
 func (*CreateWorkspaceRequest) ProtoMessage() {}
 
 func (x *CreateWorkspaceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_metadata_proto_msgTypes[1]
+	mi := &file_api_v1_metadata_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -151,7 +391,7 @@ func (x *CreateWorkspaceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateWorkspaceRequest.ProtoReflect.Descriptor instead.
 func (*CreateWorkspaceRequest) Descriptor() ([]byte, []int) {
-	return file_api_v1_metadata_proto_rawDescGZIP(), []int{1}
+	return file_api_v1_metadata_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *CreateWorkspaceRequest) GetIdempotencyKey() string {
@@ -177,7 +417,7 @@ type GetWorkspaceRequest struct {
 
 func (x *GetWorkspaceRequest) Reset() {
 	*x = GetWorkspaceRequest{}
-	mi := &file_api_v1_metadata_proto_msgTypes[2]
+	mi := &file_api_v1_metadata_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -189,7 +429,7 @@ func (x *GetWorkspaceRequest) String() string {
 func (*GetWorkspaceRequest) ProtoMessage() {}
 
 func (x *GetWorkspaceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_metadata_proto_msgTypes[2]
+	mi := &file_api_v1_metadata_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -202,7 +442,7 @@ func (x *GetWorkspaceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetWorkspaceRequest.ProtoReflect.Descriptor instead.
 func (*GetWorkspaceRequest) Descriptor() ([]byte, []int) {
-	return file_api_v1_metadata_proto_rawDescGZIP(), []int{2}
+	return file_api_v1_metadata_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *GetWorkspaceRequest) GetId() string {
@@ -221,7 +461,7 @@ type CreateWorkspaceResponse struct {
 
 func (x *CreateWorkspaceResponse) Reset() {
 	*x = CreateWorkspaceResponse{}
-	mi := &file_api_v1_metadata_proto_msgTypes[3]
+	mi := &file_api_v1_metadata_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -233,7 +473,7 @@ func (x *CreateWorkspaceResponse) String() string {
 func (*CreateWorkspaceResponse) ProtoMessage() {}
 
 func (x *CreateWorkspaceResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_metadata_proto_msgTypes[3]
+	mi := &file_api_v1_metadata_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -246,7 +486,7 @@ func (x *CreateWorkspaceResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateWorkspaceResponse.ProtoReflect.Descriptor instead.
 func (*CreateWorkspaceResponse) Descriptor() ([]byte, []int) {
-	return file_api_v1_metadata_proto_rawDescGZIP(), []int{3}
+	return file_api_v1_metadata_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *CreateWorkspaceResponse) GetWorkspace() *Workspace {
@@ -265,7 +505,7 @@ type GetWorkspaceResponse struct {
 
 func (x *GetWorkspaceResponse) Reset() {
 	*x = GetWorkspaceResponse{}
-	mi := &file_api_v1_metadata_proto_msgTypes[4]
+	mi := &file_api_v1_metadata_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -277,7 +517,7 @@ func (x *GetWorkspaceResponse) String() string {
 func (*GetWorkspaceResponse) ProtoMessage() {}
 
 func (x *GetWorkspaceResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_metadata_proto_msgTypes[4]
+	mi := &file_api_v1_metadata_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -290,7 +530,7 @@ func (x *GetWorkspaceResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetWorkspaceResponse.ProtoReflect.Descriptor instead.
 func (*GetWorkspaceResponse) Descriptor() ([]byte, []int) {
-	return file_api_v1_metadata_proto_rawDescGZIP(), []int{4}
+	return file_api_v1_metadata_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *GetWorkspaceResponse) GetWorkspace() *Workspace {
@@ -308,7 +548,7 @@ type ListWorkspacesRequest struct {
 
 func (x *ListWorkspacesRequest) Reset() {
 	*x = ListWorkspacesRequest{}
-	mi := &file_api_v1_metadata_proto_msgTypes[5]
+	mi := &file_api_v1_metadata_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -320,7 +560,7 @@ func (x *ListWorkspacesRequest) String() string {
 func (*ListWorkspacesRequest) ProtoMessage() {}
 
 func (x *ListWorkspacesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_metadata_proto_msgTypes[5]
+	mi := &file_api_v1_metadata_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -333,7 +573,7 @@ func (x *ListWorkspacesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListWorkspacesRequest.ProtoReflect.Descriptor instead.
 func (*ListWorkspacesRequest) Descriptor() ([]byte, []int) {
-	return file_api_v1_metadata_proto_rawDescGZIP(), []int{5}
+	return file_api_v1_metadata_proto_rawDescGZIP(), []int{7}
 }
 
 type ListWorkspacesResponse struct {
@@ -345,7 +585,7 @@ type ListWorkspacesResponse struct {
 
 func (x *ListWorkspacesResponse) Reset() {
 	*x = ListWorkspacesResponse{}
-	mi := &file_api_v1_metadata_proto_msgTypes[6]
+	mi := &file_api_v1_metadata_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -357,7 +597,7 @@ func (x *ListWorkspacesResponse) String() string {
 func (*ListWorkspacesResponse) ProtoMessage() {}
 
 func (x *ListWorkspacesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_metadata_proto_msgTypes[6]
+	mi := &file_api_v1_metadata_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -370,7 +610,7 @@ func (x *ListWorkspacesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListWorkspacesResponse.ProtoReflect.Descriptor instead.
 func (*ListWorkspacesResponse) Descriptor() ([]byte, []int) {
-	return file_api_v1_metadata_proto_rawDescGZIP(), []int{6}
+	return file_api_v1_metadata_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *ListWorkspacesResponse) GetWorkspaces() []*Workspace {
@@ -391,7 +631,7 @@ type Workspace struct {
 
 func (x *Workspace) Reset() {
 	*x = Workspace{}
-	mi := &file_api_v1_metadata_proto_msgTypes[7]
+	mi := &file_api_v1_metadata_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -403,7 +643,7 @@ func (x *Workspace) String() string {
 func (*Workspace) ProtoMessage() {}
 
 func (x *Workspace) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_metadata_proto_msgTypes[7]
+	mi := &file_api_v1_metadata_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -416,7 +656,7 @@ func (x *Workspace) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Workspace.ProtoReflect.Descriptor instead.
 func (*Workspace) Descriptor() ([]byte, []int) {
-	return file_api_v1_metadata_proto_rawDescGZIP(), []int{7}
+	return file_api_v1_metadata_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *Workspace) GetId() string {
@@ -451,7 +691,7 @@ type CreateProjectRequest struct {
 
 func (x *CreateProjectRequest) Reset() {
 	*x = CreateProjectRequest{}
-	mi := &file_api_v1_metadata_proto_msgTypes[8]
+	mi := &file_api_v1_metadata_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -463,7 +703,7 @@ func (x *CreateProjectRequest) String() string {
 func (*CreateProjectRequest) ProtoMessage() {}
 
 func (x *CreateProjectRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_metadata_proto_msgTypes[8]
+	mi := &file_api_v1_metadata_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -476,7 +716,7 @@ func (x *CreateProjectRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateProjectRequest.ProtoReflect.Descriptor instead.
 func (*CreateProjectRequest) Descriptor() ([]byte, []int) {
-	return file_api_v1_metadata_proto_rawDescGZIP(), []int{8}
+	return file_api_v1_metadata_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *CreateProjectRequest) GetIdempotencyKey() string {
@@ -509,7 +749,7 @@ type GetProjectRequest struct {
 
 func (x *GetProjectRequest) Reset() {
 	*x = GetProjectRequest{}
-	mi := &file_api_v1_metadata_proto_msgTypes[9]
+	mi := &file_api_v1_metadata_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -521,7 +761,7 @@ func (x *GetProjectRequest) String() string {
 func (*GetProjectRequest) ProtoMessage() {}
 
 func (x *GetProjectRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_metadata_proto_msgTypes[9]
+	mi := &file_api_v1_metadata_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -534,7 +774,7 @@ func (x *GetProjectRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetProjectRequest.ProtoReflect.Descriptor instead.
 func (*GetProjectRequest) Descriptor() ([]byte, []int) {
-	return file_api_v1_metadata_proto_rawDescGZIP(), []int{9}
+	return file_api_v1_metadata_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *GetProjectRequest) GetId() string {
@@ -553,7 +793,7 @@ type CreateProjectResponse struct {
 
 func (x *CreateProjectResponse) Reset() {
 	*x = CreateProjectResponse{}
-	mi := &file_api_v1_metadata_proto_msgTypes[10]
+	mi := &file_api_v1_metadata_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -565,7 +805,7 @@ func (x *CreateProjectResponse) String() string {
 func (*CreateProjectResponse) ProtoMessage() {}
 
 func (x *CreateProjectResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_metadata_proto_msgTypes[10]
+	mi := &file_api_v1_metadata_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -578,7 +818,7 @@ func (x *CreateProjectResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateProjectResponse.ProtoReflect.Descriptor instead.
 func (*CreateProjectResponse) Descriptor() ([]byte, []int) {
-	return file_api_v1_metadata_proto_rawDescGZIP(), []int{10}
+	return file_api_v1_metadata_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *CreateProjectResponse) GetProject() *Project {
@@ -597,7 +837,7 @@ type GetProjectResponse struct {
 
 func (x *GetProjectResponse) Reset() {
 	*x = GetProjectResponse{}
-	mi := &file_api_v1_metadata_proto_msgTypes[11]
+	mi := &file_api_v1_metadata_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -609,7 +849,7 @@ func (x *GetProjectResponse) String() string {
 func (*GetProjectResponse) ProtoMessage() {}
 
 func (x *GetProjectResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_metadata_proto_msgTypes[11]
+	mi := &file_api_v1_metadata_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -622,7 +862,7 @@ func (x *GetProjectResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetProjectResponse.ProtoReflect.Descriptor instead.
 func (*GetProjectResponse) Descriptor() ([]byte, []int) {
-	return file_api_v1_metadata_proto_rawDescGZIP(), []int{11}
+	return file_api_v1_metadata_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *GetProjectResponse) GetProject() *Project {
@@ -641,7 +881,7 @@ type ListProjectsRequest struct {
 
 func (x *ListProjectsRequest) Reset() {
 	*x = ListProjectsRequest{}
-	mi := &file_api_v1_metadata_proto_msgTypes[12]
+	mi := &file_api_v1_metadata_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -653,7 +893,7 @@ func (x *ListProjectsRequest) String() string {
 func (*ListProjectsRequest) ProtoMessage() {}
 
 func (x *ListProjectsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_metadata_proto_msgTypes[12]
+	mi := &file_api_v1_metadata_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -666,7 +906,7 @@ func (x *ListProjectsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListProjectsRequest.ProtoReflect.Descriptor instead.
 func (*ListProjectsRequest) Descriptor() ([]byte, []int) {
-	return file_api_v1_metadata_proto_rawDescGZIP(), []int{12}
+	return file_api_v1_metadata_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *ListProjectsRequest) GetWorkspaceId() string {
@@ -685,7 +925,7 @@ type ListProjectsResponse struct {
 
 func (x *ListProjectsResponse) Reset() {
 	*x = ListProjectsResponse{}
-	mi := &file_api_v1_metadata_proto_msgTypes[13]
+	mi := &file_api_v1_metadata_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -697,7 +937,7 @@ func (x *ListProjectsResponse) String() string {
 func (*ListProjectsResponse) ProtoMessage() {}
 
 func (x *ListProjectsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_metadata_proto_msgTypes[13]
+	mi := &file_api_v1_metadata_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -710,7 +950,7 @@ func (x *ListProjectsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListProjectsResponse.ProtoReflect.Descriptor instead.
 func (*ListProjectsResponse) Descriptor() ([]byte, []int) {
-	return file_api_v1_metadata_proto_rawDescGZIP(), []int{13}
+	return file_api_v1_metadata_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *ListProjectsResponse) GetProjects() []*Project {
@@ -732,7 +972,7 @@ type Project struct {
 
 func (x *Project) Reset() {
 	*x = Project{}
-	mi := &file_api_v1_metadata_proto_msgTypes[14]
+	mi := &file_api_v1_metadata_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -744,7 +984,7 @@ func (x *Project) String() string {
 func (*Project) ProtoMessage() {}
 
 func (x *Project) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_metadata_proto_msgTypes[14]
+	mi := &file_api_v1_metadata_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -757,7 +997,7 @@ func (x *Project) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Project.ProtoReflect.Descriptor instead.
 func (*Project) Descriptor() ([]byte, []int) {
-	return file_api_v1_metadata_proto_rawDescGZIP(), []int{14}
+	return file_api_v1_metadata_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *Project) GetId() string {
@@ -799,7 +1039,7 @@ type CreateEnvironmentRequest struct {
 
 func (x *CreateEnvironmentRequest) Reset() {
 	*x = CreateEnvironmentRequest{}
-	mi := &file_api_v1_metadata_proto_msgTypes[15]
+	mi := &file_api_v1_metadata_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -811,7 +1051,7 @@ func (x *CreateEnvironmentRequest) String() string {
 func (*CreateEnvironmentRequest) ProtoMessage() {}
 
 func (x *CreateEnvironmentRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_metadata_proto_msgTypes[15]
+	mi := &file_api_v1_metadata_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -824,7 +1064,7 @@ func (x *CreateEnvironmentRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateEnvironmentRequest.ProtoReflect.Descriptor instead.
 func (*CreateEnvironmentRequest) Descriptor() ([]byte, []int) {
-	return file_api_v1_metadata_proto_rawDescGZIP(), []int{15}
+	return file_api_v1_metadata_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *CreateEnvironmentRequest) GetIdempotencyKey() string {
@@ -857,7 +1097,7 @@ type GetEnvironmentRequest struct {
 
 func (x *GetEnvironmentRequest) Reset() {
 	*x = GetEnvironmentRequest{}
-	mi := &file_api_v1_metadata_proto_msgTypes[16]
+	mi := &file_api_v1_metadata_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -869,7 +1109,7 @@ func (x *GetEnvironmentRequest) String() string {
 func (*GetEnvironmentRequest) ProtoMessage() {}
 
 func (x *GetEnvironmentRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_metadata_proto_msgTypes[16]
+	mi := &file_api_v1_metadata_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -882,7 +1122,7 @@ func (x *GetEnvironmentRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetEnvironmentRequest.ProtoReflect.Descriptor instead.
 func (*GetEnvironmentRequest) Descriptor() ([]byte, []int) {
-	return file_api_v1_metadata_proto_rawDescGZIP(), []int{16}
+	return file_api_v1_metadata_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *GetEnvironmentRequest) GetId() string {
@@ -901,7 +1141,7 @@ type CreateEnvironmentResponse struct {
 
 func (x *CreateEnvironmentResponse) Reset() {
 	*x = CreateEnvironmentResponse{}
-	mi := &file_api_v1_metadata_proto_msgTypes[17]
+	mi := &file_api_v1_metadata_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -913,7 +1153,7 @@ func (x *CreateEnvironmentResponse) String() string {
 func (*CreateEnvironmentResponse) ProtoMessage() {}
 
 func (x *CreateEnvironmentResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_metadata_proto_msgTypes[17]
+	mi := &file_api_v1_metadata_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -926,7 +1166,7 @@ func (x *CreateEnvironmentResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateEnvironmentResponse.ProtoReflect.Descriptor instead.
 func (*CreateEnvironmentResponse) Descriptor() ([]byte, []int) {
-	return file_api_v1_metadata_proto_rawDescGZIP(), []int{17}
+	return file_api_v1_metadata_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *CreateEnvironmentResponse) GetEnvironment() *Environment {
@@ -945,7 +1185,7 @@ type GetEnvironmentResponse struct {
 
 func (x *GetEnvironmentResponse) Reset() {
 	*x = GetEnvironmentResponse{}
-	mi := &file_api_v1_metadata_proto_msgTypes[18]
+	mi := &file_api_v1_metadata_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -957,7 +1197,7 @@ func (x *GetEnvironmentResponse) String() string {
 func (*GetEnvironmentResponse) ProtoMessage() {}
 
 func (x *GetEnvironmentResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_metadata_proto_msgTypes[18]
+	mi := &file_api_v1_metadata_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -970,7 +1210,7 @@ func (x *GetEnvironmentResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetEnvironmentResponse.ProtoReflect.Descriptor instead.
 func (*GetEnvironmentResponse) Descriptor() ([]byte, []int) {
-	return file_api_v1_metadata_proto_rawDescGZIP(), []int{18}
+	return file_api_v1_metadata_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *GetEnvironmentResponse) GetEnvironment() *Environment {
@@ -989,7 +1229,7 @@ type ListEnvironmentsRequest struct {
 
 func (x *ListEnvironmentsRequest) Reset() {
 	*x = ListEnvironmentsRequest{}
-	mi := &file_api_v1_metadata_proto_msgTypes[19]
+	mi := &file_api_v1_metadata_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1001,7 +1241,7 @@ func (x *ListEnvironmentsRequest) String() string {
 func (*ListEnvironmentsRequest) ProtoMessage() {}
 
 func (x *ListEnvironmentsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_metadata_proto_msgTypes[19]
+	mi := &file_api_v1_metadata_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1014,7 +1254,7 @@ func (x *ListEnvironmentsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListEnvironmentsRequest.ProtoReflect.Descriptor instead.
 func (*ListEnvironmentsRequest) Descriptor() ([]byte, []int) {
-	return file_api_v1_metadata_proto_rawDescGZIP(), []int{19}
+	return file_api_v1_metadata_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *ListEnvironmentsRequest) GetProjectId() string {
@@ -1033,7 +1273,7 @@ type ListEnvironmentsResponse struct {
 
 func (x *ListEnvironmentsResponse) Reset() {
 	*x = ListEnvironmentsResponse{}
-	mi := &file_api_v1_metadata_proto_msgTypes[20]
+	mi := &file_api_v1_metadata_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1045,7 +1285,7 @@ func (x *ListEnvironmentsResponse) String() string {
 func (*ListEnvironmentsResponse) ProtoMessage() {}
 
 func (x *ListEnvironmentsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_metadata_proto_msgTypes[20]
+	mi := &file_api_v1_metadata_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1058,7 +1298,7 @@ func (x *ListEnvironmentsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListEnvironmentsResponse.ProtoReflect.Descriptor instead.
 func (*ListEnvironmentsResponse) Descriptor() ([]byte, []int) {
-	return file_api_v1_metadata_proto_rawDescGZIP(), []int{20}
+	return file_api_v1_metadata_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *ListEnvironmentsResponse) GetEnvironments() []*Environment {
@@ -1069,22 +1309,28 @@ func (x *ListEnvironmentsResponse) GetEnvironments() []*Environment {
 }
 
 type Environment struct {
-	state           protoimpl.MessageState `protogen:"open.v1"`
-	Id              string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	ProjectId       string                 `protobuf:"bytes,2,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
-	WorkspaceId     string                 `protobuf:"bytes,3,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
-	Name            string                 `protobuf:"bytes,4,opt,name=name,proto3" json:"name,omitempty"`
-	DesiredState    string                 `protobuf:"bytes,5,opt,name=desired_state,json=desiredState,proto3" json:"desired_state,omitempty"`
-	DesiredRevision int64                  `protobuf:"varint,6,opt,name=desired_revision,json=desiredRevision,proto3" json:"desired_revision,omitempty"`
-	ObservedState   string                 `protobuf:"bytes,7,opt,name=observed_state,json=observedState,proto3" json:"observed_state,omitempty"`
-	CreatedAt       string                 `protobuf:"bytes,8,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	state               protoimpl.MessageState `protogen:"open.v1"`
+	Id                  string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	ProjectId           string                 `protobuf:"bytes,2,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	WorkspaceId         string                 `protobuf:"bytes,3,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
+	Name                string                 `protobuf:"bytes,4,opt,name=name,proto3" json:"name,omitempty"`
+	DesiredState        string                 `protobuf:"bytes,5,opt,name=desired_state,json=desiredState,proto3" json:"desired_state,omitempty"`
+	DesiredRevision     int64                  `protobuf:"varint,6,opt,name=desired_revision,json=desiredRevision,proto3" json:"desired_revision,omitempty"`
+	ObservedState       string                 `protobuf:"bytes,7,opt,name=observed_state,json=observedState,proto3" json:"observed_state,omitempty"`
+	CreatedAt           string                 `protobuf:"bytes,8,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	DesiredImage        string                 `protobuf:"bytes,9,opt,name=desired_image,json=desiredImage,proto3" json:"desired_image,omitempty"`
+	DesiredCpuMillis    int64                  `protobuf:"varint,10,opt,name=desired_cpu_millis,json=desiredCpuMillis,proto3" json:"desired_cpu_millis,omitempty"`
+	DesiredMemoryBytes  int64                  `protobuf:"varint,11,opt,name=desired_memory_bytes,json=desiredMemoryBytes,proto3" json:"desired_memory_bytes,omitempty"`
+	DesiredPids         int64                  `protobuf:"varint,12,opt,name=desired_pids,json=desiredPids,proto3" json:"desired_pids,omitempty"`
+	SupervisorConnected bool                   `protobuf:"varint,13,opt,name=supervisor_connected,json=supervisorConnected,proto3" json:"supervisor_connected,omitempty"`
+	SupervisorEpoch     int64                  `protobuf:"varint,14,opt,name=supervisor_epoch,json=supervisorEpoch,proto3" json:"supervisor_epoch,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *Environment) Reset() {
 	*x = Environment{}
-	mi := &file_api_v1_metadata_proto_msgTypes[21]
+	mi := &file_api_v1_metadata_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1096,7 +1342,7 @@ func (x *Environment) String() string {
 func (*Environment) ProtoMessage() {}
 
 func (x *Environment) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_metadata_proto_msgTypes[21]
+	mi := &file_api_v1_metadata_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1109,7 +1355,7 @@ func (x *Environment) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Environment.ProtoReflect.Descriptor instead.
 func (*Environment) Descriptor() ([]byte, []int) {
-	return file_api_v1_metadata_proto_rawDescGZIP(), []int{21}
+	return file_api_v1_metadata_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *Environment) GetId() string {
@@ -1168,11 +1414,1397 @@ func (x *Environment) GetCreatedAt() string {
 	return ""
 }
 
+func (x *Environment) GetDesiredImage() string {
+	if x != nil {
+		return x.DesiredImage
+	}
+	return ""
+}
+
+func (x *Environment) GetDesiredCpuMillis() int64 {
+	if x != nil {
+		return x.DesiredCpuMillis
+	}
+	return 0
+}
+
+func (x *Environment) GetDesiredMemoryBytes() int64 {
+	if x != nil {
+		return x.DesiredMemoryBytes
+	}
+	return 0
+}
+
+func (x *Environment) GetDesiredPids() int64 {
+	if x != nil {
+		return x.DesiredPids
+	}
+	return 0
+}
+
+func (x *Environment) GetSupervisorConnected() bool {
+	if x != nil {
+		return x.SupervisorConnected
+	}
+	return false
+}
+
+func (x *Environment) GetSupervisorEpoch() int64 {
+	if x != nil {
+		return x.SupervisorEpoch
+	}
+	return 0
+}
+
+type SetConfigRequest struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	IdempotencyKey string                 `protobuf:"bytes,1,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
+	ProjectId      string                 `protobuf:"bytes,2,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	Name           string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	Image          string                 `protobuf:"bytes,4,opt,name=image,proto3" json:"image,omitempty"`
+	CpuMillis      int64                  `protobuf:"varint,5,opt,name=cpu_millis,json=cpuMillis,proto3" json:"cpu_millis,omitempty"`
+	MemoryBytes    int64                  `protobuf:"varint,6,opt,name=memory_bytes,json=memoryBytes,proto3" json:"memory_bytes,omitempty"`
+	Pids           int64                  `protobuf:"varint,7,opt,name=pids,proto3" json:"pids,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *SetConfigRequest) Reset() {
+	*x = SetConfigRequest{}
+	mi := &file_api_v1_metadata_proto_msgTypes[24]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetConfigRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetConfigRequest) ProtoMessage() {}
+
+func (x *SetConfigRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_metadata_proto_msgTypes[24]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetConfigRequest.ProtoReflect.Descriptor instead.
+func (*SetConfigRequest) Descriptor() ([]byte, []int) {
+	return file_api_v1_metadata_proto_rawDescGZIP(), []int{24}
+}
+
+func (x *SetConfigRequest) GetIdempotencyKey() string {
+	if x != nil {
+		return x.IdempotencyKey
+	}
+	return ""
+}
+
+func (x *SetConfigRequest) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *SetConfigRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *SetConfigRequest) GetImage() string {
+	if x != nil {
+		return x.Image
+	}
+	return ""
+}
+
+func (x *SetConfigRequest) GetCpuMillis() int64 {
+	if x != nil {
+		return x.CpuMillis
+	}
+	return 0
+}
+
+func (x *SetConfigRequest) GetMemoryBytes() int64 {
+	if x != nil {
+		return x.MemoryBytes
+	}
+	return 0
+}
+
+func (x *SetConfigRequest) GetPids() int64 {
+	if x != nil {
+		return x.Pids
+	}
+	return 0
+}
+
+type SetConfigResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Environment   *Environment           `protobuf:"bytes,1,opt,name=environment,proto3" json:"environment,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetConfigResponse) Reset() {
+	*x = SetConfigResponse{}
+	mi := &file_api_v1_metadata_proto_msgTypes[25]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetConfigResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetConfigResponse) ProtoMessage() {}
+
+func (x *SetConfigResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_metadata_proto_msgTypes[25]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetConfigResponse.ProtoReflect.Descriptor instead.
+func (*SetConfigResponse) Descriptor() ([]byte, []int) {
+	return file_api_v1_metadata_proto_rawDescGZIP(), []int{25}
+}
+
+func (x *SetConfigResponse) GetEnvironment() *Environment {
+	if x != nil {
+		return x.Environment
+	}
+	return nil
+}
+
+type StartRequest struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	IdempotencyKey string                 `protobuf:"bytes,1,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
+	ProjectId      string                 `protobuf:"bytes,2,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	Name           string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *StartRequest) Reset() {
+	*x = StartRequest{}
+	mi := &file_api_v1_metadata_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StartRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StartRequest) ProtoMessage() {}
+
+func (x *StartRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_metadata_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StartRequest.ProtoReflect.Descriptor instead.
+func (*StartRequest) Descriptor() ([]byte, []int) {
+	return file_api_v1_metadata_proto_rawDescGZIP(), []int{26}
+}
+
+func (x *StartRequest) GetIdempotencyKey() string {
+	if x != nil {
+		return x.IdempotencyKey
+	}
+	return ""
+}
+
+func (x *StartRequest) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *StartRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+type StartResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Environment   *Environment           `protobuf:"bytes,1,opt,name=environment,proto3" json:"environment,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StartResponse) Reset() {
+	*x = StartResponse{}
+	mi := &file_api_v1_metadata_proto_msgTypes[27]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StartResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StartResponse) ProtoMessage() {}
+
+func (x *StartResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_metadata_proto_msgTypes[27]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StartResponse.ProtoReflect.Descriptor instead.
+func (*StartResponse) Descriptor() ([]byte, []int) {
+	return file_api_v1_metadata_proto_rawDescGZIP(), []int{27}
+}
+
+func (x *StartResponse) GetEnvironment() *Environment {
+	if x != nil {
+		return x.Environment
+	}
+	return nil
+}
+
+type StopRequest struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	IdempotencyKey string                 `protobuf:"bytes,1,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
+	ProjectId      string                 `protobuf:"bytes,2,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	Name           string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *StopRequest) Reset() {
+	*x = StopRequest{}
+	mi := &file_api_v1_metadata_proto_msgTypes[28]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StopRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StopRequest) ProtoMessage() {}
+
+func (x *StopRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_metadata_proto_msgTypes[28]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StopRequest.ProtoReflect.Descriptor instead.
+func (*StopRequest) Descriptor() ([]byte, []int) {
+	return file_api_v1_metadata_proto_rawDescGZIP(), []int{28}
+}
+
+func (x *StopRequest) GetIdempotencyKey() string {
+	if x != nil {
+		return x.IdempotencyKey
+	}
+	return ""
+}
+
+func (x *StopRequest) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *StopRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+type StopResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Environment   *Environment           `protobuf:"bytes,1,opt,name=environment,proto3" json:"environment,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StopResponse) Reset() {
+	*x = StopResponse{}
+	mi := &file_api_v1_metadata_proto_msgTypes[29]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StopResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StopResponse) ProtoMessage() {}
+
+func (x *StopResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_metadata_proto_msgTypes[29]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StopResponse.ProtoReflect.Descriptor instead.
+func (*StopResponse) Descriptor() ([]byte, []int) {
+	return file_api_v1_metadata_proto_rawDescGZIP(), []int{29}
+}
+
+func (x *StopResponse) GetEnvironment() *Environment {
+	if x != nil {
+		return x.Environment
+	}
+	return nil
+}
+
+type RecreateRequest struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	IdempotencyKey string                 `protobuf:"bytes,1,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
+	ProjectId      string                 `protobuf:"bytes,2,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	Name           string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	Image          string                 `protobuf:"bytes,4,opt,name=image,proto3" json:"image,omitempty"`
+	CpuMillis      int64                  `protobuf:"varint,5,opt,name=cpu_millis,json=cpuMillis,proto3" json:"cpu_millis,omitempty"`
+	MemoryBytes    int64                  `protobuf:"varint,6,opt,name=memory_bytes,json=memoryBytes,proto3" json:"memory_bytes,omitempty"`
+	Pids           int64                  `protobuf:"varint,7,opt,name=pids,proto3" json:"pids,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *RecreateRequest) Reset() {
+	*x = RecreateRequest{}
+	mi := &file_api_v1_metadata_proto_msgTypes[30]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RecreateRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RecreateRequest) ProtoMessage() {}
+
+func (x *RecreateRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_metadata_proto_msgTypes[30]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RecreateRequest.ProtoReflect.Descriptor instead.
+func (*RecreateRequest) Descriptor() ([]byte, []int) {
+	return file_api_v1_metadata_proto_rawDescGZIP(), []int{30}
+}
+
+func (x *RecreateRequest) GetIdempotencyKey() string {
+	if x != nil {
+		return x.IdempotencyKey
+	}
+	return ""
+}
+
+func (x *RecreateRequest) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *RecreateRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *RecreateRequest) GetImage() string {
+	if x != nil {
+		return x.Image
+	}
+	return ""
+}
+
+func (x *RecreateRequest) GetCpuMillis() int64 {
+	if x != nil {
+		return x.CpuMillis
+	}
+	return 0
+}
+
+func (x *RecreateRequest) GetMemoryBytes() int64 {
+	if x != nil {
+		return x.MemoryBytes
+	}
+	return 0
+}
+
+func (x *RecreateRequest) GetPids() int64 {
+	if x != nil {
+		return x.Pids
+	}
+	return 0
+}
+
+type RecreateResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Environment   *Environment           `protobuf:"bytes,1,opt,name=environment,proto3" json:"environment,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RecreateResponse) Reset() {
+	*x = RecreateResponse{}
+	mi := &file_api_v1_metadata_proto_msgTypes[31]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RecreateResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RecreateResponse) ProtoMessage() {}
+
+func (x *RecreateResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_metadata_proto_msgTypes[31]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RecreateResponse.ProtoReflect.Descriptor instead.
+func (*RecreateResponse) Descriptor() ([]byte, []int) {
+	return file_api_v1_metadata_proto_rawDescGZIP(), []int{31}
+}
+
+func (x *RecreateResponse) GetEnvironment() *Environment {
+	if x != nil {
+		return x.Environment
+	}
+	return nil
+}
+
+type DeleteRequest struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	IdempotencyKey string                 `protobuf:"bytes,1,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
+	ProjectId      string                 `protobuf:"bytes,2,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	Name           string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *DeleteRequest) Reset() {
+	*x = DeleteRequest{}
+	mi := &file_api_v1_metadata_proto_msgTypes[32]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeleteRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeleteRequest) ProtoMessage() {}
+
+func (x *DeleteRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_metadata_proto_msgTypes[32]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeleteRequest.ProtoReflect.Descriptor instead.
+func (*DeleteRequest) Descriptor() ([]byte, []int) {
+	return file_api_v1_metadata_proto_rawDescGZIP(), []int{32}
+}
+
+func (x *DeleteRequest) GetIdempotencyKey() string {
+	if x != nil {
+		return x.IdempotencyKey
+	}
+	return ""
+}
+
+func (x *DeleteRequest) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *DeleteRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+type DeleteResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Environment   *Environment           `protobuf:"bytes,1,opt,name=environment,proto3" json:"environment,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeleteResponse) Reset() {
+	*x = DeleteResponse{}
+	mi := &file_api_v1_metadata_proto_msgTypes[33]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeleteResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeleteResponse) ProtoMessage() {}
+
+func (x *DeleteResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_metadata_proto_msgTypes[33]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeleteResponse.ProtoReflect.Descriptor instead.
+func (*DeleteResponse) Descriptor() ([]byte, []int) {
+	return file_api_v1_metadata_proto_rawDescGZIP(), []int{33}
+}
+
+func (x *DeleteResponse) GetEnvironment() *Environment {
+	if x != nil {
+		return x.Environment
+	}
+	return nil
+}
+
+type StatusRequest struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	IdempotencyKey string                 `protobuf:"bytes,1,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
+	ProjectId      string                 `protobuf:"bytes,2,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	Name           string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *StatusRequest) Reset() {
+	*x = StatusRequest{}
+	mi := &file_api_v1_metadata_proto_msgTypes[34]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StatusRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StatusRequest) ProtoMessage() {}
+
+func (x *StatusRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_metadata_proto_msgTypes[34]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StatusRequest.ProtoReflect.Descriptor instead.
+func (*StatusRequest) Descriptor() ([]byte, []int) {
+	return file_api_v1_metadata_proto_rawDescGZIP(), []int{34}
+}
+
+func (x *StatusRequest) GetIdempotencyKey() string {
+	if x != nil {
+		return x.IdempotencyKey
+	}
+	return ""
+}
+
+func (x *StatusRequest) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *StatusRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+type MountObservation struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	BindingId     string                 `protobuf:"bytes,1,opt,name=binding_id,json=bindingId,proto3" json:"binding_id,omitempty"`
+	ResourceId    string                 `protobuf:"bytes,2,opt,name=resource_id,json=resourceId,proto3" json:"resource_id,omitempty"`
+	MountTarget   string                 `protobuf:"bytes,3,opt,name=mount_target,json=mountTarget,proto3" json:"mount_target,omitempty"`
+	Access        string                 `protobuf:"bytes,4,opt,name=access,proto3" json:"access,omitempty"`
+	Generation    int64                  `protobuf:"varint,5,opt,name=generation,proto3" json:"generation,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MountObservation) Reset() {
+	*x = MountObservation{}
+	mi := &file_api_v1_metadata_proto_msgTypes[35]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MountObservation) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MountObservation) ProtoMessage() {}
+
+func (x *MountObservation) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_metadata_proto_msgTypes[35]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MountObservation.ProtoReflect.Descriptor instead.
+func (*MountObservation) Descriptor() ([]byte, []int) {
+	return file_api_v1_metadata_proto_rawDescGZIP(), []int{35}
+}
+
+func (x *MountObservation) GetBindingId() string {
+	if x != nil {
+		return x.BindingId
+	}
+	return ""
+}
+
+func (x *MountObservation) GetResourceId() string {
+	if x != nil {
+		return x.ResourceId
+	}
+	return ""
+}
+
+func (x *MountObservation) GetMountTarget() string {
+	if x != nil {
+		return x.MountTarget
+	}
+	return ""
+}
+
+func (x *MountObservation) GetAccess() string {
+	if x != nil {
+		return x.Access
+	}
+	return ""
+}
+
+func (x *MountObservation) GetGeneration() int64 {
+	if x != nil {
+		return x.Generation
+	}
+	return 0
+}
+
+type StatusResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Environment   *Environment           `protobuf:"bytes,1,opt,name=environment,proto3" json:"environment,omitempty"`
+	Job           *Job                   `protobuf:"bytes,2,opt,name=job,proto3" json:"job,omitempty"`
+	Mounts        []*MountObservation    `protobuf:"bytes,3,rep,name=mounts,proto3" json:"mounts,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StatusResponse) Reset() {
+	*x = StatusResponse{}
+	mi := &file_api_v1_metadata_proto_msgTypes[36]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StatusResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StatusResponse) ProtoMessage() {}
+
+func (x *StatusResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_metadata_proto_msgTypes[36]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StatusResponse.ProtoReflect.Descriptor instead.
+func (*StatusResponse) Descriptor() ([]byte, []int) {
+	return file_api_v1_metadata_proto_rawDescGZIP(), []int{36}
+}
+
+func (x *StatusResponse) GetEnvironment() *Environment {
+	if x != nil {
+		return x.Environment
+	}
+	return nil
+}
+
+func (x *StatusResponse) GetJob() *Job {
+	if x != nil {
+		return x.Job
+	}
+	return nil
+}
+
+func (x *StatusResponse) GetMounts() []*MountObservation {
+	if x != nil {
+		return x.Mounts
+	}
+	return nil
+}
+
+type SubmitRequest struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	IdempotencyKey  string                 `protobuf:"bytes,1,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
+	ProjectId       string                 `protobuf:"bytes,2,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	EnvironmentName string                 `protobuf:"bytes,3,opt,name=environment_name,json=environmentName,proto3" json:"environment_name,omitempty"`
+	LaunchSpec      *LaunchSpec            `protobuf:"bytes,4,opt,name=launch_spec,json=launchSpec,proto3" json:"launch_spec,omitempty"`
+	LogMaxBytes     int64                  `protobuf:"varint,5,opt,name=log_max_bytes,json=logMaxBytes,proto3" json:"log_max_bytes,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *SubmitRequest) Reset() {
+	*x = SubmitRequest{}
+	mi := &file_api_v1_metadata_proto_msgTypes[37]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SubmitRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SubmitRequest) ProtoMessage() {}
+
+func (x *SubmitRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_metadata_proto_msgTypes[37]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SubmitRequest.ProtoReflect.Descriptor instead.
+func (*SubmitRequest) Descriptor() ([]byte, []int) {
+	return file_api_v1_metadata_proto_rawDescGZIP(), []int{37}
+}
+
+func (x *SubmitRequest) GetIdempotencyKey() string {
+	if x != nil {
+		return x.IdempotencyKey
+	}
+	return ""
+}
+
+func (x *SubmitRequest) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *SubmitRequest) GetEnvironmentName() string {
+	if x != nil {
+		return x.EnvironmentName
+	}
+	return ""
+}
+
+func (x *SubmitRequest) GetLaunchSpec() *LaunchSpec {
+	if x != nil {
+		return x.LaunchSpec
+	}
+	return nil
+}
+
+func (x *SubmitRequest) GetLogMaxBytes() int64 {
+	if x != nil {
+		return x.LogMaxBytes
+	}
+	return 0
+}
+
+type SubmitResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Job           *Job                   `protobuf:"bytes,1,opt,name=job,proto3" json:"job,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SubmitResponse) Reset() {
+	*x = SubmitResponse{}
+	mi := &file_api_v1_metadata_proto_msgTypes[38]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SubmitResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SubmitResponse) ProtoMessage() {}
+
+func (x *SubmitResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_metadata_proto_msgTypes[38]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SubmitResponse.ProtoReflect.Descriptor instead.
+func (*SubmitResponse) Descriptor() ([]byte, []int) {
+	return file_api_v1_metadata_proto_rawDescGZIP(), []int{38}
+}
+
+func (x *SubmitResponse) GetJob() *Job {
+	if x != nil {
+		return x.Job
+	}
+	return nil
+}
+
+type GetRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetRequest) Reset() {
+	*x = GetRequest{}
+	mi := &file_api_v1_metadata_proto_msgTypes[39]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetRequest) ProtoMessage() {}
+
+func (x *GetRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_metadata_proto_msgTypes[39]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetRequest.ProtoReflect.Descriptor instead.
+func (*GetRequest) Descriptor() ([]byte, []int) {
+	return file_api_v1_metadata_proto_rawDescGZIP(), []int{39}
+}
+
+func (x *GetRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+type GetResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Job           *Job                   `protobuf:"bytes,1,opt,name=job,proto3" json:"job,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetResponse) Reset() {
+	*x = GetResponse{}
+	mi := &file_api_v1_metadata_proto_msgTypes[40]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetResponse) ProtoMessage() {}
+
+func (x *GetResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_metadata_proto_msgTypes[40]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetResponse.ProtoReflect.Descriptor instead.
+func (*GetResponse) Descriptor() ([]byte, []int) {
+	return file_api_v1_metadata_proto_rawDescGZIP(), []int{40}
+}
+
+func (x *GetResponse) GetJob() *Job {
+	if x != nil {
+		return x.Job
+	}
+	return nil
+}
+
+type CancelRequest struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	IdempotencyKey string                 `protobuf:"bytes,1,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
+	Id             string                 `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *CancelRequest) Reset() {
+	*x = CancelRequest{}
+	mi := &file_api_v1_metadata_proto_msgTypes[41]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CancelRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CancelRequest) ProtoMessage() {}
+
+func (x *CancelRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_metadata_proto_msgTypes[41]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CancelRequest.ProtoReflect.Descriptor instead.
+func (*CancelRequest) Descriptor() ([]byte, []int) {
+	return file_api_v1_metadata_proto_rawDescGZIP(), []int{41}
+}
+
+func (x *CancelRequest) GetIdempotencyKey() string {
+	if x != nil {
+		return x.IdempotencyKey
+	}
+	return ""
+}
+
+func (x *CancelRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+type CancelResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Job           *Job                   `protobuf:"bytes,1,opt,name=job,proto3" json:"job,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CancelResponse) Reset() {
+	*x = CancelResponse{}
+	mi := &file_api_v1_metadata_proto_msgTypes[42]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CancelResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CancelResponse) ProtoMessage() {}
+
+func (x *CancelResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_metadata_proto_msgTypes[42]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CancelResponse.ProtoReflect.Descriptor instead.
+func (*CancelResponse) Descriptor() ([]byte, []int) {
+	return file_api_v1_metadata_proto_rawDescGZIP(), []int{42}
+}
+
+func (x *CancelResponse) GetJob() *Job {
+	if x != nil {
+		return x.Job
+	}
+	return nil
+}
+
+type ReadLogRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	JobId         string                 `protobuf:"bytes,1,opt,name=job_id,json=jobId,proto3" json:"job_id,omitempty"`
+	Offset        uint64                 `protobuf:"varint,2,opt,name=offset,proto3" json:"offset,omitempty"`
+	MaxBytes      uint64                 `protobuf:"varint,3,opt,name=max_bytes,json=maxBytes,proto3" json:"max_bytes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReadLogRequest) Reset() {
+	*x = ReadLogRequest{}
+	mi := &file_api_v1_metadata_proto_msgTypes[43]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReadLogRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReadLogRequest) ProtoMessage() {}
+
+func (x *ReadLogRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_metadata_proto_msgTypes[43]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReadLogRequest.ProtoReflect.Descriptor instead.
+func (*ReadLogRequest) Descriptor() ([]byte, []int) {
+	return file_api_v1_metadata_proto_rawDescGZIP(), []int{43}
+}
+
+func (x *ReadLogRequest) GetJobId() string {
+	if x != nil {
+		return x.JobId
+	}
+	return ""
+}
+
+func (x *ReadLogRequest) GetOffset() uint64 {
+	if x != nil {
+		return x.Offset
+	}
+	return 0
+}
+
+func (x *ReadLogRequest) GetMaxBytes() uint64 {
+	if x != nil {
+		return x.MaxBytes
+	}
+	return 0
+}
+
+type ReadLogResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Data          []byte                 `protobuf:"bytes,1,opt,name=data,proto3" json:"data,omitempty"`
+	NextOffset    uint64                 `protobuf:"varint,2,opt,name=next_offset,json=nextOffset,proto3" json:"next_offset,omitempty"`
+	Complete      bool                   `protobuf:"varint,3,opt,name=complete,proto3" json:"complete,omitempty"`
+	Truncated     bool                   `protobuf:"varint,4,opt,name=truncated,proto3" json:"truncated,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReadLogResponse) Reset() {
+	*x = ReadLogResponse{}
+	mi := &file_api_v1_metadata_proto_msgTypes[44]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReadLogResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReadLogResponse) ProtoMessage() {}
+
+func (x *ReadLogResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_metadata_proto_msgTypes[44]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReadLogResponse.ProtoReflect.Descriptor instead.
+func (*ReadLogResponse) Descriptor() ([]byte, []int) {
+	return file_api_v1_metadata_proto_rawDescGZIP(), []int{44}
+}
+
+func (x *ReadLogResponse) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
+func (x *ReadLogResponse) GetNextOffset() uint64 {
+	if x != nil {
+		return x.NextOffset
+	}
+	return 0
+}
+
+func (x *ReadLogResponse) GetComplete() bool {
+	if x != nil {
+		return x.Complete
+	}
+	return false
+}
+
+func (x *ReadLogResponse) GetTruncated() bool {
+	if x != nil {
+		return x.Truncated
+	}
+	return false
+}
+
+type Job struct {
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	Id                string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	EnvironmentId     string                 `protobuf:"bytes,2,opt,name=environment_id,json=environmentId,proto3" json:"environment_id,omitempty"`
+	ProjectId         string                 `protobuf:"bytes,3,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	Status            string                 `protobuf:"bytes,4,opt,name=status,proto3" json:"status,omitempty"`
+	TerminationReason string                 `protobuf:"bytes,5,opt,name=termination_reason,json=terminationReason,proto3" json:"termination_reason,omitempty"`
+	ExitCode          int32                  `protobuf:"varint,6,opt,name=exit_code,json=exitCode,proto3" json:"exit_code,omitempty"`
+	HasExitCode       bool                   `protobuf:"varint,7,opt,name=has_exit_code,json=hasExitCode,proto3" json:"has_exit_code,omitempty"`
+	Revision          int64                  `protobuf:"varint,8,opt,name=revision,proto3" json:"revision,omitempty"`
+	CreatedAt         string                 `protobuf:"bytes,9,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	StartedAt         string                 `protobuf:"bytes,10,opt,name=started_at,json=startedAt,proto3" json:"started_at,omitempty"`
+	FinishedAt        string                 `protobuf:"bytes,11,opt,name=finished_at,json=finishedAt,proto3" json:"finished_at,omitempty"`
+	LogMaxBytes       int64                  `protobuf:"varint,12,opt,name=log_max_bytes,json=logMaxBytes,proto3" json:"log_max_bytes,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *Job) Reset() {
+	*x = Job{}
+	mi := &file_api_v1_metadata_proto_msgTypes[45]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Job) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Job) ProtoMessage() {}
+
+func (x *Job) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_metadata_proto_msgTypes[45]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Job.ProtoReflect.Descriptor instead.
+func (*Job) Descriptor() ([]byte, []int) {
+	return file_api_v1_metadata_proto_rawDescGZIP(), []int{45}
+}
+
+func (x *Job) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *Job) GetEnvironmentId() string {
+	if x != nil {
+		return x.EnvironmentId
+	}
+	return ""
+}
+
+func (x *Job) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *Job) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
+func (x *Job) GetTerminationReason() string {
+	if x != nil {
+		return x.TerminationReason
+	}
+	return ""
+}
+
+func (x *Job) GetExitCode() int32 {
+	if x != nil {
+		return x.ExitCode
+	}
+	return 0
+}
+
+func (x *Job) GetHasExitCode() bool {
+	if x != nil {
+		return x.HasExitCode
+	}
+	return false
+}
+
+func (x *Job) GetRevision() int64 {
+	if x != nil {
+		return x.Revision
+	}
+	return 0
+}
+
+func (x *Job) GetCreatedAt() string {
+	if x != nil {
+		return x.CreatedAt
+	}
+	return ""
+}
+
+func (x *Job) GetStartedAt() string {
+	if x != nil {
+		return x.StartedAt
+	}
+	return ""
+}
+
+func (x *Job) GetFinishedAt() string {
+	if x != nil {
+		return x.FinishedAt
+	}
+	return ""
+}
+
+func (x *Job) GetLogMaxBytes() int64 {
+	if x != nil {
+		return x.LogMaxBytes
+	}
+	return 0
+}
+
 var File_api_v1_metadata_proto protoreflect.FileDescriptor
 
 const file_api_v1_metadata_proto_rawDesc = "" +
 	"\n" +
-	"\x15api/v1/metadata.proto\x12\x06api.v1\"\xf8\x01\n" +
+	"\x15api/v1/metadata.proto\x12\x06api.v1\"\x9e\x06\n" +
 	"\x10OperationRequest\x12%\n" +
 	"\x0eoperation_type\x18\x01 \x01(\tR\roperationType\x12\x1b\n" +
 	"\ttarget_id\x18\x02 \x01(\tR\btargetId\x12\x12\n" +
@@ -1181,7 +2813,37 @@ const file_api_v1_metadata_proto_rawDesc = "" +
 	"\n" +
 	"project_id\x18\x05 \x01(\tR\tprojectId\x12%\n" +
 	"\x0eenvironment_id\x18\x06 \x01(\tR\renvironmentId\x12#\n" +
-	"\rdesired_state\x18\a \x01(\tR\fdesiredState\"U\n" +
+	"\rdesired_state\x18\a \x01(\tR\fdesiredState\x12\x14\n" +
+	"\x05image\x18\b \x01(\tR\x05image\x12\x1d\n" +
+	"\n" +
+	"cpu_millis\x18\t \x01(\x03R\tcpuMillis\x12!\n" +
+	"\fmemory_bytes\x18\n" +
+	" \x01(\x03R\vmemoryBytes\x12\x12\n" +
+	"\x04pids\x18\v \x01(\x03R\x04pids\x123\n" +
+	"\vlaunch_spec\x18\f \x01(\v2\x12.api.v1.LaunchSpecR\n" +
+	"launchSpec\x12\"\n" +
+	"\rlog_max_bytes\x18\r \x01(\x03R\vlogMaxBytes\x12#\n" +
+	"\rresource_kind\x18\x0e \x01(\tR\fresourceKind\x12\x1f\n" +
+	"\vimport_path\x18\x0f \x01(\tR\n" +
+	"importPath\x12\x17\n" +
+	"\agit_url\x18\x10 \x01(\tR\x06gitUrl\x12!\n" +
+	"\fmount_target\x18\x11 \x01(\tR\vmountTarget\x12\x1f\n" +
+	"\vaccess_mode\x18\x12 \x01(\tR\n" +
+	"accessMode\x12/\n" +
+	"\x13expected_generation\x18\x13 \x01(\x03R\x12expectedGeneration\x122\n" +
+	"\x15discard_local_history\x18\x14 \x01(\bR\x13discardLocalHistory\x12\x1d\n" +
+	"\n" +
+	"binding_id\x18\x15 \x01(\tR\tbindingId\x12\x1b\n" +
+	"\towner_uid\x18\x16 \x01(\x03R\bownerUid\x12\x1b\n" +
+	"\towner_gid\x18\x17 \x01(\x03R\bownerGid\"0\n" +
+	"\x06EnvVar\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value\"o\n" +
+	"\n" +
+	"LaunchSpec\x12\x12\n" +
+	"\x04argv\x18\x01 \x03(\tR\x04argv\x12 \n" +
+	"\x03env\x18\x02 \x03(\v2\x0e.api.v1.EnvVarR\x03env\x12+\n" +
+	"\x11working_directory\x18\x03 \x01(\tR\x10workingDirectory\"U\n" +
 	"\x16CreateWorkspaceRequest\x12'\n" +
 	"\x0fidempotency_key\x18\x01 \x01(\tR\x0eidempotencyKey\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\"%\n" +
@@ -1236,7 +2898,7 @@ const file_api_v1_metadata_proto_rawDesc = "" +
 	"\n" +
 	"project_id\x18\x01 \x01(\tR\tprojectId\"S\n" +
 	"\x18ListEnvironmentsResponse\x127\n" +
-	"\fenvironments\x18\x01 \x03(\v2\x13.api.v1.EnvironmentR\fenvironments\"\x89\x02\n" +
+	"\fenvironments\x18\x01 \x03(\v2\x13.api.v1.EnvironmentR\fenvironments\"\x8f\x04\n" +
 	"\vEnvironment\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1d\n" +
 	"\n" +
@@ -1247,7 +2909,126 @@ const file_api_v1_metadata_proto_rawDesc = "" +
 	"\x10desired_revision\x18\x06 \x01(\x03R\x0fdesiredRevision\x12%\n" +
 	"\x0eobserved_state\x18\a \x01(\tR\robservedState\x12\x1d\n" +
 	"\n" +
-	"created_at\x18\b \x01(\tR\tcreatedAt2\xe0\x05\n" +
+	"created_at\x18\b \x01(\tR\tcreatedAt\x12#\n" +
+	"\rdesired_image\x18\t \x01(\tR\fdesiredImage\x12,\n" +
+	"\x12desired_cpu_millis\x18\n" +
+	" \x01(\x03R\x10desiredCpuMillis\x120\n" +
+	"\x14desired_memory_bytes\x18\v \x01(\x03R\x12desiredMemoryBytes\x12!\n" +
+	"\fdesired_pids\x18\f \x01(\x03R\vdesiredPids\x121\n" +
+	"\x14supervisor_connected\x18\r \x01(\bR\x13supervisorConnected\x12)\n" +
+	"\x10supervisor_epoch\x18\x0e \x01(\x03R\x0fsupervisorEpoch\"\xda\x01\n" +
+	"\x10SetConfigRequest\x12'\n" +
+	"\x0fidempotency_key\x18\x01 \x01(\tR\x0eidempotencyKey\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x02 \x01(\tR\tprojectId\x12\x12\n" +
+	"\x04name\x18\x03 \x01(\tR\x04name\x12\x14\n" +
+	"\x05image\x18\x04 \x01(\tR\x05image\x12\x1d\n" +
+	"\n" +
+	"cpu_millis\x18\x05 \x01(\x03R\tcpuMillis\x12!\n" +
+	"\fmemory_bytes\x18\x06 \x01(\x03R\vmemoryBytes\x12\x12\n" +
+	"\x04pids\x18\a \x01(\x03R\x04pids\"J\n" +
+	"\x11SetConfigResponse\x125\n" +
+	"\venvironment\x18\x01 \x01(\v2\x13.api.v1.EnvironmentR\venvironment\"j\n" +
+	"\fStartRequest\x12'\n" +
+	"\x0fidempotency_key\x18\x01 \x01(\tR\x0eidempotencyKey\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x02 \x01(\tR\tprojectId\x12\x12\n" +
+	"\x04name\x18\x03 \x01(\tR\x04name\"F\n" +
+	"\rStartResponse\x125\n" +
+	"\venvironment\x18\x01 \x01(\v2\x13.api.v1.EnvironmentR\venvironment\"i\n" +
+	"\vStopRequest\x12'\n" +
+	"\x0fidempotency_key\x18\x01 \x01(\tR\x0eidempotencyKey\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x02 \x01(\tR\tprojectId\x12\x12\n" +
+	"\x04name\x18\x03 \x01(\tR\x04name\"E\n" +
+	"\fStopResponse\x125\n" +
+	"\venvironment\x18\x01 \x01(\v2\x13.api.v1.EnvironmentR\venvironment\"\xd9\x01\n" +
+	"\x0fRecreateRequest\x12'\n" +
+	"\x0fidempotency_key\x18\x01 \x01(\tR\x0eidempotencyKey\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x02 \x01(\tR\tprojectId\x12\x12\n" +
+	"\x04name\x18\x03 \x01(\tR\x04name\x12\x14\n" +
+	"\x05image\x18\x04 \x01(\tR\x05image\x12\x1d\n" +
+	"\n" +
+	"cpu_millis\x18\x05 \x01(\x03R\tcpuMillis\x12!\n" +
+	"\fmemory_bytes\x18\x06 \x01(\x03R\vmemoryBytes\x12\x12\n" +
+	"\x04pids\x18\a \x01(\x03R\x04pids\"I\n" +
+	"\x10RecreateResponse\x125\n" +
+	"\venvironment\x18\x01 \x01(\v2\x13.api.v1.EnvironmentR\venvironment\"k\n" +
+	"\rDeleteRequest\x12'\n" +
+	"\x0fidempotency_key\x18\x01 \x01(\tR\x0eidempotencyKey\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x02 \x01(\tR\tprojectId\x12\x12\n" +
+	"\x04name\x18\x03 \x01(\tR\x04name\"G\n" +
+	"\x0eDeleteResponse\x125\n" +
+	"\venvironment\x18\x01 \x01(\v2\x13.api.v1.EnvironmentR\venvironment\"k\n" +
+	"\rStatusRequest\x12'\n" +
+	"\x0fidempotency_key\x18\x01 \x01(\tR\x0eidempotencyKey\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x02 \x01(\tR\tprojectId\x12\x12\n" +
+	"\x04name\x18\x03 \x01(\tR\x04name\"\xad\x01\n" +
+	"\x10MountObservation\x12\x1d\n" +
+	"\n" +
+	"binding_id\x18\x01 \x01(\tR\tbindingId\x12\x1f\n" +
+	"\vresource_id\x18\x02 \x01(\tR\n" +
+	"resourceId\x12!\n" +
+	"\fmount_target\x18\x03 \x01(\tR\vmountTarget\x12\x16\n" +
+	"\x06access\x18\x04 \x01(\tR\x06access\x12\x1e\n" +
+	"\n" +
+	"generation\x18\x05 \x01(\x03R\n" +
+	"generation\"\x98\x01\n" +
+	"\x0eStatusResponse\x125\n" +
+	"\venvironment\x18\x01 \x01(\v2\x13.api.v1.EnvironmentR\venvironment\x12\x1d\n" +
+	"\x03job\x18\x02 \x01(\v2\v.api.v1.JobR\x03job\x120\n" +
+	"\x06mounts\x18\x03 \x03(\v2\x18.api.v1.MountObservationR\x06mounts\"\xdb\x01\n" +
+	"\rSubmitRequest\x12'\n" +
+	"\x0fidempotency_key\x18\x01 \x01(\tR\x0eidempotencyKey\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x02 \x01(\tR\tprojectId\x12)\n" +
+	"\x10environment_name\x18\x03 \x01(\tR\x0fenvironmentName\x123\n" +
+	"\vlaunch_spec\x18\x04 \x01(\v2\x12.api.v1.LaunchSpecR\n" +
+	"launchSpec\x12\"\n" +
+	"\rlog_max_bytes\x18\x05 \x01(\x03R\vlogMaxBytes\"/\n" +
+	"\x0eSubmitResponse\x12\x1d\n" +
+	"\x03job\x18\x01 \x01(\v2\v.api.v1.JobR\x03job\"\x1c\n" +
+	"\n" +
+	"GetRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\",\n" +
+	"\vGetResponse\x12\x1d\n" +
+	"\x03job\x18\x01 \x01(\v2\v.api.v1.JobR\x03job\"H\n" +
+	"\rCancelRequest\x12'\n" +
+	"\x0fidempotency_key\x18\x01 \x01(\tR\x0eidempotencyKey\x12\x0e\n" +
+	"\x02id\x18\x02 \x01(\tR\x02id\"/\n" +
+	"\x0eCancelResponse\x12\x1d\n" +
+	"\x03job\x18\x01 \x01(\v2\v.api.v1.JobR\x03job\"\\\n" +
+	"\x0eReadLogRequest\x12\x15\n" +
+	"\x06job_id\x18\x01 \x01(\tR\x05jobId\x12\x16\n" +
+	"\x06offset\x18\x02 \x01(\x04R\x06offset\x12\x1b\n" +
+	"\tmax_bytes\x18\x03 \x01(\x04R\bmaxBytes\"\x80\x01\n" +
+	"\x0fReadLogResponse\x12\x12\n" +
+	"\x04data\x18\x01 \x01(\fR\x04data\x12\x1f\n" +
+	"\vnext_offset\x18\x02 \x01(\x04R\n" +
+	"nextOffset\x12\x1a\n" +
+	"\bcomplete\x18\x03 \x01(\bR\bcomplete\x12\x1c\n" +
+	"\ttruncated\x18\x04 \x01(\bR\ttruncated\"\x82\x03\n" +
+	"\x03Job\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12%\n" +
+	"\x0eenvironment_id\x18\x02 \x01(\tR\renvironmentId\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x03 \x01(\tR\tprojectId\x12\x16\n" +
+	"\x06status\x18\x04 \x01(\tR\x06status\x12-\n" +
+	"\x12termination_reason\x18\x05 \x01(\tR\x11terminationReason\x12\x1b\n" +
+	"\texit_code\x18\x06 \x01(\x05R\bexitCode\x12\"\n" +
+	"\rhas_exit_code\x18\a \x01(\bR\vhasExitCode\x12\x1a\n" +
+	"\brevision\x18\b \x01(\x03R\brevision\x12\x1d\n" +
+	"\n" +
+	"created_at\x18\t \x01(\tR\tcreatedAt\x12\x1d\n" +
+	"\n" +
+	"started_at\x18\n" +
+	" \x01(\tR\tstartedAt\x12\x1f\n" +
+	"\vfinished_at\x18\v \x01(\tR\n" +
+	"finishedAt\x12\"\n" +
+	"\rlog_max_bytes\x18\f \x01(\x03R\vlogMaxBytes2\xe0\x05\n" +
 	"\x0eCatalogService\x12R\n" +
 	"\x0fCreateWorkspace\x12\x1e.api.v1.CreateWorkspaceRequest\x1a\x1f.api.v1.CreateWorkspaceResponse\x12I\n" +
 	"\fGetWorkspace\x12\x1b.api.v1.GetWorkspaceRequest\x1a\x1c.api.v1.GetWorkspaceResponse\x12O\n" +
@@ -1258,7 +3039,20 @@ const file_api_v1_metadata_proto_rawDesc = "" +
 	"\fListProjects\x12\x1b.api.v1.ListProjectsRequest\x1a\x1c.api.v1.ListProjectsResponse\x12X\n" +
 	"\x11CreateEnvironment\x12 .api.v1.CreateEnvironmentRequest\x1a!.api.v1.CreateEnvironmentResponse\x12O\n" +
 	"\x0eGetEnvironment\x12\x1d.api.v1.GetEnvironmentRequest\x1a\x1e.api.v1.GetEnvironmentResponse\x12U\n" +
-	"\x10ListEnvironments\x12\x1f.api.v1.ListEnvironmentsRequest\x1a .api.v1.ListEnvironmentsResponseB.Z,github.com/vansh5632/aic/gen/go/api/v1;apiv1b\x06proto3"
+	"\x10ListEnvironments\x12\x1f.api.v1.ListEnvironmentsRequest\x1a .api.v1.ListEnvironmentsResponse2\xf0\x02\n" +
+	"\x12EnvironmentService\x12@\n" +
+	"\tSetConfig\x12\x18.api.v1.SetConfigRequest\x1a\x19.api.v1.SetConfigResponse\x124\n" +
+	"\x05Start\x12\x14.api.v1.StartRequest\x1a\x15.api.v1.StartResponse\x121\n" +
+	"\x04Stop\x12\x13.api.v1.StopRequest\x1a\x14.api.v1.StopResponse\x12=\n" +
+	"\bRecreate\x12\x17.api.v1.RecreateRequest\x1a\x18.api.v1.RecreateResponse\x127\n" +
+	"\x06Delete\x12\x15.api.v1.DeleteRequest\x1a\x16.api.v1.DeleteResponse\x127\n" +
+	"\x06Status\x12\x15.api.v1.StatusRequest\x1a\x16.api.v1.StatusResponse2\xea\x01\n" +
+	"\n" +
+	"JobService\x127\n" +
+	"\x06Submit\x12\x15.api.v1.SubmitRequest\x1a\x16.api.v1.SubmitResponse\x12.\n" +
+	"\x03Get\x12\x12.api.v1.GetRequest\x1a\x13.api.v1.GetResponse\x127\n" +
+	"\x06Cancel\x12\x15.api.v1.CancelRequest\x1a\x16.api.v1.CancelResponse\x12:\n" +
+	"\aReadLog\x12\x16.api.v1.ReadLogRequest\x1a\x17.api.v1.ReadLogResponseB.Z,github.com/vansh5632/aic/gen/go/api/v1;apiv1b\x06proto3"
 
 var (
 	file_api_v1_metadata_proto_rawDescOnce sync.Once
@@ -1272,64 +3066,122 @@ func file_api_v1_metadata_proto_rawDescGZIP() []byte {
 	return file_api_v1_metadata_proto_rawDescData
 }
 
-var file_api_v1_metadata_proto_msgTypes = make([]protoimpl.MessageInfo, 22)
+var file_api_v1_metadata_proto_msgTypes = make([]protoimpl.MessageInfo, 46)
 var file_api_v1_metadata_proto_goTypes = []any{
 	(*OperationRequest)(nil),          // 0: api.v1.OperationRequest
-	(*CreateWorkspaceRequest)(nil),    // 1: api.v1.CreateWorkspaceRequest
-	(*GetWorkspaceRequest)(nil),       // 2: api.v1.GetWorkspaceRequest
-	(*CreateWorkspaceResponse)(nil),   // 3: api.v1.CreateWorkspaceResponse
-	(*GetWorkspaceResponse)(nil),      // 4: api.v1.GetWorkspaceResponse
-	(*ListWorkspacesRequest)(nil),     // 5: api.v1.ListWorkspacesRequest
-	(*ListWorkspacesResponse)(nil),    // 6: api.v1.ListWorkspacesResponse
-	(*Workspace)(nil),                 // 7: api.v1.Workspace
-	(*CreateProjectRequest)(nil),      // 8: api.v1.CreateProjectRequest
-	(*GetProjectRequest)(nil),         // 9: api.v1.GetProjectRequest
-	(*CreateProjectResponse)(nil),     // 10: api.v1.CreateProjectResponse
-	(*GetProjectResponse)(nil),        // 11: api.v1.GetProjectResponse
-	(*ListProjectsRequest)(nil),       // 12: api.v1.ListProjectsRequest
-	(*ListProjectsResponse)(nil),      // 13: api.v1.ListProjectsResponse
-	(*Project)(nil),                   // 14: api.v1.Project
-	(*CreateEnvironmentRequest)(nil),  // 15: api.v1.CreateEnvironmentRequest
-	(*GetEnvironmentRequest)(nil),     // 16: api.v1.GetEnvironmentRequest
-	(*CreateEnvironmentResponse)(nil), // 17: api.v1.CreateEnvironmentResponse
-	(*GetEnvironmentResponse)(nil),    // 18: api.v1.GetEnvironmentResponse
-	(*ListEnvironmentsRequest)(nil),   // 19: api.v1.ListEnvironmentsRequest
-	(*ListEnvironmentsResponse)(nil),  // 20: api.v1.ListEnvironmentsResponse
-	(*Environment)(nil),               // 21: api.v1.Environment
+	(*EnvVar)(nil),                    // 1: api.v1.EnvVar
+	(*LaunchSpec)(nil),                // 2: api.v1.LaunchSpec
+	(*CreateWorkspaceRequest)(nil),    // 3: api.v1.CreateWorkspaceRequest
+	(*GetWorkspaceRequest)(nil),       // 4: api.v1.GetWorkspaceRequest
+	(*CreateWorkspaceResponse)(nil),   // 5: api.v1.CreateWorkspaceResponse
+	(*GetWorkspaceResponse)(nil),      // 6: api.v1.GetWorkspaceResponse
+	(*ListWorkspacesRequest)(nil),     // 7: api.v1.ListWorkspacesRequest
+	(*ListWorkspacesResponse)(nil),    // 8: api.v1.ListWorkspacesResponse
+	(*Workspace)(nil),                 // 9: api.v1.Workspace
+	(*CreateProjectRequest)(nil),      // 10: api.v1.CreateProjectRequest
+	(*GetProjectRequest)(nil),         // 11: api.v1.GetProjectRequest
+	(*CreateProjectResponse)(nil),     // 12: api.v1.CreateProjectResponse
+	(*GetProjectResponse)(nil),        // 13: api.v1.GetProjectResponse
+	(*ListProjectsRequest)(nil),       // 14: api.v1.ListProjectsRequest
+	(*ListProjectsResponse)(nil),      // 15: api.v1.ListProjectsResponse
+	(*Project)(nil),                   // 16: api.v1.Project
+	(*CreateEnvironmentRequest)(nil),  // 17: api.v1.CreateEnvironmentRequest
+	(*GetEnvironmentRequest)(nil),     // 18: api.v1.GetEnvironmentRequest
+	(*CreateEnvironmentResponse)(nil), // 19: api.v1.CreateEnvironmentResponse
+	(*GetEnvironmentResponse)(nil),    // 20: api.v1.GetEnvironmentResponse
+	(*ListEnvironmentsRequest)(nil),   // 21: api.v1.ListEnvironmentsRequest
+	(*ListEnvironmentsResponse)(nil),  // 22: api.v1.ListEnvironmentsResponse
+	(*Environment)(nil),               // 23: api.v1.Environment
+	(*SetConfigRequest)(nil),          // 24: api.v1.SetConfigRequest
+	(*SetConfigResponse)(nil),         // 25: api.v1.SetConfigResponse
+	(*StartRequest)(nil),              // 26: api.v1.StartRequest
+	(*StartResponse)(nil),             // 27: api.v1.StartResponse
+	(*StopRequest)(nil),               // 28: api.v1.StopRequest
+	(*StopResponse)(nil),              // 29: api.v1.StopResponse
+	(*RecreateRequest)(nil),           // 30: api.v1.RecreateRequest
+	(*RecreateResponse)(nil),          // 31: api.v1.RecreateResponse
+	(*DeleteRequest)(nil),             // 32: api.v1.DeleteRequest
+	(*DeleteResponse)(nil),            // 33: api.v1.DeleteResponse
+	(*StatusRequest)(nil),             // 34: api.v1.StatusRequest
+	(*MountObservation)(nil),          // 35: api.v1.MountObservation
+	(*StatusResponse)(nil),            // 36: api.v1.StatusResponse
+	(*SubmitRequest)(nil),             // 37: api.v1.SubmitRequest
+	(*SubmitResponse)(nil),            // 38: api.v1.SubmitResponse
+	(*GetRequest)(nil),                // 39: api.v1.GetRequest
+	(*GetResponse)(nil),               // 40: api.v1.GetResponse
+	(*CancelRequest)(nil),             // 41: api.v1.CancelRequest
+	(*CancelResponse)(nil),            // 42: api.v1.CancelResponse
+	(*ReadLogRequest)(nil),            // 43: api.v1.ReadLogRequest
+	(*ReadLogResponse)(nil),           // 44: api.v1.ReadLogResponse
+	(*Job)(nil),                       // 45: api.v1.Job
 }
 var file_api_v1_metadata_proto_depIdxs = []int32{
-	7,  // 0: api.v1.CreateWorkspaceResponse.workspace:type_name -> api.v1.Workspace
-	7,  // 1: api.v1.GetWorkspaceResponse.workspace:type_name -> api.v1.Workspace
-	7,  // 2: api.v1.ListWorkspacesResponse.workspaces:type_name -> api.v1.Workspace
-	14, // 3: api.v1.CreateProjectResponse.project:type_name -> api.v1.Project
-	14, // 4: api.v1.GetProjectResponse.project:type_name -> api.v1.Project
-	14, // 5: api.v1.ListProjectsResponse.projects:type_name -> api.v1.Project
-	21, // 6: api.v1.CreateEnvironmentResponse.environment:type_name -> api.v1.Environment
-	21, // 7: api.v1.GetEnvironmentResponse.environment:type_name -> api.v1.Environment
-	21, // 8: api.v1.ListEnvironmentsResponse.environments:type_name -> api.v1.Environment
-	1,  // 9: api.v1.CatalogService.CreateWorkspace:input_type -> api.v1.CreateWorkspaceRequest
-	2,  // 10: api.v1.CatalogService.GetWorkspace:input_type -> api.v1.GetWorkspaceRequest
-	5,  // 11: api.v1.CatalogService.ListWorkspaces:input_type -> api.v1.ListWorkspacesRequest
-	8,  // 12: api.v1.CatalogService.CreateProject:input_type -> api.v1.CreateProjectRequest
-	9,  // 13: api.v1.CatalogService.GetProject:input_type -> api.v1.GetProjectRequest
-	12, // 14: api.v1.CatalogService.ListProjects:input_type -> api.v1.ListProjectsRequest
-	15, // 15: api.v1.CatalogService.CreateEnvironment:input_type -> api.v1.CreateEnvironmentRequest
-	16, // 16: api.v1.CatalogService.GetEnvironment:input_type -> api.v1.GetEnvironmentRequest
-	19, // 17: api.v1.CatalogService.ListEnvironments:input_type -> api.v1.ListEnvironmentsRequest
-	3,  // 18: api.v1.CatalogService.CreateWorkspace:output_type -> api.v1.CreateWorkspaceResponse
-	4,  // 19: api.v1.CatalogService.GetWorkspace:output_type -> api.v1.GetWorkspaceResponse
-	6,  // 20: api.v1.CatalogService.ListWorkspaces:output_type -> api.v1.ListWorkspacesResponse
-	10, // 21: api.v1.CatalogService.CreateProject:output_type -> api.v1.CreateProjectResponse
-	11, // 22: api.v1.CatalogService.GetProject:output_type -> api.v1.GetProjectResponse
-	13, // 23: api.v1.CatalogService.ListProjects:output_type -> api.v1.ListProjectsResponse
-	17, // 24: api.v1.CatalogService.CreateEnvironment:output_type -> api.v1.CreateEnvironmentResponse
-	18, // 25: api.v1.CatalogService.GetEnvironment:output_type -> api.v1.GetEnvironmentResponse
-	20, // 26: api.v1.CatalogService.ListEnvironments:output_type -> api.v1.ListEnvironmentsResponse
-	18, // [18:27] is the sub-list for method output_type
-	9,  // [9:18] is the sub-list for method input_type
-	9,  // [9:9] is the sub-list for extension type_name
-	9,  // [9:9] is the sub-list for extension extendee
-	0,  // [0:9] is the sub-list for field type_name
+	2,  // 0: api.v1.OperationRequest.launch_spec:type_name -> api.v1.LaunchSpec
+	1,  // 1: api.v1.LaunchSpec.env:type_name -> api.v1.EnvVar
+	9,  // 2: api.v1.CreateWorkspaceResponse.workspace:type_name -> api.v1.Workspace
+	9,  // 3: api.v1.GetWorkspaceResponse.workspace:type_name -> api.v1.Workspace
+	9,  // 4: api.v1.ListWorkspacesResponse.workspaces:type_name -> api.v1.Workspace
+	16, // 5: api.v1.CreateProjectResponse.project:type_name -> api.v1.Project
+	16, // 6: api.v1.GetProjectResponse.project:type_name -> api.v1.Project
+	16, // 7: api.v1.ListProjectsResponse.projects:type_name -> api.v1.Project
+	23, // 8: api.v1.CreateEnvironmentResponse.environment:type_name -> api.v1.Environment
+	23, // 9: api.v1.GetEnvironmentResponse.environment:type_name -> api.v1.Environment
+	23, // 10: api.v1.ListEnvironmentsResponse.environments:type_name -> api.v1.Environment
+	23, // 11: api.v1.SetConfigResponse.environment:type_name -> api.v1.Environment
+	23, // 12: api.v1.StartResponse.environment:type_name -> api.v1.Environment
+	23, // 13: api.v1.StopResponse.environment:type_name -> api.v1.Environment
+	23, // 14: api.v1.RecreateResponse.environment:type_name -> api.v1.Environment
+	23, // 15: api.v1.DeleteResponse.environment:type_name -> api.v1.Environment
+	23, // 16: api.v1.StatusResponse.environment:type_name -> api.v1.Environment
+	45, // 17: api.v1.StatusResponse.job:type_name -> api.v1.Job
+	35, // 18: api.v1.StatusResponse.mounts:type_name -> api.v1.MountObservation
+	2,  // 19: api.v1.SubmitRequest.launch_spec:type_name -> api.v1.LaunchSpec
+	45, // 20: api.v1.SubmitResponse.job:type_name -> api.v1.Job
+	45, // 21: api.v1.GetResponse.job:type_name -> api.v1.Job
+	45, // 22: api.v1.CancelResponse.job:type_name -> api.v1.Job
+	3,  // 23: api.v1.CatalogService.CreateWorkspace:input_type -> api.v1.CreateWorkspaceRequest
+	4,  // 24: api.v1.CatalogService.GetWorkspace:input_type -> api.v1.GetWorkspaceRequest
+	7,  // 25: api.v1.CatalogService.ListWorkspaces:input_type -> api.v1.ListWorkspacesRequest
+	10, // 26: api.v1.CatalogService.CreateProject:input_type -> api.v1.CreateProjectRequest
+	11, // 27: api.v1.CatalogService.GetProject:input_type -> api.v1.GetProjectRequest
+	14, // 28: api.v1.CatalogService.ListProjects:input_type -> api.v1.ListProjectsRequest
+	17, // 29: api.v1.CatalogService.CreateEnvironment:input_type -> api.v1.CreateEnvironmentRequest
+	18, // 30: api.v1.CatalogService.GetEnvironment:input_type -> api.v1.GetEnvironmentRequest
+	21, // 31: api.v1.CatalogService.ListEnvironments:input_type -> api.v1.ListEnvironmentsRequest
+	24, // 32: api.v1.EnvironmentService.SetConfig:input_type -> api.v1.SetConfigRequest
+	26, // 33: api.v1.EnvironmentService.Start:input_type -> api.v1.StartRequest
+	28, // 34: api.v1.EnvironmentService.Stop:input_type -> api.v1.StopRequest
+	30, // 35: api.v1.EnvironmentService.Recreate:input_type -> api.v1.RecreateRequest
+	32, // 36: api.v1.EnvironmentService.Delete:input_type -> api.v1.DeleteRequest
+	34, // 37: api.v1.EnvironmentService.Status:input_type -> api.v1.StatusRequest
+	37, // 38: api.v1.JobService.Submit:input_type -> api.v1.SubmitRequest
+	39, // 39: api.v1.JobService.Get:input_type -> api.v1.GetRequest
+	41, // 40: api.v1.JobService.Cancel:input_type -> api.v1.CancelRequest
+	43, // 41: api.v1.JobService.ReadLog:input_type -> api.v1.ReadLogRequest
+	5,  // 42: api.v1.CatalogService.CreateWorkspace:output_type -> api.v1.CreateWorkspaceResponse
+	6,  // 43: api.v1.CatalogService.GetWorkspace:output_type -> api.v1.GetWorkspaceResponse
+	8,  // 44: api.v1.CatalogService.ListWorkspaces:output_type -> api.v1.ListWorkspacesResponse
+	12, // 45: api.v1.CatalogService.CreateProject:output_type -> api.v1.CreateProjectResponse
+	13, // 46: api.v1.CatalogService.GetProject:output_type -> api.v1.GetProjectResponse
+	15, // 47: api.v1.CatalogService.ListProjects:output_type -> api.v1.ListProjectsResponse
+	19, // 48: api.v1.CatalogService.CreateEnvironment:output_type -> api.v1.CreateEnvironmentResponse
+	20, // 49: api.v1.CatalogService.GetEnvironment:output_type -> api.v1.GetEnvironmentResponse
+	22, // 50: api.v1.CatalogService.ListEnvironments:output_type -> api.v1.ListEnvironmentsResponse
+	25, // 51: api.v1.EnvironmentService.SetConfig:output_type -> api.v1.SetConfigResponse
+	27, // 52: api.v1.EnvironmentService.Start:output_type -> api.v1.StartResponse
+	29, // 53: api.v1.EnvironmentService.Stop:output_type -> api.v1.StopResponse
+	31, // 54: api.v1.EnvironmentService.Recreate:output_type -> api.v1.RecreateResponse
+	33, // 55: api.v1.EnvironmentService.Delete:output_type -> api.v1.DeleteResponse
+	36, // 56: api.v1.EnvironmentService.Status:output_type -> api.v1.StatusResponse
+	38, // 57: api.v1.JobService.Submit:output_type -> api.v1.SubmitResponse
+	40, // 58: api.v1.JobService.Get:output_type -> api.v1.GetResponse
+	42, // 59: api.v1.JobService.Cancel:output_type -> api.v1.CancelResponse
+	44, // 60: api.v1.JobService.ReadLog:output_type -> api.v1.ReadLogResponse
+	42, // [42:61] is the sub-list for method output_type
+	23, // [23:42] is the sub-list for method input_type
+	23, // [23:23] is the sub-list for extension type_name
+	23, // [23:23] is the sub-list for extension extendee
+	0,  // [0:23] is the sub-list for field type_name
 }
 
 func init() { file_api_v1_metadata_proto_init() }
@@ -1343,9 +3195,9 @@ func file_api_v1_metadata_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_api_v1_metadata_proto_rawDesc), len(file_api_v1_metadata_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   22,
+			NumMessages:   46,
 			NumExtensions: 0,
-			NumServices:   1,
+			NumServices:   3,
 		},
 		GoTypes:           file_api_v1_metadata_proto_goTypes,
 		DependencyIndexes: file_api_v1_metadata_proto_depIdxs,

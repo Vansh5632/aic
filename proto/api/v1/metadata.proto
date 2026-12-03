@@ -15,6 +15,33 @@ message OperationRequest {
   string project_id = 5;
   string environment_id = 6;
   string desired_state = 7;
+  string image = 8;
+  int64 cpu_millis = 9;
+  int64 memory_bytes = 10;
+  int64 pids = 11;
+  LaunchSpec launch_spec = 12;
+  int64 log_max_bytes = 13;
+  string resource_kind = 14;
+  string import_path = 15;
+  string git_url = 16;
+  string mount_target = 17;
+  string access_mode = 18;
+  int64 expected_generation = 19;
+  bool discard_local_history = 20;
+  string binding_id = 21;
+  int64 owner_uid = 22;
+  int64 owner_gid = 23;
+}
+
+message EnvVar {
+  string key = 1;
+  string value = 2;
+}
+
+message LaunchSpec {
+  repeated string argv = 1;
+  repeated EnvVar env = 2;
+  string working_directory = 3;
 }
 
 service CatalogService {
@@ -128,4 +155,161 @@ message Environment {
   int64 desired_revision = 6;
   string observed_state = 7;
   string created_at = 8;
+  string desired_image = 9;
+  int64 desired_cpu_millis = 10;
+  int64 desired_memory_bytes = 11;
+  int64 desired_pids = 12;
+  bool supervisor_connected = 13;
+  int64 supervisor_epoch = 14;
+}
+
+service EnvironmentService {
+  rpc SetConfig(SetConfigRequest) returns (SetConfigResponse);
+  rpc Start(StartRequest) returns (StartResponse);
+  rpc Stop(StopRequest) returns (StopResponse);
+  rpc Recreate(RecreateRequest) returns (RecreateResponse);
+  rpc Delete(DeleteRequest) returns (DeleteResponse);
+  rpc Status(StatusRequest) returns (StatusResponse);
+}
+
+message SetConfigRequest {
+  string idempotency_key = 1;
+  string project_id = 2;
+  string name = 3;
+  string image = 4;
+  int64 cpu_millis = 5;
+  int64 memory_bytes = 6;
+  int64 pids = 7;
+}
+
+message SetConfigResponse {
+  Environment environment = 1;
+}
+
+message StartRequest {
+  string idempotency_key = 1;
+  string project_id = 2;
+  string name = 3;
+}
+
+message StartResponse {
+  Environment environment = 1;
+}
+
+message StopRequest {
+  string idempotency_key = 1;
+  string project_id = 2;
+  string name = 3;
+}
+
+message StopResponse {
+  Environment environment = 1;
+}
+
+message RecreateRequest {
+  string idempotency_key = 1;
+  string project_id = 2;
+  string name = 3;
+  string image = 4;
+  int64 cpu_millis = 5;
+  int64 memory_bytes = 6;
+  int64 pids = 7;
+}
+
+message RecreateResponse {
+  Environment environment = 1;
+}
+
+message DeleteRequest {
+  string idempotency_key = 1;
+  string project_id = 2;
+  string name = 3;
+}
+
+message DeleteResponse {
+  Environment environment = 1;
+}
+
+message StatusRequest {
+  string idempotency_key = 1;
+  string project_id = 2;
+  string name = 3;
+}
+
+message MountObservation {
+  string binding_id = 1;
+  string resource_id = 2;
+  string mount_target = 3;
+  string access = 4;
+  int64 generation = 5;
+}
+
+message StatusResponse {
+  Environment environment = 1;
+  Job job = 2;
+  repeated MountObservation mounts = 3;
+}
+
+service JobService {
+  rpc Submit(SubmitRequest) returns (SubmitResponse);
+  rpc Get(GetRequest) returns (GetResponse);
+  rpc Cancel(CancelRequest) returns (CancelResponse);
+  rpc ReadLog(ReadLogRequest) returns (ReadLogResponse);
+}
+
+message SubmitRequest {
+  string idempotency_key = 1;
+  string project_id = 2;
+  string environment_name = 3;
+  LaunchSpec launch_spec = 4;
+  int64 log_max_bytes = 5;
+}
+
+message SubmitResponse {
+  Job job = 1;
+}
+
+message GetRequest {
+  string id = 1;
+}
+
+message GetResponse {
+  Job job = 1;
+}
+
+message CancelRequest {
+  string idempotency_key = 1;
+  string id = 2;
+}
+
+message CancelResponse {
+  Job job = 1;
+}
+
+message ReadLogRequest {
+  string job_id = 1;
+  uint64 offset = 2;
+  uint64 max_bytes = 3;
+}
+
+message ReadLogResponse {
+  bytes data = 1;
+  uint64 next_offset = 2;
+  bool complete = 3;
+  bool truncated = 4;
+}
+
+message Job {
+  string id = 1;
+  string environment_id = 2;
+  string project_id = 3;
+  string status = 4;
+  string termination_reason = 5;
+  int32 exit_code = 6;
+  bool has_exit_code = 7;
+  int64 revision = 8;
+  string created_at = 9;
+  string started_at = 10;
+  string finished_at = 11;
+  int64 log_max_bytes = 12;
 }

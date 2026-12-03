@@ -253,7 +253,7 @@ func checkConcurrent(ctx context.Context, svc *admission.Service) error {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			_, err := svc.SubmitJob(ctx, fmt.Sprintf("job-%d", i), env.ID)
+			_, err := svc.SubmitJob(ctx, fmt.Sprintf("job-%d", i), env.ID, nil, 0)
 			if err == nil {
 				mu.Lock()
 				accepted++

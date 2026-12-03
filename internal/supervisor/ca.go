@@ -1,0 +1,359 @@
+// Package supervisor is the reverse gRPC endpoint, its session fence, and
+// the host certificate authority. It does not open SQLite.
+package supervisor
+
+import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"fmt"
+	"math/big"
+	"net"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const (
+	// ProtocolVersion is the only registration version this process accepts.
+	ProtocolVersion = 1
+
+	fileCACert     = "ca.crt"
+	fileCAKey      = "ca.key"
+	fileServerCert = "server.crt"
+	fileServerKey  = "server.key"
+	fileClientCert = "client.crt"
+	fileClientKey  = "client.key"
+	runtimeDirName = "runtimes"
+
+	// authorityLifetime is the authority and broker-endpoint certificate
+	// validity. It is not a generation-certificate lifetime.
+	authorityLifetime = 10 * 365 * 24 * time.Hour
+)
+
+// Issued is one generation certificate written for a sidecar.
+type Issued struct {
+	Serial   string
+	NotAfter time.Time
+	Dir      string
+}
+
+// Authority is the host certificate authority.
+type Authority struct {
+	dir      string
+	cert     *x509.Certificate
+	key      *ecdsa.PrivateKey
+	lifetime time.Duration
+}
+
+// Open loads the authority in dir, or creates it. lifetime is the validity
+// of each generation certificate.
+func Open(dir string, lifetime time.Duration) (*Authority, error) {
+	if lifetime <= 0 {
+		return nil, fmt.Errorf("certificate lifetime is required")
+	}
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return nil, err
+	}
+	certPath := filepath.Join(dir, fileCACert)
+	keyPath := filepath.Join(dir, fileCAKey)
+	if _, err := os.Stat(certPath); os.IsNotExist(err) {
+		if err := createAuthority(dir, time.Now()); err != nil {
+			return nil, err
+		}
+	} else if err != nil {
+		return nil, err
+	}
+	cert, key, err := loadCertAndKey(certPath, keyPath)
+	if err != nil {
+		return nil, err
+	}
+	return &Authority{dir: dir, cert: cert, key: key, lifetime: lifetime}, nil
+}
+
+// EnsureServer returns a server TLS config whose certificate names ip.
+// A certificate that names a different address is replaced.
+func (a *Authority) EnsureServer(ip net.IP) (*tls.Config, error) {
+	if ip == nil || ip.To4() == nil {
+		return nil, fmt.Errorf("control gateway address is required")
+	}
+	certPath := filepath.Join(a.dir, fileServerCert)
+	keyPath := filepath.Join(a.dir, fileServerKey)
+	need := true
+	if cert, err := loadCert(certPath); err == nil && certHasIP(cert, ip) {
+		need = false
+	}
+	if need {
+		if err := a.issue(certPath, keyPath, &x509.Certificate{
+			SerialNumber:          newSerial(),
+			Subject:               pkix.Name{CommonName: "aic-control"},
+			NotBefore:             time.Now().Add(-time.Minute),
+			NotAfter:              time.Now().Add(authorityLifetime),
+			KeyUsage:              x509.KeyUsageDigitalSignature,
+			ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+			IPAddresses:           []net.IP{ip},
+			BasicConstraintsValid: true,
+		}); err != nil {
+			return nil, err
+		}
+	}
+	leaf, err := tls.LoadX509KeyPair(certPath, keyPath)
+	if err != nil {
+		return nil, err
+	}
+	pool := x509.NewCertPool()
+	pool.AddCert(a.cert)
+	return &tls.Config{
+		Certificates: []tls.Certificate{leaf},
+		ClientAuth:   tls.RequireAndVerifyClientCert,
+		ClientCAs:    pool,
+		MinVersion:   tls.VersionTLS12,
+	}, nil
+}
+
+// Issue writes a generation certificate for runtimeID and returns its serial.
+func (a *Authority) Issue(runtimeID string, generation int64) (Issued, error) {
+	if runtimeID == "" || generation < 1 {
+		return Issued{}, fmt.Errorf("runtime identity is required")
+	}
+	dir := filepath.Join(a.dir, runtimeDirName, runtimeID)
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return Issued{}, err
+	}
+	uri, err := runtimeURI(runtimeID, generation)
+	if err != nil {
+		return Issued{}, err
+	}
+	notAfter := time.Now().Add(a.lifetime)
+	serial := newSerial()
+	if err := a.issue(filepath.Join(dir, fileClientCert), filepath.Join(dir, fileClientKey), &x509.Certificate{
+		SerialNumber:          serial,
+		Subject:               pkix.Name{CommonName: runtimeID},
+		NotBefore:             time.Now().Add(-time.Minute),
+		NotAfter:              notAfter,
+		KeyUsage:              x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+		URIs:                  []*url.URL{uri},
+		BasicConstraintsValid: true,
+	}); err != nil {
+		return Issued{}, err
+	}
+	caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: a.cert.Raw})
+	if err := os.WriteFile(filepath.Join(dir, fileCACert), caPEM, 0o644); err != nil {
+		return Issued{}, err
+	}
+	return Issued{Serial: serial.Text(16), NotAfter: notAfter.UTC(), Dir: dir}, nil
+}
+
+// Dir is the certificate directory Issue writes for runtimeID.
+func (a *Authority) Dir(runtimeID string) string {
+	return filepath.Join(a.dir, runtimeDirName, runtimeID)
+}
+
+// Remove deletes the generation certificate directory for runtimeID.
+func (a *Authority) Remove(runtimeID string) error {
+	if runtimeID == "" || strings.Contains(runtimeID, "/") || runtimeID == "." || runtimeID == ".." {
+		return fmt.Errorf("runtime identity is required")
+	}
+	return os.RemoveAll(filepath.Join(a.dir, runtimeDirName, runtimeID))
+}
+
+// LoadClientTLS reads the sidecar's certificate directory.
+func LoadClientTLS(dir string) (*tls.Config, error) {
+	leaf, err := tls.LoadX509KeyPair(filepath.Join(dir, fileClientCert), filepath.Join(dir, fileClientKey))
+	if err != nil {
+		return nil, err
+	}
+	caPEM, err := os.ReadFile(filepath.Join(dir, fileCACert))
+	if err != nil {
+		return nil, err
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(caPEM) {
+		return nil, fmt.Errorf("authority certificate is empty")
+	}
+	return &tls.Config{
+		Certificates: []tls.Certificate{leaf},
+		RootCAs:      pool,
+		MinVersion:   tls.VersionTLS12,
+	}, nil
+}
+
+// RuntimeIdentity reads the runtime id and generation from a client certificate.
+func RuntimeIdentity(cert *x509.Certificate) (string, int64, bool) {
+	if cert == nil {
+		return "", 0, false
+	}
+	for _, uri := range cert.URIs {
+		id, generation, ok := parseRuntimeURI(uri)
+		if ok {
+			return id, generation, true
+		}
+	}
+	return "", 0, false
+}
+
+func (a *Authority) issue(certPath, keyPath string, template *x509.Certificate) error {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return err
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, a.cert, &key.PublicKey, a.key)
+	if err != nil {
+		return err
+	}
+	if err := writePEM(certPath, "CERTIFICATE", der, 0o644); err != nil {
+		return err
+	}
+	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		return err
+	}
+	return writePEM(keyPath, "PRIVATE KEY", keyDER, 0o600)
+}
+
+func createAuthority(dir string, now time.Time) error {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return err
+	}
+	template := &x509.Certificate{
+		SerialNumber:          newSerial(),
+		Subject:               pkix.Name{CommonName: "aic-ca"},
+		NotBefore:             now.Add(-time.Minute),
+		NotAfter:              now.Add(authorityLifetime),
+		IsCA:                  true,
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+		BasicConstraintsValid: true,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		return err
+	}
+	if err := writePEM(filepath.Join(dir, fileCACert), "CERTIFICATE", der, 0o644); err != nil {
+		return err
+	}
+	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		return err
+	}
+	return writePEM(filepath.Join(dir, fileCAKey), "PRIVATE KEY", keyDER, 0o600)
+}
+
+func loadCertAndKey(certPath, keyPath string) (*x509.Certificate, *ecdsa.PrivateKey, error) {
+	cert, err := loadCert(certPath)
+	if err != nil {
+		return nil, nil, err
+	}
+	keyPEM, err := os.ReadFile(keyPath)
+	if err != nil {
+		return nil, nil, err
+	}
+	block, _ := pem.Decode(keyPEM)
+	if block == nil {
+		return nil, nil, fmt.Errorf("authority key is empty")
+	}
+	parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+	if err != nil {
+		return nil, nil, err
+	}
+	key, ok := parsed.(*ecdsa.PrivateKey)
+	if !ok {
+		return nil, nil, fmt.Errorf("authority key is not ECDSA")
+	}
+	return cert, key, nil
+}
+
+func loadCert(path string) (*x509.Certificate, error) {
+	pemBytes, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	block, _ := pem.Decode(pemBytes)
+	if block == nil {
+		return nil, fmt.Errorf("%s is empty", path)
+	}
+	return x509.ParseCertificate(block.Bytes)
+}
+
+func writePEM(path, kind string, der []byte, mode os.FileMode) error {
+	tmp := path + ".tmp"
+	file, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, mode)
+	if err != nil {
+		return err
+	}
+	body := pem.EncodeToMemory(&pem.Block{Type: kind, Bytes: der})
+	_, writeErr := file.Write(body)
+	syncErr := file.Sync()
+	closeErr := file.Close()
+	if writeErr != nil || syncErr != nil || closeErr != nil {
+		_ = os.Remove(tmp)
+		if writeErr != nil {
+			return writeErr
+		}
+		if syncErr != nil {
+			return syncErr
+		}
+		return closeErr
+	}
+	if err := os.Chmod(tmp, mode); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	dir, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.Sync()
+}
+
+func newSerial() *big.Int {
+	var buf [16]byte
+	_, _ = rand.Read(buf[:])
+	buf[0] &= 0x7f
+	n := new(big.Int).SetBytes(buf[:])
+	if n.Sign() == 0 {
+		return big.NewInt(1)
+	}
+	return n
+}
+
+func runtimeURI(runtimeID string, generation int64) (*url.URL, error) {
+	return url.Parse("aic://runtime/" + runtimeID + "/generation/" + strconv.FormatInt(generation, 10))
+}
+
+func parseRuntimeURI(uri *url.URL) (string, int64, bool) {
+	if uri == nil || uri.Scheme != "aic" || uri.Host != "runtime" {
+		return "", 0, false
+	}
+	parts := strings.Split(strings.Trim(uri.Path, "/"), "/")
+	if len(parts) != 3 || parts[0] == "" || parts[1] != "generation" {
+		return "", 0, false
+	}
+	generation, err := strconv.ParseInt(parts[2], 10, 64)
+	if err != nil || generation < 1 {
+		return "", 0, false
+	}
+	return parts[0], generation, true
+}
+
+func certHasIP(cert *x509.Certificate, ip net.IP) bool {
+	for _, item := range cert.IPAddresses {
+		if item.Equal(ip) {
+			return true
+		}
+	}
+	return false
+}

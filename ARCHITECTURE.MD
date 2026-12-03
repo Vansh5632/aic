@@ -2,9 +2,9 @@
 
 ## Status
 
-Phase 1.1 through Phase 1.4 decisions that were accepted as direction remain in force. Component boundaries, communication direction, privilege placement, and project-storage ownership are chosen. Phase 1.5 networking, service exposure, firewall enforcement, resource budgets, and single-host admission follow [ADR-0008](docs/adr/0008-networking-service-exposure-and-resource-management.md). That record is proposed for acceptance as V1 architectural direction. Accepting or restating the direction does not mean the guarantees have been proven.
+Phase 1.1 through Phase 1.4 decisions that were accepted as direction remain in force. Component boundaries, communication direction, privilege placement, and project-storage ownership are chosen. Phase 1.5 networking, service exposure, and firewall enforcement follow [ADR-0008](docs/adr/0008-networking-service-exposure-and-resource-management.md). That record is proposed for acceptance as V1 architectural direction. Resource budgets, the capacity ledger, and scheduling follow [ADR-0014](docs/adr/0014-resource-enforcement-and-scheduling.md), which is accepted for the M6 decisions it records. Accepting or restating the direction does not mean the guarantees have been proven.
 
-ADR-0006 selects the restricted workload launcher and the broker-owned Docker Attach path. ADR-0007 selects project-owned storage, explicit bindings, mount verification, and recovery contracts. ADR-0008 selects project-owned networks, an independent exposure gateway, default-deny host policy, hybrid cgroups, and transactional admission. The verification gates in those records have not been run. Concrete protocol schema, process-containment limits, and the numerical defaults in ADR-0008 remain open. The three termination durations are daemon configuration recorded in ADR-0002. The lab values are experimental and are not platform defaults. Those items are listed at the end.
+ADR-0006 selects the restricted workload launcher and the broker-owned Docker Attach path. ADR-0007 selects project-owned storage, explicit bindings, mount verification, and recovery contracts. ADR-0008 selects project-owned networks, an independent exposure gateway, default-deny host policy, hybrid cgroups, and transactional admission. The verification gates in those records have not been run. Concrete protocol schema, process-containment limits, and the ADR-0008 numerical defaults that ADR-0014 did not close remain open. M6 is in V1. M7 through M9 wait until the M6 gates pass. The three termination durations are daemon configuration recorded in ADR-0002. The lab values are experimental and are not platform defaults. Those items are listed at the end.
 
 ADR-0007's storage lifecycle is unchanged. Quotas and capacity accounting sit beside that lifecycle. They do not change who owns a `StorageResource`, who may write it, or when a writer is fenced.
 
@@ -383,7 +383,7 @@ Host and effective ancestor limits
 
 Protected sub-pools may be further units under the control slice. Docker, containerd, and runtime helpers are accounted for even when they sit outside these slices. Parent membership and effective ancestor limits are validated. The environment budget is durable. The cgroup realization is runtime-scoped. Jobs, terminals, background processes, and threads share that runtime budget. Per-job cgroups remain deferred. A future delegation has to respect the cgroup rule against processes in a parent that also has children, and it has to place the job before arbitrary code can fork.
 
-ADR-0005 and ADR-0006 say the container runtime enforces environment-level CPU, memory, and process limits. That statement remains in those records. ADR-0008 refines the hierarchy to the slices above and blocks admission when a mandatory controller is missing. The refinement is not an approved supersession. The Phase 1.5 direction documented here is the stricter hierarchy: finite verified runtime ceilings, finite parent ceilings, and no admission without them. It keeps the environment as the budget owner and keeps per-job cgroups deferred.
+ADR-0014 adopts this hierarchy and supersedes the ADR-0005 and ADR-0006 sentences that left enforcement to the container runtime alone. systemd owns the parent slices and is driven through its D-Bus API. Docker owns the container scope under a `CgroupParent` derived from the internal project id. The broker verifies the kernel files and does not write a Docker-owned cgroup. A missing mandatory controller or a wrong parent closes job admission and keeps the reservation. The environment remains the budget owner. Per-job cgroups stay deferred. The sidecar is charged to the control slice.
 
 | Mechanism | V1 contract |
 | --- | --- |
@@ -410,7 +410,7 @@ Cancellation cannot depend on spawning `docker exec` when the PID budget is full
 
 ADR-0007 remains authoritative for durable ownership, mount mode, and writer fencing. A byte or inode quota is not an I/O throughput guarantee. An I/O rate limit does not prevent eventual disk exhaustion. A quota does not authorize sharing writable data.
 
-The preferred strict backend is filesystem project quotas on host-directory resources. XFS project quotas are the initial qualification candidate, not a passed result. Quota commitments survive stop and recreate. Container writable layers are bounded by a supported storage driver, or by a qualified read-only-root profile with bounded writable mounts. Docker writable-layer limits do not cover bind mounts. tmpfs, `/dev/shm`, logs, job output, and staging caches are bounded separately. Operational SQLite and journal capacity are protected. Free blocks and inodes are monitoring signals, not enforcement.
+ADR-0014 enforces XFS project quotas on each host-directory storage resource. Each resource has one quota id, and that id is never reused. Project and host totals are ledger sums, because those quotas are not a hierarchy. The reservation survives stop and recreate and is released only after verified deletion. Container writable layers, Docker images, container logs, temporary files, and metadata on a shared filesystem are outside the quota. M6 does not claim host-wide storage protection while those paths are uncovered. Free blocks and inodes are monitoring signals, not enforcement. The quota gates have not been run.
 
 A strict storage-containment claim requires verified quotas on every supported write path. An unsupported backend may be offered only as an explicitly authorized monitoring-only development configuration, with the reduced guarantee disclosed. I/O limiting depends on the real device and writeback behavior. Page charges and delayed writeback can remain after a task exits.
 
@@ -424,12 +424,12 @@ Observations carry timestamps and generation or boot identity. Stale samples are
 
 Admission and kernel enforcement are separate. The internal single-host scheduler chooses which valid pending start or resize may acquire capacity. There is no distributed placement, migration, or ordinary preemption.
 
-Effective capacity is host and ancestor capacity, minus host, operating-system, and Docker allowances, protected infrastructure, and safety headroom. The pools are `WORKLOAD`, `SUPERVISOR`, `CONTROL`, `GATEWAY`, and `MAINTENANCE`, without double counting. Sidecars, runtime helpers, image pulls and extraction, Git imports, backups, and cleanup are charged. Environment count, supervisor count, startup and maintenance concurrency, and pending-request count are limited. Allowance sizes are experimental.
+ADR-0014 divides the host into configured headroom, a control-plane budget, and a managed workload budget. Sidecars are charged to the control budget. The gateway allowance is reserved there and the gateway process joins the control slice in M8. Headroom covers the operating system and processes the platform does not place in `platform.slice`, including dockerd and containerd when they sit outside it. Git imports stay uncharged. Allowance sizes are required configuration and have no compiled value. The five named pools in ADR-0008 §9.1 are superseded by this split.
 
 | Resource | Admission rule |
 | --- | --- |
 | CPU request | The sum of requests fits the request pool. The request is at most the limit. There is no minimum CPU guarantee. |
-| CPU limit | The sum of limits is at most the configured overcommit factor times the pool quota. The kernel parent ceiling stays fixed. A factor of 1.5 is a hypothesis to measure, not a fixed default. |
+| CPU limit | The sum of limits is at most the configured overcommit factor times the pool quota. The kernel parent ceiling stays fixed. ADR-0014 sets the first experiment at 1.0. The candidates 1.25, 1.5, and 2.0 are not approved. M6 uses the environment's existing CPU limit and does not add a separate CPU request. |
 | Memory | Reserve the full hard limit. Managed workloads are not intentionally overcommitted. Low observed usage does not free the reservation. |
 | Swap | Reserve the full approved allowance. The default allowance is zero. |
 | PIDs | Reserve the full task limit. No intentional overcommit. |
@@ -445,7 +445,6 @@ For the set of non-released allocations, including preparing, retiring, and unkn
 sum(memory_max)  <= workload_memory_pool
 sum(swap_max)    <= workload_swap_pool
 sum(pids_max)    <= workload_pid_pool
-sum(cpu_request) <= workload_cpu_request_pool
 sum(cpu_limit)   <= overcommit_factor * workload_cpu_quota_pool
 ```
 
@@ -453,13 +452,13 @@ The same shape applies to configured project aggregates. Protected infrastructur
 
 Filesystem capacity is tracked per backing filesystem. When accounting starts from observed free space, unwritten reserved growth is subtracted, and bytes already on disk are not counted twice. Compression, reflinks, sparse files, and delayed allocation are backend-specific. No guaranteed storage capacity is claimed without verified backend enforcement. Deleted objects, logs, image layers, and backups stay charged until their cleanup policy releases them. Persistent storage bindings, logical networks, subnets, and exposure ports can remain reserved while execution is stopped. An attachment slot is a separate transient commitment from its subnet.
 
-Scheduling uses per-project FIFO queues, a durable enqueue sequence, and round-robin among eligible project heads. A temporarily non-fitting head may be bypassed within a bound. Basic FIFO is implemented and validated first. Bypass and aging are durable. An aged request that is skipped repeatedly enters protected waiting: younger competing requests that need the same capacity wait, and unrelated work may proceed. Proposed triggers of five bypasses or ten minutes require measurement and are not accepted defaults. A canceled, invalid, dependency-blocked, or permanently unschedulable request does not hold capacity hostage. Queued work does not hold a partial transient allocation. There is no guaranteed bound on waiting, because an admitted environment may keep its resources.
+Scheduling is weighted dominant-resource fairness over charged reservations, as ADR-0014 defines it. Each project queue is strict FIFO. The scheduler does not pass a queue's own head. Bypass, aging, and preemption are deferred. Shares use the host admission pools, and project hard budgets are a separate filter. A waiting request that fits an empty pool but not the current charges is `WAITING_CAPACITY`. A request that cannot fit an empty pool is `UNSCHEDULABLE`. There is no bound on waiting, and the classical DRF bound is not claimed for indivisible long-lived environments. Queued work does not hold a partial transient allocation. A canceled waiting request holds no charge.
 
 Requests are classified `UNSCHEDULABLE`, `WAITING_CAPACITY`, `WAITING_DEPENDENCY`, `WAITING_PRESSURE`, admitted or provisioning, or canceled or failed, with structured reasons. Desired state and budget generation are revalidated while queued. Obsolete requests are canceled. One pending start is allowed per environment, with an idempotency key and a request fingerprint. Queue and API rates are finite. Cancellation, fencing, and recovery do not wait behind ordinary starts and do not require a fresh workload slot.
 
 Job admission is separate. A managed job on an already running environment inherits that runtime's budget. It requires a current runtime, verified enforcement, mounts, and network policy, a healthy control path, open admission, and no conflicting active managed job. Critical pressure can close new job admission without stopping background services.
 
-Host health uses fresh observations bound to generation and boot identity: effective limits, available memory, pressure stall information, out-of-memory counters, disk and inode floors, connection tracking, infrastructure usage, and route and policy health. Usage is a second gate, not a substitute for reservations. `NORMAL` allows ordinary admission. `CONSTRAINED` reduces provisioning concurrency and admits conservatively. `CRITICAL` blocks increases and preserves recovery. `UNKNOWN` blocks increases. Reopening waits for sustained recovery. Illustrative pressure thresholds in ADR-0008 are experiments, not universal values. High CPU utilization alone is not an emergency.
+Host health uses fresh observations bound to generation and boot identity: effective limits, available memory, pressure stall information, out-of-memory counters, disk and inode floors, connection tracking, infrastructure usage, and route and policy health. Usage is a second gate, not a substitute for reservations. `NORMAL` allows ordinary admission. `PRESSURED` pauses new environment starts. `CRITICAL` blocks new workload admission and keeps cancellation, cleanup, and recovery running. `UNKNOWN` fails closed for new environment starts. `OVERALLOCATED` remains the mark for a shrunk pool. Thresholds, the sample interval, and the recovery duration are required configuration with no compiled value. High CPU utilization alone is not an emergency.
 
 Reclamation order is backpressure, pausing optional maintenance, removing verified unused ephemeral and cache objects and expired output under the retention policy, asking the owner to stop environments, and then emergency audited containment when platform recovery itself is threatened. Ordinary eviction, preemption, and deletion of durable project storage, Git history, or backups are not used. Low CPU usage does not mean an environment is idle or disposable.
 
@@ -672,27 +671,29 @@ None of the Docker Attach, `userns-remap`, mount-isolation, sync, crash, backup,
 - An independent unprivileged IPv4 loopback TCP gateway, dynamic listener reservations, broker-verified routes, and coordinated draining before endpoint reuse.
 - Default-deny policy for managed paths, covering host input, output, and forward, plus the bridge, with Docker left in charge of its own NAT and filtering.
 - Hybrid cgroups v2: systemd-managed parent slices, Docker-managed runtime limits, mandatory finite CPU, memory, and PID ceilings, and separate bounded infrastructure pools.
-- Single-host transactional admission with full memory and PID reservations, bounded CPU-limit overcommit, project-aware FIFO, pressure gating, and backpressure.
+- Single-host transactional admission with full memory and PID reservations, a configured static CPU-limit factor, weighted dominant-resource fairness, and PSI pressure gating, as recorded in ADR-0014. The gates have not been run.
 - Go for orchestration and infrastructure programs, and Rust for `aic-launcher`. This is proposed in ADR-0009. M0 already used that selection.
 - Launcher protocol v1: the frame layout, `HELLO`, `LAUNCH`, `INSPECT`, `CANCEL`, shutdown, session epochs, and error codes. The M3 log read is recorded in ADR-0010 and is not yet in the proto file. This protocol is proposed in ADR-0010. ADR-0006 gates 1 through 9 passed on the lab VM; the record is `docs/qualification/m1-2026-11-27.md`. The two gate 5 windows that need the execution journal were not run.
 - Environment names unique within a project until verified deletion, immutable environment IDs, and recreation that keeps the ID and allocates a new runtime generation. Desired runtime configuration on the environment and an immutable snapshot on each generation, including an explicit image reference, resolved image ID, and CPU, memory, and PID limits. Recorded in ADR-0011. Not yet implemented.
+- The V1 sidecar is the control presence for one runtime generation. It holds that generation's certificate and a supervisor session whose epoch is separate from the launcher epoch. Job launch, cancel, inspect, and log read stay on the launcher. Start is complete when the workload is observed running. Sidecar exit leaves the workload running and does not restart the sidecar or stop the environment. Mutual TLS uses one host-issued certificate per generation. Recorded in ADR-0012. Implemented in this tree. The qualification run is `docs/qualification/m4-2026-12-02.md`.
+- M5 storage states, detach, revoke, mount targets, host layout, import, and anonymous Git clone, as recorded in ADR-0013. M5a keeps the job uid and gid while remap is `none`. M5b's remap user and project id range are recorded in that addendum. The qualification run is `docs/qualification/m5-2026-12-03.md`.
 
 **Open, and not part of a closed decision**
 
 - Log retention after the launcher process is gone, and retrieval from a stopped container. The live offset read is recorded in ADR-0010. Heartbeat timing and reconnect backoff for the launcher channel remain open.
 - Per-job cgroups and any guarantee that every descendant process can be canceled.
-- Sidecar and workload startup order, and the liveness policy after sidecar failure. The execution journal's location and intent-before-effect order are ADR-0011. Crash durability of that store is not a passed test.
+- The execution journal's location and intent-before-effect order are ADR-0011. Crash durability of that store is not a passed test. Sidecar startup order and the liveness policy after sidecar failure are recorded in ADR-0012.
 - Terminal session reconnect behavior.
 - Docker Engine, `userns-remap`, bind-mount, firewall-backend, cgroup, and Attach compatibility on the supported host. Failure of a critical gate reopens the affected mechanism. It does not silently drop the ownership, isolation, or admission invariants.
-- Whether the ADR-0008 hierarchy wording supersedes the runtime-managed cgroup sentences in ADR-0005 and ADR-0006. The stricter hierarchy is the direction documented here. Supersession is not approved.
+- The Go package that owns the systemd D-Bus client. ADR-0014 leaves the placement unresolved. `cmd/aicd` wires the client. The journal does not open D-Bus.
 - Whether ADR-0008's exposure and fencing steps are recorded as an approved addition to the ADR-0002 procedure. They are documented as a proposed refinement. The ADR-0002 procedure remains. Its three termination durations are daemon configuration. The exposure drain deadline remains unaccepted.
 - Backup archive format, encryption details, and recovery-time or recovery-point objectives.
 - A selective restore protocol that would replace an existing resource identity. Selective import currently assigns new IDs.
 - Multi-node worker failover, a second container runtime, and any claim of safe execution for deliberately hostile code.
-- Numerical defaults in ADR-0008, including subnet prefix length, port pool, drain deadline, CPU overcommit factor, scheduler aging triggers, and pressure thresholds.
+- Numerical defaults that ADR-0014 did not close: subnet prefix length, port pool, and the exposure drain deadline. M6 pool sizes, `memory.low`, `cpu.weight`, and PSI thresholds are required configuration with no compiled value. The first CPU overcommit experiment is 1.0. Bypass and aging are deferred, not open scheduler choices.
 - Stronger gateway identity than verified address grants when Docker reuses an address unexpectedly. If that guarantee is required and not demonstrated, the affected exposure is blocked or the contract is narrowed.
 - Which firewall backend passes qualification. iptables-nft plus platform nftables is the candidate. It is not a passed result.
-- Whether filesystem project quotas, optional I/O limits, swap allowances, and bandwidth shaping pass qualification.
+- Whether the XFS quotas in ADR-0014 pass VG-09. Optional I/O limits, a non-zero workload swap allowance, and bandwidth shaping stay unqualified.
 - The M2 lifecycle, journal, idempotency, fingerprint, and schema contract is ADR-0011. Its qualification run is not recorded.
 
 **Deferred**
@@ -721,3 +722,6 @@ None of the Docker Attach, `userns-remap`, mount-isolation, sync, crash, backup,
 - [ADR-0009](docs/adr/0009-implementation-languages.md) — Go for orchestration and Rust for `aic-launcher`. Proposed.
 - [ADR-0010](docs/adr/0010-launcher-protocol-v1.md) — launcher protocol v1. Proposed. The two gate 5 windows that need the execution journal were not run.
 - [ADR-0011](docs/adr/0011-lifecycle-journal-and-crash-recovery.md) — environment and job lifecycle, admission, crash recovery, the operation journal, idempotency, and database constraints. Accepted for the paths it records. No qualification run is recorded.
+- [ADR-0012](docs/adr/0012-sidecar-control-presence.md) — sidecar control presence, certificate issuance, and supervisor session epoch. Accepted for the M4 decisions it records.
+- [ADR-0013](docs/adr/0013-project-storage.md) — M5 storage states, mounts, import, clone, and the M5b user-namespace addendum. Accepted for the choices it records. The qualification run is `docs/qualification/m5-2026-12-03.md`.
+- [ADR-0014](docs/adr/0014-resource-enforcement-and-scheduling.md) — M6 resource enforcement, the capacity ledger, weighted dominant-resource fairness, PSI admission, and XFS project quotas. Accepted for the decisions it records. No qualification run is recorded.

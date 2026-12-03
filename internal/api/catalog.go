@@ -8,6 +8,7 @@ import (
 	apiv1 "github.com/vansh5632/aic/gen/go/api/v1"
 	"github.com/vansh5632/aic/internal/admission"
 	"github.com/vansh5632/aic/internal/journal"
+	"github.com/vansh5632/aic/internal/storage"
 	"github.com/vansh5632/aic/internal/store/sqlcgen"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -80,7 +81,11 @@ func (c *Catalog) CreateEnvironment(ctx context.Context, req *apiv1.CreateEnviro
 	if err != nil {
 		return nil, statusFrom(err)
 	}
-	return &apiv1.CreateEnvironmentResponse{Environment: environmentToProto(row)}, nil
+	msg, err := withSupervisor(ctx, c.Admission, row)
+	if err != nil {
+		return nil, statusFrom(err)
+	}
+	return &apiv1.CreateEnvironmentResponse{Environment: msg}, nil
 }
 
 func (c *Catalog) GetEnvironment(ctx context.Context, req *apiv1.GetEnvironmentRequest) (*apiv1.GetEnvironmentResponse, error) {
@@ -88,7 +93,11 @@ func (c *Catalog) GetEnvironment(ctx context.Context, req *apiv1.GetEnvironmentR
 	if err != nil {
 		return nil, statusFrom(err)
 	}
-	return &apiv1.GetEnvironmentResponse{Environment: environmentToProto(row)}, nil
+	msg, err := withSupervisor(ctx, c.Admission, row)
+	if err != nil {
+		return nil, statusFrom(err)
+	}
+	return &apiv1.GetEnvironmentResponse{Environment: msg}, nil
 }
 
 func (c *Catalog) ListEnvironments(ctx context.Context, req *apiv1.ListEnvironmentsRequest) (*apiv1.ListEnvironmentsResponse, error) {
@@ -98,7 +107,11 @@ func (c *Catalog) ListEnvironments(ctx context.Context, req *apiv1.ListEnvironme
 	}
 	out := &apiv1.ListEnvironmentsResponse{}
 	for _, row := range rows {
-		out.Environments = append(out.Environments, environmentToProto(row))
+		msg, err := withSupervisor(ctx, c.Admission, row)
+		if err != nil {
+			return nil, statusFrom(err)
+		}
+		out.Environments = append(out.Environments, msg)
 	}
 	return out, nil
 }
@@ -111,23 +124,50 @@ func projectToProto(row sqlcgen.Project) *apiv1.Project {
 	return &apiv1.Project{Id: row.ID, WorkspaceId: row.WorkspaceID, Name: row.Name, CreatedAt: row.CreatedAt}
 }
 
+func withSupervisor(ctx context.Context, svc *admission.Service, row sqlcgen.Environment) (*apiv1.Environment, error) {
+	msg := environmentToProto(row)
+	connected, epoch, err := svc.SupervisorStatus(ctx, row.ID)
+	if err != nil {
+		return nil, err
+	}
+	msg.SupervisorConnected = connected
+	msg.SupervisorEpoch = epoch
+	return msg, nil
+}
+
 func environmentToProto(row sqlcgen.Environment) *apiv1.Environment {
 	return &apiv1.Environment{
 		Id: row.ID, ProjectId: row.ProjectID, WorkspaceId: row.WorkspaceID, Name: row.Name,
 		DesiredState: row.DesiredState, DesiredRevision: row.DesiredRevision,
 		ObservedState: row.ObservedState, CreatedAt: row.CreatedAt,
+		DesiredImage: valueOrEmpty(row.DesiredImage), DesiredCpuMillis: valueOrZero(row.DesiredCpuMillis),
+		DesiredMemoryBytes: valueOrZero(row.DesiredMemoryBytes), DesiredPids: valueOrZero(row.DesiredPids),
 	}
+}
+
+func valueOrEmpty(v *string) string {
+	if v == nil {
+		return ""
+	}
+	return *v
+}
+
+func valueOrZero(v *int64) int64 {
+	if v == nil {
+		return 0
+	}
+	return *v
 }
 
 func statusFrom(err error) error {
 	switch {
 	case err == nil:
 		return nil
-	case errors.Is(err, admission.ErrNotFound):
+	case errors.Is(err, admission.ErrNotFound), errors.Is(err, storage.ErrNotFound):
 		return status.Error(codes.NotFound, err.Error())
-	case errors.Is(err, journal.ErrConflict):
+	case errors.Is(err, journal.ErrConflict), errors.Is(err, admission.ErrAlreadyExists):
 		return status.Error(codes.AlreadyExists, err.Error())
-	case errors.Is(err, admission.ErrRejected), errors.Is(err, journal.ErrStale):
+	case errors.Is(err, admission.ErrRejected), errors.Is(err, journal.ErrStale), errors.Is(err, storage.ErrRejected), errors.Is(err, journal.ErrFenced), errors.Is(err, storage.ErrIdentity):
 		return status.Error(codes.FailedPrecondition, err.Error())
 	default:
 		if errors.Is(err, sql.ErrNoRows) {

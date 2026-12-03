@@ -28,6 +28,8 @@ func newRoot() *cobra.Command {
 	}
 	root.PersistentFlags().StringVar(&socketPath, "socket", "/run/aic/aicd.sock", "Unix socket of the running aicd")
 	addCatalog(root, &socketPath)
+	addRuntime(root, &socketPath)
+	addStorage(root, &socketPath)
 	root.AddCommand(&cobra.Command{
 		Use:   "version",
 		Short: "Print the client version and the daemon version",

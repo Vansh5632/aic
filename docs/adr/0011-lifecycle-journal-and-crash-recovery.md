@@ -405,15 +405,19 @@ Migration `001_lifecycle.sql` stays the M2 schema. The rows below are constraint
 
 Environment names are unique within a project among rows that are not yet a verified deletion. Verified deletion is the existing finalization: desired `DELETED` and observed `ABSENT`. The environment ID stays on that tombstone and is not reused. A new environment may take the name only after that finalization, and it receives a new ID. Recreation keeps the environment ID and allocates a new runtime generation.
 
-The uniqueness constraint is a partial unique index on `(project_id, name)` whose predicate excludes rows with desired `DELETED` and observed `ABSENT`. Equality is the stored text. No case folding is selected. Before the migration creates that index, it looks for two rows the index would include with the same project and the same name. If it finds any, the migration fails and leaves the rows unchanged.
+The uniqueness constraint is a partial unique index on `(project_id, name)` whose predicate excludes rows with desired `DELETED` and observed `ABSENT`. Equality is the stored text, with no case folding. Before the migration creates that index, it looks for two rows the index would include with the same project and the same name. If it finds any, the migration fails and leaves the rows unchanged.
 
 Desired runtime configuration is stored on the environment: the requested image reference and explicit CPU, memory, and PID limits. A runtime is not created without all three limits and a locally available image. Each runtime generation stores one immutable snapshot of the image reference, the resolved image ID, and those three limits. A trigger rejects an update of a snapshot once it has been inserted. The resolved image ID is the observation of a local image inspect. The platform does not pull an image. A missing local image is a definitive failure of that create.
 
 The operation fingerprint for a request that admits or recreates a runtime covers the requested image reference and the three limits. The resolved image ID is not a caller input, so it is not part of that fingerprint. It is stored on the snapshot. `log_max_bytes` is required on the launch request and is part of that request's fingerprint. There is no default.
 
-Starting a stopped runtime keeps that generation and that snapshot, including when the environment's desired configuration has since changed. Recreation is the operation that allocates a new generation and writes a new snapshot from the desired configuration. The journal order is unchanged: image inspect and container create run outside the database transaction.
+Starting a stopped runtime keeps that generation and that snapshot, including when the environment's desired configuration has since changed. A desired-configuration write while a generation exists is stored and is not applied until recreate. Recreation keeps the environment ID, allocates a new generation, and writes a new snapshot from the desired configuration. The journal order is unchanged: image inspect and container create run outside the database transaction.
 
-A termination operation stores the three durations in force and the deadlines computed from them, in the same transaction as the termination intent. Restart resumes that record. The record is not a job state. Column types for the durations, the deadlines, and the resource quantities are not selected in this ADR.
+CPU, memory, and PID limits are positive integers: `cpu_millis`, `memory_bytes`, and `pids`. Docker receives `NanoCPUs = cpu_millis * 1000000`, `Memory`, and `PidsLimit`. The job command is a protobuf `launch_spec` on the job (argv, environment, working directory) plus `log_max_bytes`. Both are part of the submit fingerprint. The child uid and gid are required daemon flags, `--job-uid` and `--job-gid`, with no default. The lab passes `65534`.
+
+A termination operation stores the three durations in force, as integer milliseconds, and the deadlines computed from them, as UTC RFC3339 text, in the same transaction as the termination intent. The daemon flags are `--job-cancel-grace`, `--runtime-stop-grace`, and `--termination-verify`, parsed as Go durations, with no flag default. The lab scripts pass `10s`, `15s`, and `5s`. Restart resumes the stored record. A deadline that is already past on restart moves to the next escalation step. A backward clock step can only delay escalation. Expiry does not choose a terminal outcome. When the verification deadline passes without a verified outcome, the platform records a recovery finding, stays in the current non-terminal state, keeps admission closed, and inspects again after one verification duration. The termination record is not a job state.
+
+`ReadLog` is `ClientFrame` field 15. `ReadLogReply` is `LauncherFrame` field 17. A read returns at most `min(max_bytes, frame payload limit minus the reply envelope)`. The frame payload limit is the existing 1 MiB launcher bound. New `OperationRequest` fields continue from field 8.
 
 ### Conditional updates
 
@@ -437,16 +441,9 @@ The M3 acceptance checks are the "Check yourself" list in `docs/implementation-r
 
 ## What this ADR does not decide
 
-M3 owns physical runtime creation and inspection, job execution and termination, launch fencing at the process, and physical execution evidence. The three termination durations are the daemon configuration in ADR-0002. The lab values there are experimental. They are not platform defaults. M4 owns reverse gRPC session establishment, session authentication, physical session fencing, supervisor reconnection, and retrieval of historical execution evidence from the supervisor. Firewall backend choice, certificate setup, and backup format stay outside M2.
+M3 owns physical runtime creation and inspection, job execution and termination, launch fencing at the process, and physical execution evidence. The three termination durations are the daemon configuration in ADR-0002. The lab values there are experimental. They are not platform defaults. M4 owns reverse gRPC session establishment, session authentication, physical session fencing, and supervisor reconnection, as recorded in ADR-0012. The V1 sidecar keeps no execution journal, so supervisor execution records are not an applicable `LOST` source. Firewall backend choice and backup format stay outside M2. Certificate issuance for a runtime generation is ADR-0012.
 
-These implementation choices stay open. They do not add a state, a default duration, or a default resource limit:
-
-- The clock base of a stored deadline, and what a host reboot or a backward clock step does to it. A restart of `aicd` resumes the stored policy and the stored deadlines. That part is decided.
-- The configuration keys and the column representation of the three durations and of CPU, memory, and PID limits. Missing values are rejected. The lab durations are not a silent fill.
-- Protobuf field numbers for the log-read messages and for the configuration fields on `OperationRequest`. The fields are specified in ADR-0010 and in the M3 schema section above.
-- Whether a desired-configuration write is rejected while a generation exists, or stored and left unused until recreate. A start or stop of the current generation keeps that generation and its snapshot either way.
-- Where the job command is stored. This record does not add a command column. The launcher still requires `argv` on `Launch`.
-- What the loop does after the forced-termination verification deadline expires without a verified outcome, beyond staying in the current non-terminal state, keeping admission closed, and continuing inspection. Expiry does not add a terminal outcome.
+The M3 implementation choices that were open are recorded in the M3 records section: deadline clock, configuration flags and column types, protobuf field numbers, storing a desired-configuration change until recreate, the job command column, the post-deadline inspection loop, exact name equality, and the log-read cap. Missing durations and missing resource limits are still rejected. The lab durations are not a silent fill.
 
 ## Qualification
 
@@ -473,3 +470,7 @@ M2 is closed only when this specification is finalized, the implementation match
 **Benefits:** M3 and later milestones share one admission rule, one journal state machine, one idempotency scope, and one crash-recovery contract. A completion that races a cancel has a recorded winner. A second job, a blind relaunch, and a stale session have recorded refusals. The database, not only Go checks, holds the single slot, the idempotency key, the terminal outcome, and the session epoch.
 
 **Costs:** The pure lifecycle function, the journal, and the store each enforce part of the same contract. M2 still does not run a workload, so the external-effect adapters and their crash tests arrive later.
+
+## Later record
+
+ADR-0014 adds the runtime-allocation lifecycle, the storage-quota reservation lifecycle, admission-request classes, and the PSI states. Those states are not environment states and not job states. The allow-list in this ADR is unchanged. A job still takes no second allocation. Release of a runtime charge still waits for verified absence. A timeout still does not release a charge and still does not record a terminal job outcome. The operation journal in this ADR is the intent record for the systemd, Docker, and quota calls. ADR-0014 does not add a second journal.

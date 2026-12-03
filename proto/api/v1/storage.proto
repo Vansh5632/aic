@@ -1,0 +1,124 @@
+syntax = "proto3";
+
+package api.v1;
+
+option go_package = "github.com/vansh5632/aic/gen/go/api/v1;apiv1";
+
+service StorageService {
+  rpc CreateResource(CreateResourceRequest) returns (CreateResourceResponse);
+  rpc GetResource(GetResourceRequest) returns (GetResourceResponse);
+  rpc ListResources(ListResourcesRequest) returns (ListResourcesResponse);
+  rpc DeleteResource(DeleteResourceRequest) returns (DeleteResourceResponse);
+  rpc Bind(BindRequest) returns (BindResponse);
+  rpc Unbind(UnbindRequest) returns (UnbindResponse);
+  rpc ListBindings(ListBindingsRequest) returns (ListBindingsResponse);
+  rpc ChangeOwner(ChangeOwnerRequest) returns (ChangeOwnerResponse);
+}
+
+message StorageResource {
+  string id = 1;
+  string project_id = 2;
+  string kind = 3;
+  string state = 4;
+  int64 generation = 5;
+  int64 owner_uid = 6;
+  int64 owner_gid = 7;
+  string created_at = 8;
+}
+
+message StorageBinding {
+  string id = 1;
+  string project_id = 2;
+  string environment_id = 3;
+  string resource_id = 4;
+  string mount_target = 5;
+  string access_mode = 6;
+  string state = 7;
+  int64 generation = 8;
+  string created_at = 9;
+}
+
+message CreateResourceRequest {
+  string idempotency_key = 1;
+  string project_id = 2;
+  string kind = 3;
+  string import_path = 4;
+  string git_url = 5;
+}
+
+message CreateResourceResponse {
+  StorageResource resource = 1;
+}
+
+message GetResourceRequest {
+  string id = 1;
+}
+
+message GetResourceResponse {
+  StorageResource resource = 1;
+}
+
+message ListResourcesRequest {
+  string project_id = 1;
+}
+
+message ListResourcesResponse {
+  repeated StorageResource resources = 1;
+}
+
+message DeleteResourceRequest {
+  string idempotency_key = 1;
+  string project_id = 2;
+  string resource_id = 3;
+  int64 expected_generation = 4;
+  bool discard_local_history = 5;
+}
+
+message DeleteResourceResponse {
+  StorageResource resource = 1;
+}
+
+message BindRequest {
+  string idempotency_key = 1;
+  string project_id = 2;
+  string environment_id = 3;
+  string resource_id = 4;
+  string mount_target = 5;
+  string access_mode = 6;
+  int64 expected_resource_generation = 7;
+}
+
+message BindResponse {
+  StorageBinding binding = 1;
+}
+
+message UnbindRequest {
+  string idempotency_key = 1;
+  string project_id = 2;
+  string binding_id = 3;
+  int64 expected_binding_generation = 4;
+}
+
+message UnbindResponse {
+  StorageBinding binding = 1;
+}
+
+message ListBindingsRequest {
+  string project_id = 1;
+  string environment_id = 2;
+}
+
+message ListBindingsResponse {
+  repeated StorageBinding bindings = 1;
+}
+
+message ChangeOwnerRequest {
+  string idempotency_key = 1;
+  string project_id = 2;
+  string resource_id = 3;
+  int64 expected_generation = 4;
+}
+
+message ChangeOwnerResponse {
+  StorageResource resource = 1;
+}

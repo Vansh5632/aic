@@ -15,14 +15,18 @@ type Attempt struct {
 }
 
 type Environment struct {
-	ID              string
-	ProjectID       string
-	WorkspaceID     string
-	Name            string
-	DesiredState    string
-	DesiredRevision int64
-	ObservedState   string
-	CreatedAt       string
+	ID                 string
+	ProjectID          string
+	WorkspaceID        string
+	Name               string
+	DesiredState       string
+	DesiredRevision    int64
+	ObservedState      string
+	CreatedAt          string
+	DesiredImage       *string
+	DesiredCpuMillis   *int64
+	DesiredMemoryBytes *int64
+	DesiredPids        *int64
 }
 
 type Job struct {
@@ -36,6 +40,34 @@ type Job struct {
 	CreatedAt         string
 	StartedAt         *string
 	FinishedAt        *string
+	LaunchSpec        []byte
+	LogMaxBytes       *int64
+}
+
+type MountInstance struct {
+	RuntimeInstanceID string
+	BindingID         string
+	Generation        int64
+	Access            string
+	ObservedAt        string
+}
+
+type MountPlan struct {
+	RuntimeInstanceID string
+	Generation        int64
+	PlanHash          []byte
+	CreatedAt         string
+}
+
+type MountPlanEntry struct {
+	RuntimeInstanceID string
+	BindingID         string
+	ResourceID        string
+	Source            string
+	Destination       string
+	ReadOnly          int64
+	PayloadDev        int64
+	PayloadIno        int64
 }
 
 type Operation struct {
@@ -66,6 +98,8 @@ type Project struct {
 	WorkspaceID string
 	Name        string
 	CreatedAt   string
+	ProjectUid  *int64
+	ProjectGid  *int64
 }
 
 type RecoveryFinding struct {
@@ -78,18 +112,84 @@ type RecoveryFinding struct {
 	CreatedAt string
 }
 
+type RuntimeConfig struct {
+	RuntimeInstanceID string
+	ImageRef          string
+	ResolvedImageID   string
+	CpuMillis         int64
+	MemoryBytes       int64
+	Pids              int64
+}
+
 type RuntimeInstance struct {
-	ID            string
-	EnvironmentID string
-	ProjectID     string
-	Generation    int64
-	CreatedAt     string
+	ID                  string
+	EnvironmentID       string
+	ProjectID           string
+	Generation          int64
+	CreatedAt           string
+	ContainerID         *string
+	LauncherInstanceID  *string
+	SidecarContainerID  *string
+	SidecarCertSerial   *string
+	SidecarCertNotAfter *string
 }
 
 type Session struct {
 	RuntimeInstanceID string
 	Epoch             int64
 	UpdatedAt         string
+}
+
+type StorageBinding struct {
+	ID            string
+	ProjectID     string
+	EnvironmentID string
+	ResourceID    string
+	MountTarget   string
+	AccessMode    string
+	State         string
+	Generation    int64
+	CreatedAt     string
+}
+
+type StorageResource struct {
+	ID                  string
+	ProjectID           string
+	Kind                string
+	State               string
+	Generation          int64
+	BackendObjectID     string
+	OwnerUid            int64
+	OwnerGid            int64
+	IdentityDev         *int64
+	IdentityIno         *int64
+	PayloadDev          *int64
+	PayloadIno          *int64
+	DeletionOperationID *string
+	PurgedAt            *string
+	CreatedAt           string
+}
+
+type SupervisorSession struct {
+	RuntimeInstanceID    string
+	SessionID            string
+	Epoch                int64
+	SupervisorInstanceID string
+	Connected            int64
+	UpdatedAt            string
+}
+
+type Termination struct {
+	OperationID         string
+	JobID               string
+	Reason              string
+	JobCancelGraceMs    int64
+	RuntimeStopGraceMs  int64
+	TerminationVerifyMs int64
+	JobCancelDeadline   string
+	RuntimeStopDeadline string
+	VerifyDeadline      string
+	CreatedAt           string
 }
 
 type Workspace struct {

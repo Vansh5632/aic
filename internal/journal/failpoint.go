@@ -8,3 +8,8 @@ func hit(name string) error {
 	}
 	return nil
 }
+
+// Hit stops at a named boundary when AIC_FAILPOINT equals name.
+func Hit(name string) error {
+	return hit(name)
+}

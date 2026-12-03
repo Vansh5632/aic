@@ -462,3 +462,22 @@ func AdmissionAllowed(observed EnvState) bool {
 		return false
 	}
 }
+
+// SubmitAllowed reports whether a new job may be recorded.
+// A running workload with a generation certificate requires a connected
+// supervisor and a certificate that is still valid. Earlier observed
+// states keep the M3 rule and leave the job pending.
+func SubmitAllowed(observed EnvState, connected, certValid bool) bool {
+	if !AdmissionAllowed(observed) {
+		return false
+	}
+	if observed == EnvRunning && (!connected || !certValid) {
+		return false
+	}
+	return true
+}
+
+// LaunchAllowed reports whether a pending job may be sent to the launcher.
+func LaunchAllowed(connected, certValid bool) bool {
+	return connected && certValid
+}

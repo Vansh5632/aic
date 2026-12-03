@@ -9,6 +9,109 @@ import (
 	"context"
 )
 
+const countLiveAccess = `-- name: CountLiveAccess :one
+SELECT COUNT(*) FROM mount_instances mi
+JOIN mount_plan_entries e
+  ON e.runtime_instance_id = mi.runtime_instance_id AND e.binding_id = mi.binding_id
+WHERE e.resource_id = ? AND mi.access IN ('VERIFIED_RO', 'VERIFIED_RW', 'UNKNOWN')
+`
+
+func (q *Queries) CountLiveAccess(ctx context.Context, resourceID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countLiveAccess, resourceID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countLiveBindings = `-- name: CountLiveBindings :one
+SELECT COUNT(*) FROM storage_bindings
+WHERE resource_id = ? AND state IN ('ACTIVE', 'REVOKING')
+`
+
+func (q *Queries) CountLiveBindings(ctx context.Context, resourceID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countLiveBindings, resourceID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countLiveWriters = `-- name: CountLiveWriters :one
+SELECT COUNT(*) FROM mount_instances mi
+JOIN mount_plan_entries e
+  ON e.runtime_instance_id = mi.runtime_instance_id AND e.binding_id = mi.binding_id
+WHERE e.resource_id = ? AND mi.access IN ('VERIFIED_RW', 'UNKNOWN')
+  AND mi.runtime_instance_id != ?
+`
+
+type CountLiveWritersParams struct {
+	ResourceID        string
+	RuntimeInstanceID string
+}
+
+func (q *Queries) CountLiveWriters(ctx context.Context, arg CountLiveWritersParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countLiveWriters, arg.ResourceID, arg.RuntimeInstanceID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countUndetachedByBinding = `-- name: CountUndetachedByBinding :one
+SELECT COUNT(*) FROM mount_instances
+WHERE binding_id = ? AND access != 'DETACHED_VERIFIED'
+`
+
+func (q *Queries) CountUndetachedByBinding(ctx context.Context, bindingID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countUndetachedByBinding, bindingID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const detachMountInstances = `-- name: DetachMountInstances :exec
+UPDATE mount_instances
+SET access = 'DETACHED_VERIFIED', observed_at = ?
+WHERE runtime_instance_id = ? AND access != 'DETACHED_VERIFIED'
+`
+
+type DetachMountInstancesParams struct {
+	ObservedAt        string
+	RuntimeInstanceID string
+}
+
+func (q *Queries) DetachMountInstances(ctx context.Context, arg DetachMountInstancesParams) error {
+	_, err := q.db.ExecContext(ctx, detachMountInstances, arg.ObservedAt, arg.RuntimeInstanceID)
+	return err
+}
+
+const disconnectAllSupervisorSessions = `-- name: DisconnectAllSupervisorSessions :exec
+UPDATE supervisor_sessions SET connected = 0, updated_at = ? WHERE connected = 1
+`
+
+func (q *Queries) DisconnectAllSupervisorSessions(ctx context.Context, updatedAt string) error {
+	_, err := q.db.ExecContext(ctx, disconnectAllSupervisorSessions, updatedAt)
+	return err
+}
+
+const disconnectSupervisorSession = `-- name: DisconnectSupervisorSession :execrows
+UPDATE supervisor_sessions
+SET connected = 0, updated_at = ?
+WHERE runtime_instance_id = ? AND epoch = ? AND connected = 1
+`
+
+type DisconnectSupervisorSessionParams struct {
+	UpdatedAt         string
+	RuntimeInstanceID string
+	Epoch             int64
+}
+
+func (q *Queries) DisconnectSupervisorSession(ctx context.Context, arg DisconnectSupervisorSessionParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, disconnectSupervisorSession, arg.UpdatedAt, arg.RuntimeInstanceID, arg.Epoch)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const finishOperationAttempt = `-- name: FinishOperationAttempt :exec
 UPDATE operation_attempts
 SET finished_at = ?, outcome = ?
@@ -32,6 +135,33 @@ func (q *Queries) FinishOperationAttempt(ctx context.Context, arg FinishOperatio
 	return err
 }
 
+const getActiveJob = `-- name: GetActiveJob :one
+SELECT id, environment_id, project_id, status, termination_reason, exit_code, revision, created_at, started_at, finished_at,
+  launch_spec, log_max_bytes
+FROM jobs
+WHERE environment_id = ? AND status IN ('PENDING', 'STARTING', 'RUNNING', 'CANCELING')
+`
+
+func (q *Queries) GetActiveJob(ctx context.Context, environmentID string) (Job, error) {
+	row := q.db.QueryRowContext(ctx, getActiveJob, environmentID)
+	var i Job
+	err := row.Scan(
+		&i.ID,
+		&i.EnvironmentID,
+		&i.ProjectID,
+		&i.Status,
+		&i.TerminationReason,
+		&i.ExitCode,
+		&i.Revision,
+		&i.CreatedAt,
+		&i.StartedAt,
+		&i.FinishedAt,
+		&i.LaunchSpec,
+		&i.LogMaxBytes,
+	)
+	return i, err
+}
+
 const getAttempt = `-- name: GetAttempt :one
 SELECT id, job_id, environment_id, project_id, runtime_generation, process_observed, created_at
 FROM attempts WHERE id = ?
@@ -52,8 +182,29 @@ func (q *Queries) GetAttempt(ctx context.Context, id string) (Attempt, error) {
 	return i, err
 }
 
+const getAttemptByJob = `-- name: GetAttemptByJob :one
+SELECT id, job_id, environment_id, project_id, runtime_generation, process_observed, created_at
+FROM attempts WHERE job_id = ? ORDER BY created_at DESC LIMIT 1
+`
+
+func (q *Queries) GetAttemptByJob(ctx context.Context, jobID string) (Attempt, error) {
+	row := q.db.QueryRowContext(ctx, getAttemptByJob, jobID)
+	var i Attempt
+	err := row.Scan(
+		&i.ID,
+		&i.JobID,
+		&i.EnvironmentID,
+		&i.ProjectID,
+		&i.RuntimeGeneration,
+		&i.ProcessObserved,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const getEnvironment = `-- name: GetEnvironment :one
-SELECT id, project_id, workspace_id, name, desired_state, desired_revision, observed_state, created_at
+SELECT id, project_id, workspace_id, name, desired_state, desired_revision, observed_state, created_at,
+  desired_image, desired_cpu_millis, desired_memory_bytes, desired_pids
 FROM environments WHERE id = ?
 `
 
@@ -69,12 +220,50 @@ func (q *Queries) GetEnvironment(ctx context.Context, id string) (Environment, e
 		&i.DesiredRevision,
 		&i.ObservedState,
 		&i.CreatedAt,
+		&i.DesiredImage,
+		&i.DesiredCpuMillis,
+		&i.DesiredMemoryBytes,
+		&i.DesiredPids,
+	)
+	return i, err
+}
+
+const getEnvironmentByName = `-- name: GetEnvironmentByName :one
+SELECT id, project_id, workspace_id, name, desired_state, desired_revision, observed_state, created_at,
+  desired_image, desired_cpu_millis, desired_memory_bytes, desired_pids
+FROM environments
+WHERE project_id = ? AND name = ?
+  AND NOT (desired_state = 'DELETED' AND observed_state = 'ABSENT')
+`
+
+type GetEnvironmentByNameParams struct {
+	ProjectID string
+	Name      string
+}
+
+func (q *Queries) GetEnvironmentByName(ctx context.Context, arg GetEnvironmentByNameParams) (Environment, error) {
+	row := q.db.QueryRowContext(ctx, getEnvironmentByName, arg.ProjectID, arg.Name)
+	var i Environment
+	err := row.Scan(
+		&i.ID,
+		&i.ProjectID,
+		&i.WorkspaceID,
+		&i.Name,
+		&i.DesiredState,
+		&i.DesiredRevision,
+		&i.ObservedState,
+		&i.CreatedAt,
+		&i.DesiredImage,
+		&i.DesiredCpuMillis,
+		&i.DesiredMemoryBytes,
+		&i.DesiredPids,
 	)
 	return i, err
 }
 
 const getJob = `-- name: GetJob :one
-SELECT id, environment_id, project_id, status, termination_reason, exit_code, revision, created_at, started_at, finished_at
+SELECT id, environment_id, project_id, status, termination_reason, exit_code, revision, created_at, started_at, finished_at,
+  launch_spec, log_max_bytes
 FROM jobs WHERE id = ?
 `
 
@@ -92,6 +281,52 @@ func (q *Queries) GetJob(ctx context.Context, id string) (Job, error) {
 		&i.CreatedAt,
 		&i.StartedAt,
 		&i.FinishedAt,
+		&i.LaunchSpec,
+		&i.LogMaxBytes,
+	)
+	return i, err
+}
+
+const getLatestRuntime = `-- name: GetLatestRuntime :one
+SELECT id, environment_id, project_id, generation, created_at, container_id, launcher_instance_id,
+  sidecar_container_id, sidecar_cert_serial, sidecar_cert_not_after
+FROM runtime_instances
+WHERE environment_id = ?
+ORDER BY generation DESC
+LIMIT 1
+`
+
+func (q *Queries) GetLatestRuntime(ctx context.Context, environmentID string) (RuntimeInstance, error) {
+	row := q.db.QueryRowContext(ctx, getLatestRuntime, environmentID)
+	var i RuntimeInstance
+	err := row.Scan(
+		&i.ID,
+		&i.EnvironmentID,
+		&i.ProjectID,
+		&i.Generation,
+		&i.CreatedAt,
+		&i.ContainerID,
+		&i.LauncherInstanceID,
+		&i.SidecarContainerID,
+		&i.SidecarCertSerial,
+		&i.SidecarCertNotAfter,
+	)
+	return i, err
+}
+
+const getMountPlan = `-- name: GetMountPlan :one
+SELECT runtime_instance_id, generation, plan_hash, created_at
+FROM mount_plans WHERE runtime_instance_id = ?
+`
+
+func (q *Queries) GetMountPlan(ctx context.Context, runtimeInstanceID string) (MountPlan, error) {
+	row := q.db.QueryRowContext(ctx, getMountPlan, runtimeInstanceID)
+	var i MountPlan
+	err := row.Scan(
+		&i.RuntimeInstanceID,
+		&i.Generation,
+		&i.PlanHash,
+		&i.CreatedAt,
 	)
 	return i, err
 }
@@ -175,7 +410,7 @@ func (q *Queries) GetOperationByKey(ctx context.Context, arg GetOperationByKeyPa
 }
 
 const getProject = `-- name: GetProject :one
-SELECT id, workspace_id, name, created_at FROM projects WHERE id = ?
+SELECT id, workspace_id, name, created_at, project_uid, project_gid FROM projects WHERE id = ?
 `
 
 func (q *Queries) GetProject(ctx context.Context, id string) (Project, error) {
@@ -186,12 +421,50 @@ func (q *Queries) GetProject(ctx context.Context, id string) (Project, error) {
 		&i.WorkspaceID,
 		&i.Name,
 		&i.CreatedAt,
+		&i.ProjectUid,
+		&i.ProjectGid,
+	)
+	return i, err
+}
+
+const getProjectIdentity = `-- name: GetProjectIdentity :one
+SELECT project_uid, project_gid FROM projects WHERE id = ?
+`
+
+type GetProjectIdentityRow struct {
+	ProjectUid *int64
+	ProjectGid *int64
+}
+
+func (q *Queries) GetProjectIdentity(ctx context.Context, id string) (GetProjectIdentityRow, error) {
+	row := q.db.QueryRowContext(ctx, getProjectIdentity, id)
+	var i GetProjectIdentityRow
+	err := row.Scan(&i.ProjectUid, &i.ProjectGid)
+	return i, err
+}
+
+const getRuntimeConfig = `-- name: GetRuntimeConfig :one
+SELECT runtime_instance_id, image_ref, resolved_image_id, cpu_millis, memory_bytes, pids
+FROM runtime_configs WHERE runtime_instance_id = ?
+`
+
+func (q *Queries) GetRuntimeConfig(ctx context.Context, runtimeInstanceID string) (RuntimeConfig, error) {
+	row := q.db.QueryRowContext(ctx, getRuntimeConfig, runtimeInstanceID)
+	var i RuntimeConfig
+	err := row.Scan(
+		&i.RuntimeInstanceID,
+		&i.ImageRef,
+		&i.ResolvedImageID,
+		&i.CpuMillis,
+		&i.MemoryBytes,
+		&i.Pids,
 	)
 	return i, err
 }
 
 const getRuntimeInstance = `-- name: GetRuntimeInstance :one
-SELECT id, environment_id, project_id, generation, created_at
+SELECT id, environment_id, project_id, generation, created_at, container_id, launcher_instance_id,
+  sidecar_container_id, sidecar_cert_serial, sidecar_cert_not_after
 FROM runtime_instances WHERE id = ?
 `
 
@@ -204,6 +477,11 @@ func (q *Queries) GetRuntimeInstance(ctx context.Context, id string) (RuntimeIns
 		&i.ProjectID,
 		&i.Generation,
 		&i.CreatedAt,
+		&i.ContainerID,
+		&i.LauncherInstanceID,
+		&i.SidecarContainerID,
+		&i.SidecarCertSerial,
+		&i.SidecarCertNotAfter,
 	)
 	return i, err
 }
@@ -216,6 +494,124 @@ func (q *Queries) GetSession(ctx context.Context, runtimeInstanceID string) (Ses
 	row := q.db.QueryRowContext(ctx, getSession, runtimeInstanceID)
 	var i Session
 	err := row.Scan(&i.RuntimeInstanceID, &i.Epoch, &i.UpdatedAt)
+	return i, err
+}
+
+const getStorageBinding = `-- name: GetStorageBinding :one
+SELECT id, project_id, environment_id, resource_id, mount_target, access_mode, state, generation, created_at
+FROM storage_bindings WHERE id = ?
+`
+
+func (q *Queries) GetStorageBinding(ctx context.Context, id string) (StorageBinding, error) {
+	row := q.db.QueryRowContext(ctx, getStorageBinding, id)
+	var i StorageBinding
+	err := row.Scan(
+		&i.ID,
+		&i.ProjectID,
+		&i.EnvironmentID,
+		&i.ResourceID,
+		&i.MountTarget,
+		&i.AccessMode,
+		&i.State,
+		&i.Generation,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const getStorageResource = `-- name: GetStorageResource :one
+SELECT id, project_id, kind, state, generation, backend_object_id, owner_uid, owner_gid,
+  identity_dev, identity_ino, payload_dev, payload_ino, deletion_operation_id, purged_at, created_at
+FROM storage_resources WHERE id = ?
+`
+
+func (q *Queries) GetStorageResource(ctx context.Context, id string) (StorageResource, error) {
+	row := q.db.QueryRowContext(ctx, getStorageResource, id)
+	var i StorageResource
+	err := row.Scan(
+		&i.ID,
+		&i.ProjectID,
+		&i.Kind,
+		&i.State,
+		&i.Generation,
+		&i.BackendObjectID,
+		&i.OwnerUid,
+		&i.OwnerGid,
+		&i.IdentityDev,
+		&i.IdentityIno,
+		&i.PayloadDev,
+		&i.PayloadIno,
+		&i.DeletionOperationID,
+		&i.PurgedAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const getSupervisorSession = `-- name: GetSupervisorSession :one
+SELECT runtime_instance_id, session_id, epoch, supervisor_instance_id, connected, updated_at
+FROM supervisor_sessions WHERE runtime_instance_id = ?
+`
+
+func (q *Queries) GetSupervisorSession(ctx context.Context, runtimeInstanceID string) (SupervisorSession, error) {
+	row := q.db.QueryRowContext(ctx, getSupervisorSession, runtimeInstanceID)
+	var i SupervisorSession
+	err := row.Scan(
+		&i.RuntimeInstanceID,
+		&i.SessionID,
+		&i.Epoch,
+		&i.SupervisorInstanceID,
+		&i.Connected,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getTermination = `-- name: GetTermination :one
+SELECT operation_id, job_id, reason, job_cancel_grace_ms, runtime_stop_grace_ms, termination_verify_ms,
+  job_cancel_deadline, runtime_stop_deadline, verify_deadline, created_at
+FROM terminations WHERE operation_id = ?
+`
+
+func (q *Queries) GetTermination(ctx context.Context, operationID string) (Termination, error) {
+	row := q.db.QueryRowContext(ctx, getTermination, operationID)
+	var i Termination
+	err := row.Scan(
+		&i.OperationID,
+		&i.JobID,
+		&i.Reason,
+		&i.JobCancelGraceMs,
+		&i.RuntimeStopGraceMs,
+		&i.TerminationVerifyMs,
+		&i.JobCancelDeadline,
+		&i.RuntimeStopDeadline,
+		&i.VerifyDeadline,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const getTerminationByJob = `-- name: GetTerminationByJob :one
+SELECT operation_id, job_id, reason, job_cancel_grace_ms, runtime_stop_grace_ms, termination_verify_ms,
+  job_cancel_deadline, runtime_stop_deadline, verify_deadline, created_at
+FROM terminations WHERE job_id = ?
+`
+
+func (q *Queries) GetTerminationByJob(ctx context.Context, jobID string) (Termination, error) {
+	row := q.db.QueryRowContext(ctx, getTerminationByJob, jobID)
+	var i Termination
+	err := row.Scan(
+		&i.OperationID,
+		&i.JobID,
+		&i.Reason,
+		&i.JobCancelGraceMs,
+		&i.RuntimeStopGraceMs,
+		&i.TerminationVerifyMs,
+		&i.JobCancelDeadline,
+		&i.RuntimeStopDeadline,
+		&i.VerifyDeadline,
+		&i.CreatedAt,
+	)
 	return i, err
 }
 
@@ -316,6 +712,59 @@ func (q *Queries) InsertJob(ctx context.Context, arg InsertJobParams) error {
 		arg.ExitCode,
 		arg.Revision,
 		arg.CreatedAt,
+	)
+	return err
+}
+
+const insertMountPlan = `-- name: InsertMountPlan :exec
+INSERT INTO mount_plans (runtime_instance_id, generation, plan_hash, created_at)
+VALUES (?, ?, ?, ?)
+`
+
+type InsertMountPlanParams struct {
+	RuntimeInstanceID string
+	Generation        int64
+	PlanHash          []byte
+	CreatedAt         string
+}
+
+func (q *Queries) InsertMountPlan(ctx context.Context, arg InsertMountPlanParams) error {
+	_, err := q.db.ExecContext(ctx, insertMountPlan,
+		arg.RuntimeInstanceID,
+		arg.Generation,
+		arg.PlanHash,
+		arg.CreatedAt,
+	)
+	return err
+}
+
+const insertMountPlanEntry = `-- name: InsertMountPlanEntry :exec
+INSERT INTO mount_plan_entries (
+  runtime_instance_id, binding_id, resource_id, source, destination, read_only, payload_dev, payload_ino
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+`
+
+type InsertMountPlanEntryParams struct {
+	RuntimeInstanceID string
+	BindingID         string
+	ResourceID        string
+	Source            string
+	Destination       string
+	ReadOnly          int64
+	PayloadDev        int64
+	PayloadIno        int64
+}
+
+func (q *Queries) InsertMountPlanEntry(ctx context.Context, arg InsertMountPlanEntryParams) error {
+	_, err := q.db.ExecContext(ctx, insertMountPlanEntry,
+		arg.RuntimeInstanceID,
+		arg.BindingID,
+		arg.ResourceID,
+		arg.Source,
+		arg.Destination,
+		arg.ReadOnly,
+		arg.PayloadDev,
+		arg.PayloadIno,
 	)
 	return err
 }
@@ -428,6 +877,33 @@ func (q *Queries) InsertRecoveryFinding(ctx context.Context, arg InsertRecoveryF
 	return err
 }
 
+const insertRuntimeConfig = `-- name: InsertRuntimeConfig :exec
+INSERT INTO runtime_configs (
+  runtime_instance_id, image_ref, resolved_image_id, cpu_millis, memory_bytes, pids
+) VALUES (?, ?, ?, ?, ?, ?)
+`
+
+type InsertRuntimeConfigParams struct {
+	RuntimeInstanceID string
+	ImageRef          string
+	ResolvedImageID   string
+	CpuMillis         int64
+	MemoryBytes       int64
+	Pids              int64
+}
+
+func (q *Queries) InsertRuntimeConfig(ctx context.Context, arg InsertRuntimeConfigParams) error {
+	_, err := q.db.ExecContext(ctx, insertRuntimeConfig,
+		arg.RuntimeInstanceID,
+		arg.ImageRef,
+		arg.ResolvedImageID,
+		arg.CpuMillis,
+		arg.MemoryBytes,
+		arg.Pids,
+	)
+	return err
+}
+
 const insertRuntimeInstance = `-- name: InsertRuntimeInstance :exec
 INSERT INTO runtime_instances (id, environment_id, project_id, generation, created_at)
 VALUES (?, ?, ?, ?, ?)
@@ -467,6 +943,135 @@ func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) er
 	return err
 }
 
+const insertStorageBinding = `-- name: InsertStorageBinding :exec
+INSERT INTO storage_bindings (
+  id, project_id, environment_id, resource_id, mount_target, access_mode, state, generation, created_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+`
+
+type InsertStorageBindingParams struct {
+	ID            string
+	ProjectID     string
+	EnvironmentID string
+	ResourceID    string
+	MountTarget   string
+	AccessMode    string
+	State         string
+	Generation    int64
+	CreatedAt     string
+}
+
+func (q *Queries) InsertStorageBinding(ctx context.Context, arg InsertStorageBindingParams) error {
+	_, err := q.db.ExecContext(ctx, insertStorageBinding,
+		arg.ID,
+		arg.ProjectID,
+		arg.EnvironmentID,
+		arg.ResourceID,
+		arg.MountTarget,
+		arg.AccessMode,
+		arg.State,
+		arg.Generation,
+		arg.CreatedAt,
+	)
+	return err
+}
+
+const insertStorageResource = `-- name: InsertStorageResource :exec
+INSERT INTO storage_resources (
+  id, project_id, kind, state, generation, backend_object_id, owner_uid, owner_gid, created_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+`
+
+type InsertStorageResourceParams struct {
+	ID              string
+	ProjectID       string
+	Kind            string
+	State           string
+	Generation      int64
+	BackendObjectID string
+	OwnerUid        int64
+	OwnerGid        int64
+	CreatedAt       string
+}
+
+func (q *Queries) InsertStorageResource(ctx context.Context, arg InsertStorageResourceParams) error {
+	_, err := q.db.ExecContext(ctx, insertStorageResource,
+		arg.ID,
+		arg.ProjectID,
+		arg.Kind,
+		arg.State,
+		arg.Generation,
+		arg.BackendObjectID,
+		arg.OwnerUid,
+		arg.OwnerGid,
+		arg.CreatedAt,
+	)
+	return err
+}
+
+const insertSupervisorSession = `-- name: InsertSupervisorSession :exec
+INSERT INTO supervisor_sessions (
+  runtime_instance_id, session_id, epoch, supervisor_instance_id, connected, updated_at
+) VALUES (?, ?, ?, ?, ?, ?)
+`
+
+type InsertSupervisorSessionParams struct {
+	RuntimeInstanceID    string
+	SessionID            string
+	Epoch                int64
+	SupervisorInstanceID string
+	Connected            int64
+	UpdatedAt            string
+}
+
+func (q *Queries) InsertSupervisorSession(ctx context.Context, arg InsertSupervisorSessionParams) error {
+	_, err := q.db.ExecContext(ctx, insertSupervisorSession,
+		arg.RuntimeInstanceID,
+		arg.SessionID,
+		arg.Epoch,
+		arg.SupervisorInstanceID,
+		arg.Connected,
+		arg.UpdatedAt,
+	)
+	return err
+}
+
+const insertTermination = `-- name: InsertTermination :exec
+INSERT INTO terminations (
+  operation_id, job_id, reason, job_cancel_grace_ms, runtime_stop_grace_ms, termination_verify_ms,
+  job_cancel_deadline, runtime_stop_deadline, verify_deadline, created_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+`
+
+type InsertTerminationParams struct {
+	OperationID         string
+	JobID               string
+	Reason              string
+	JobCancelGraceMs    int64
+	RuntimeStopGraceMs  int64
+	TerminationVerifyMs int64
+	JobCancelDeadline   string
+	RuntimeStopDeadline string
+	VerifyDeadline      string
+	CreatedAt           string
+}
+
+func (q *Queries) InsertTermination(ctx context.Context, arg InsertTerminationParams) error {
+	_, err := q.db.ExecContext(ctx, insertTermination,
+		arg.OperationID,
+		arg.JobID,
+		arg.Reason,
+		arg.JobCancelGraceMs,
+		arg.RuntimeStopGraceMs,
+		arg.TerminationVerifyMs,
+		arg.JobCancelDeadline,
+		arg.RuntimeStopDeadline,
+		arg.VerifyDeadline,
+		arg.CreatedAt,
+	)
+	return err
+}
+
 const insertWorkspace = `-- name: InsertWorkspace :exec
 INSERT INTO workspaces (id, name, created_at) VALUES (?, ?, ?)
 `
@@ -482,8 +1087,91 @@ func (q *Queries) InsertWorkspace(ctx context.Context, arg InsertWorkspaceParams
 	return err
 }
 
+const listActiveBindingsByEnvironment = `-- name: ListActiveBindingsByEnvironment :many
+SELECT id, project_id, environment_id, resource_id, mount_target, access_mode, state, generation, created_at
+FROM storage_bindings
+WHERE environment_id = ? AND state = 'ACTIVE'
+ORDER BY mount_target, id
+`
+
+func (q *Queries) ListActiveBindingsByEnvironment(ctx context.Context, environmentID string) ([]StorageBinding, error) {
+	rows, err := q.db.QueryContext(ctx, listActiveBindingsByEnvironment, environmentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []StorageBinding
+	for rows.Next() {
+		var i StorageBinding
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProjectID,
+			&i.EnvironmentID,
+			&i.ResourceID,
+			&i.MountTarget,
+			&i.AccessMode,
+			&i.State,
+			&i.Generation,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listEnvironments = `-- name: ListEnvironments :many
+SELECT id, project_id, workspace_id, name, desired_state, desired_revision, observed_state, created_at,
+  desired_image, desired_cpu_millis, desired_memory_bytes, desired_pids
+FROM environments ORDER BY created_at, id
+`
+
+func (q *Queries) ListEnvironments(ctx context.Context) ([]Environment, error) {
+	rows, err := q.db.QueryContext(ctx, listEnvironments)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Environment
+	for rows.Next() {
+		var i Environment
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProjectID,
+			&i.WorkspaceID,
+			&i.Name,
+			&i.DesiredState,
+			&i.DesiredRevision,
+			&i.ObservedState,
+			&i.CreatedAt,
+			&i.DesiredImage,
+			&i.DesiredCpuMillis,
+			&i.DesiredMemoryBytes,
+			&i.DesiredPids,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listEnvironmentsByProject = `-- name: ListEnvironmentsByProject :many
-SELECT id, project_id, workspace_id, name, desired_state, desired_revision, observed_state, created_at
+SELECT id, project_id, workspace_id, name, desired_state, desired_revision, observed_state, created_at,
+  desired_image, desired_cpu_millis, desired_memory_bytes, desired_pids
 FROM environments WHERE project_id = ? ORDER BY created_at, id
 `
 
@@ -505,6 +1193,132 @@ func (q *Queries) ListEnvironmentsByProject(ctx context.Context, projectID strin
 			&i.DesiredRevision,
 			&i.ObservedState,
 			&i.CreatedAt,
+			&i.DesiredImage,
+			&i.DesiredCpuMillis,
+			&i.DesiredMemoryBytes,
+			&i.DesiredPids,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMountInstancesByRuntime = `-- name: ListMountInstancesByRuntime :many
+SELECT runtime_instance_id, binding_id, generation, access, observed_at
+FROM mount_instances WHERE runtime_instance_id = ? ORDER BY binding_id
+`
+
+func (q *Queries) ListMountInstancesByRuntime(ctx context.Context, runtimeInstanceID string) ([]MountInstance, error) {
+	rows, err := q.db.QueryContext(ctx, listMountInstancesByRuntime, runtimeInstanceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []MountInstance
+	for rows.Next() {
+		var i MountInstance
+		if err := rows.Scan(
+			&i.RuntimeInstanceID,
+			&i.BindingID,
+			&i.Generation,
+			&i.Access,
+			&i.ObservedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMountObservationsByEnvironment = `-- name: ListMountObservationsByEnvironment :many
+SELECT mi.binding_id, b.resource_id, b.mount_target, mi.access, mi.generation
+FROM mount_instances mi
+JOIN storage_bindings b ON b.id = mi.binding_id
+JOIN runtime_instances r ON r.id = mi.runtime_instance_id
+WHERE r.environment_id = ? AND r.id = ?
+ORDER BY b.mount_target, mi.binding_id
+`
+
+type ListMountObservationsByEnvironmentParams struct {
+	EnvironmentID string
+	ID            string
+}
+
+type ListMountObservationsByEnvironmentRow struct {
+	BindingID   string
+	ResourceID  string
+	MountTarget string
+	Access      string
+	Generation  int64
+}
+
+func (q *Queries) ListMountObservationsByEnvironment(ctx context.Context, arg ListMountObservationsByEnvironmentParams) ([]ListMountObservationsByEnvironmentRow, error) {
+	rows, err := q.db.QueryContext(ctx, listMountObservationsByEnvironment, arg.EnvironmentID, arg.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListMountObservationsByEnvironmentRow
+	for rows.Next() {
+		var i ListMountObservationsByEnvironmentRow
+		if err := rows.Scan(
+			&i.BindingID,
+			&i.ResourceID,
+			&i.MountTarget,
+			&i.Access,
+			&i.Generation,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMountPlanEntries = `-- name: ListMountPlanEntries :many
+SELECT runtime_instance_id, binding_id, resource_id, source, destination, read_only, payload_dev, payload_ino
+FROM mount_plan_entries WHERE runtime_instance_id = ? ORDER BY destination, binding_id
+`
+
+func (q *Queries) ListMountPlanEntries(ctx context.Context, runtimeInstanceID string) ([]MountPlanEntry, error) {
+	rows, err := q.db.QueryContext(ctx, listMountPlanEntries, runtimeInstanceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []MountPlanEntry
+	for rows.Next() {
+		var i MountPlanEntry
+		if err := rows.Scan(
+			&i.RuntimeInstanceID,
+			&i.BindingID,
+			&i.ResourceID,
+			&i.Source,
+			&i.Destination,
+			&i.ReadOnly,
+			&i.PayloadDev,
+			&i.PayloadIno,
 		); err != nil {
 			return nil, err
 		}
@@ -560,7 +1374,7 @@ func (q *Queries) ListOperationsByState(ctx context.Context, state string) ([]Op
 }
 
 const listProjectsByWorkspace = `-- name: ListProjectsByWorkspace :many
-SELECT id, workspace_id, name, created_at FROM projects
+SELECT id, workspace_id, name, created_at, project_uid, project_gid FROM projects
 WHERE workspace_id = ? ORDER BY created_at, id
 `
 
@@ -578,6 +1392,8 @@ func (q *Queries) ListProjectsByWorkspace(ctx context.Context, workspaceID strin
 			&i.WorkspaceID,
 			&i.Name,
 			&i.CreatedAt,
+			&i.ProjectUid,
+			&i.ProjectGid,
 		); err != nil {
 			return nil, err
 		}
@@ -613,6 +1429,170 @@ func (q *Queries) ListRecoveryFindingsByAttempt(ctx context.Context, attemptID s
 			&i.Source,
 			&i.Finding,
 			&i.Exhausted,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRevokingBindings = `-- name: ListRevokingBindings :many
+SELECT id, project_id, environment_id, resource_id, mount_target, access_mode, state, generation, created_at
+FROM storage_bindings WHERE state = 'REVOKING' ORDER BY created_at, id
+`
+
+func (q *Queries) ListRevokingBindings(ctx context.Context) ([]StorageBinding, error) {
+	rows, err := q.db.QueryContext(ctx, listRevokingBindings)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []StorageBinding
+	for rows.Next() {
+		var i StorageBinding
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProjectID,
+			&i.EnvironmentID,
+			&i.ResourceID,
+			&i.MountTarget,
+			&i.AccessMode,
+			&i.State,
+			&i.Generation,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listStorageBindingsByEnvironment = `-- name: ListStorageBindingsByEnvironment :many
+SELECT id, project_id, environment_id, resource_id, mount_target, access_mode, state, generation, created_at
+FROM storage_bindings WHERE environment_id = ? AND project_id = ? ORDER BY created_at, id
+`
+
+type ListStorageBindingsByEnvironmentParams struct {
+	EnvironmentID string
+	ProjectID     string
+}
+
+func (q *Queries) ListStorageBindingsByEnvironment(ctx context.Context, arg ListStorageBindingsByEnvironmentParams) ([]StorageBinding, error) {
+	rows, err := q.db.QueryContext(ctx, listStorageBindingsByEnvironment, arg.EnvironmentID, arg.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []StorageBinding
+	for rows.Next() {
+		var i StorageBinding
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProjectID,
+			&i.EnvironmentID,
+			&i.ResourceID,
+			&i.MountTarget,
+			&i.AccessMode,
+			&i.State,
+			&i.Generation,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listStorageBindingsByResource = `-- name: ListStorageBindingsByResource :many
+SELECT id, project_id, environment_id, resource_id, mount_target, access_mode, state, generation, created_at
+FROM storage_bindings WHERE resource_id = ? ORDER BY created_at, id
+`
+
+func (q *Queries) ListStorageBindingsByResource(ctx context.Context, resourceID string) ([]StorageBinding, error) {
+	rows, err := q.db.QueryContext(ctx, listStorageBindingsByResource, resourceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []StorageBinding
+	for rows.Next() {
+		var i StorageBinding
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProjectID,
+			&i.EnvironmentID,
+			&i.ResourceID,
+			&i.MountTarget,
+			&i.AccessMode,
+			&i.State,
+			&i.Generation,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listStorageResourcesByProject = `-- name: ListStorageResourcesByProject :many
+SELECT id, project_id, kind, state, generation, backend_object_id, owner_uid, owner_gid,
+  identity_dev, identity_ino, payload_dev, payload_ino, deletion_operation_id, purged_at, created_at
+FROM storage_resources WHERE project_id = ? ORDER BY created_at, id
+`
+
+func (q *Queries) ListStorageResourcesByProject(ctx context.Context, projectID string) ([]StorageResource, error) {
+	rows, err := q.db.QueryContext(ctx, listStorageResourcesByProject, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []StorageResource
+	for rows.Next() {
+		var i StorageResource
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProjectID,
+			&i.Kind,
+			&i.State,
+			&i.Generation,
+			&i.BackendObjectID,
+			&i.OwnerUid,
+			&i.OwnerGid,
+			&i.IdentityDev,
+			&i.IdentityIno,
+			&i.PayloadDev,
+			&i.PayloadIno,
+			&i.DeletionOperationID,
+			&i.PurgedAt,
 			&i.CreatedAt,
 		); err != nil {
 			return nil, err
@@ -664,6 +1644,88 @@ func (q *Queries) MarkAttemptProcessObserved(ctx context.Context, id string) err
 	return err
 }
 
+const markStorageResourceDeleting = `-- name: MarkStorageResourceDeleting :execrows
+UPDATE storage_resources
+SET state = 'DELETE_REQUESTED', generation = generation + 1, deletion_operation_id = ?
+WHERE id = ? AND state = 'READY' AND generation = ?
+`
+
+type MarkStorageResourceDeletingParams struct {
+	DeletionOperationID *string
+	ID                  string
+	Generation          int64
+}
+
+func (q *Queries) MarkStorageResourceDeleting(ctx context.Context, arg MarkStorageResourceDeletingParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, markStorageResourceDeleting, arg.DeletionOperationID, arg.ID, arg.Generation)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const markStorageResourcePurged = `-- name: MarkStorageResourcePurged :execrows
+UPDATE storage_resources
+SET state = 'PURGED', generation = generation + 1, purged_at = ?
+WHERE id = ? AND state = 'QUARANTINED' AND generation = ?
+`
+
+type MarkStorageResourcePurgedParams struct {
+	PurgedAt   *string
+	ID         string
+	Generation int64
+}
+
+func (q *Queries) MarkStorageResourcePurged(ctx context.Context, arg MarkStorageResourcePurgedParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, markStorageResourcePurged, arg.PurgedAt, arg.ID, arg.Generation)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const markStorageResourceReady = `-- name: MarkStorageResourceReady :execrows
+UPDATE storage_resources
+SET state = 'READY', generation = generation + 1,
+  identity_dev = ?, identity_ino = ?, payload_dev = ?, payload_ino = ?
+WHERE id = ? AND state = 'PROVISIONING' AND generation = ?
+`
+
+type MarkStorageResourceReadyParams struct {
+	IdentityDev *int64
+	IdentityIno *int64
+	PayloadDev  *int64
+	PayloadIno  *int64
+	ID          string
+	Generation  int64
+}
+
+func (q *Queries) MarkStorageResourceReady(ctx context.Context, arg MarkStorageResourceReadyParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, markStorageResourceReady,
+		arg.IdentityDev,
+		arg.IdentityIno,
+		arg.PayloadDev,
+		arg.PayloadIno,
+		arg.ID,
+		arg.Generation,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const maxProjectUID = `-- name: MaxProjectUID :one
+SELECT COALESCE(MAX(project_uid), 0) FROM projects
+`
+
+func (q *Queries) MaxProjectUID(ctx context.Context) (interface{}, error) {
+	row := q.db.QueryRowContext(ctx, maxProjectUID)
+	var coalesce interface{}
+	err := row.Scan(&coalesce)
+	return coalesce, err
+}
+
 const maxRuntimeGeneration = `-- name: MaxRuntimeGeneration :one
 SELECT COALESCE(MAX(generation), 0) FROM runtime_instances WHERE environment_id = ?
 `
@@ -684,6 +1746,174 @@ func (q *Queries) NextOperationAttemptNumber(ctx context.Context, operationID st
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const replaceSupervisorSession = `-- name: ReplaceSupervisorSession :execrows
+UPDATE supervisor_sessions
+SET session_id = ?, epoch = ?, supervisor_instance_id = ?, connected = 1, updated_at = ?
+WHERE runtime_instance_id = ? AND epoch < ?
+`
+
+type ReplaceSupervisorSessionParams struct {
+	SessionID            string
+	Epoch                int64
+	SupervisorInstanceID string
+	UpdatedAt            string
+	RuntimeInstanceID    string
+	Epoch_2              int64
+}
+
+func (q *Queries) ReplaceSupervisorSession(ctx context.Context, arg ReplaceSupervisorSessionParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, replaceSupervisorSession,
+		arg.SessionID,
+		arg.Epoch,
+		arg.SupervisorInstanceID,
+		arg.UpdatedAt,
+		arg.RuntimeInstanceID,
+		arg.Epoch_2,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const setJobLaunch = `-- name: SetJobLaunch :exec
+UPDATE jobs SET launch_spec = ?, log_max_bytes = ? WHERE id = ?
+`
+
+type SetJobLaunchParams struct {
+	LaunchSpec  []byte
+	LogMaxBytes *int64
+	ID          string
+}
+
+func (q *Queries) SetJobLaunch(ctx context.Context, arg SetJobLaunchParams) error {
+	_, err := q.db.ExecContext(ctx, setJobLaunch, arg.LaunchSpec, arg.LogMaxBytes, arg.ID)
+	return err
+}
+
+const setProjectIdentity = `-- name: SetProjectIdentity :execrows
+UPDATE projects SET project_uid = ?, project_gid = ? WHERE id = ? AND project_uid IS NULL
+`
+
+type SetProjectIdentityParams struct {
+	ProjectUid *int64
+	ProjectGid *int64
+	ID         string
+}
+
+func (q *Queries) SetProjectIdentity(ctx context.Context, arg SetProjectIdentityParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setProjectIdentity, arg.ProjectUid, arg.ProjectGid, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const setRuntimeObservation = `-- name: SetRuntimeObservation :exec
+UPDATE runtime_instances
+SET container_id = ?, launcher_instance_id = ?
+WHERE id = ?
+`
+
+type SetRuntimeObservationParams struct {
+	ContainerID        *string
+	LauncherInstanceID *string
+	ID                 string
+}
+
+func (q *Queries) SetRuntimeObservation(ctx context.Context, arg SetRuntimeObservationParams) error {
+	_, err := q.db.ExecContext(ctx, setRuntimeObservation, arg.ContainerID, arg.LauncherInstanceID, arg.ID)
+	return err
+}
+
+const setSidecarCertificate = `-- name: SetSidecarCertificate :exec
+UPDATE runtime_instances
+SET sidecar_cert_serial = ?, sidecar_cert_not_after = ?
+WHERE id = ?
+`
+
+type SetSidecarCertificateParams struct {
+	SidecarCertSerial   *string
+	SidecarCertNotAfter *string
+	ID                  string
+}
+
+func (q *Queries) SetSidecarCertificate(ctx context.Context, arg SetSidecarCertificateParams) error {
+	_, err := q.db.ExecContext(ctx, setSidecarCertificate, arg.SidecarCertSerial, arg.SidecarCertNotAfter, arg.ID)
+	return err
+}
+
+const setSidecarContainer = `-- name: SetSidecarContainer :exec
+UPDATE runtime_instances SET sidecar_container_id = ? WHERE id = ?
+`
+
+type SetSidecarContainerParams struct {
+	SidecarContainerID *string
+	ID                 string
+}
+
+func (q *Queries) SetSidecarContainer(ctx context.Context, arg SetSidecarContainerParams) error {
+	_, err := q.db.ExecContext(ctx, setSidecarContainer, arg.SidecarContainerID, arg.ID)
+	return err
+}
+
+const setStorageResourceOwner = `-- name: SetStorageResourceOwner :execrows
+UPDATE storage_resources
+SET owner_uid = ?, owner_gid = ?, generation = generation + 1
+WHERE id = ? AND state = 'READY' AND generation = ?
+`
+
+type SetStorageResourceOwnerParams struct {
+	OwnerUid   int64
+	OwnerGid   int64
+	ID         string
+	Generation int64
+}
+
+func (q *Queries) SetStorageResourceOwner(ctx context.Context, arg SetStorageResourceOwnerParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setStorageResourceOwner,
+		arg.OwnerUid,
+		arg.OwnerGid,
+		arg.ID,
+		arg.Generation,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const updateEnvironmentConfig = `-- name: UpdateEnvironmentConfig :execrows
+UPDATE environments
+SET desired_image = ?, desired_cpu_millis = ?, desired_memory_bytes = ?, desired_pids = ?,
+  desired_revision = desired_revision + 1
+WHERE id = ? AND desired_revision = ? AND desired_state != 'DELETED'
+`
+
+type UpdateEnvironmentConfigParams struct {
+	DesiredImage       *string
+	DesiredCpuMillis   *int64
+	DesiredMemoryBytes *int64
+	DesiredPids        *int64
+	ID                 string
+	DesiredRevision    int64
+}
+
+func (q *Queries) UpdateEnvironmentConfig(ctx context.Context, arg UpdateEnvironmentConfigParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, updateEnvironmentConfig,
+		arg.DesiredImage,
+		arg.DesiredCpuMillis,
+		arg.DesiredMemoryBytes,
+		arg.DesiredPids,
+		arg.ID,
+		arg.DesiredRevision,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const updateEnvironmentDesired = `-- name: UpdateEnvironmentDesired :execrows
@@ -727,7 +1957,12 @@ func (q *Queries) UpdateEnvironmentObserved(ctx context.Context, arg UpdateEnvir
 
 const updateJobStatus = `-- name: UpdateJobStatus :execrows
 UPDATE jobs
-SET status = ?, termination_reason = ?, exit_code = ?, revision = revision + 1, started_at = ?, finished_at = ?
+SET status = ?,
+    termination_reason = COALESCE(?, termination_reason),
+    exit_code = COALESCE(?, exit_code),
+    revision = revision + 1,
+    started_at = COALESCE(?, started_at),
+    finished_at = COALESCE(?, finished_at)
 WHERE id = ? AND revision = ?
 `
 
@@ -793,4 +2028,83 @@ func (q *Queries) UpdateSessionEpoch(ctx context.Context, arg UpdateSessionEpoch
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const updateStorageBindingState = `-- name: UpdateStorageBindingState :execrows
+UPDATE storage_bindings
+SET state = ?, generation = generation + 1
+WHERE id = ? AND state = ? AND generation = ?
+`
+
+type UpdateStorageBindingStateParams struct {
+	State      string
+	ID         string
+	State_2    string
+	Generation int64
+}
+
+func (q *Queries) UpdateStorageBindingState(ctx context.Context, arg UpdateStorageBindingStateParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, updateStorageBindingState,
+		arg.State,
+		arg.ID,
+		arg.State_2,
+		arg.Generation,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const updateStorageResourceState = `-- name: UpdateStorageResourceState :execrows
+UPDATE storage_resources
+SET state = ?, generation = generation + 1
+WHERE id = ? AND state = ? AND generation = ?
+`
+
+type UpdateStorageResourceStateParams struct {
+	State      string
+	ID         string
+	State_2    string
+	Generation int64
+}
+
+func (q *Queries) UpdateStorageResourceState(ctx context.Context, arg UpdateStorageResourceStateParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, updateStorageResourceState,
+		arg.State,
+		arg.ID,
+		arg.State_2,
+		arg.Generation,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const upsertMountInstance = `-- name: UpsertMountInstance :exec
+INSERT INTO mount_instances (runtime_instance_id, binding_id, generation, access, observed_at)
+VALUES (?, ?, ?, ?, ?)
+ON CONFLICT(runtime_instance_id, binding_id) DO UPDATE
+SET access = excluded.access, observed_at = excluded.observed_at, generation = excluded.generation
+WHERE mount_instances.access != 'DETACHED_VERIFIED'
+`
+
+type UpsertMountInstanceParams struct {
+	RuntimeInstanceID string
+	BindingID         string
+	Generation        int64
+	Access            string
+	ObservedAt        string
+}
+
+func (q *Queries) UpsertMountInstance(ctx context.Context, arg UpsertMountInstanceParams) error {
+	_, err := q.db.ExecContext(ctx, upsertMountInstance,
+		arg.RuntimeInstanceID,
+		arg.BindingID,
+		arg.Generation,
+		arg.Access,
+		arg.ObservedAt,
+	)
+	return err
 }

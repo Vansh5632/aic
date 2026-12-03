@@ -15,6 +15,15 @@ import (
 	"github.com/vansh5632/aic/internal/store/sqlcgen"
 )
 
+// DuplicateNamesError is returned when migration 002 would index two live names.
+type DuplicateNamesError struct {
+	Pairs []string
+}
+
+func (e *DuplicateNamesError) Error() string {
+	return "duplicate environment names: " + strings.Join(e.Pairs, ", ")
+}
+
 const driverName = "sqlite3_aic"
 
 func init() {
@@ -135,6 +144,24 @@ func (db *DB) WithTx(ctx context.Context, fn func(*sqlcgen.Queries) error) error
 	return tx.Commit()
 }
 
+// WithImmediateTx runs fn inside BEGIN IMMEDIATE so writers serialize before the body reads.
+func (db *DB) WithImmediateTx(ctx context.Context, fn func(*sqlcgen.Queries) error) error {
+	conn, err := db.SQL.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		return err
+	}
+	if err := fn(sqlcgen.New(conn)); err != nil {
+		_, _ = conn.ExecContext(ctx, "ROLLBACK")
+		return err
+	}
+	_, err = conn.ExecContext(ctx, "COMMIT")
+	return err
+}
+
 func (db *DB) migrate(ctx context.Context, dir string) error {
 	if _, err := db.SQL.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
 		version TEXT PRIMARY KEY,
@@ -161,6 +188,9 @@ func (db *DB) migrate(ctx context.Context, dir string) error {
 		if present > 0 {
 			continue
 		}
+		if err := db.precheck(ctx, name); err != nil {
+			return err
+		}
 		body, err := os.ReadFile(filepath.Join(dir, name))
 		if err != nil {
 			return err
@@ -168,6 +198,37 @@ func (db *DB) migrate(ctx context.Context, dir string) error {
 		if err := db.applyMigration(ctx, name, string(body)); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func (db *DB) precheck(ctx context.Context, name string) error {
+	if name != "002_m3.sql" {
+		return nil
+	}
+	rows, err := db.SQL.QueryContext(ctx, `
+		SELECT project_id, name FROM environments
+		WHERE NOT (desired_state = 'DELETED' AND observed_state = 'ABSENT')
+		GROUP BY project_id, name
+		HAVING COUNT(*) > 1
+		ORDER BY project_id, name`)
+	if err != nil {
+		return fmt.Errorf("name precheck: %w", err)
+	}
+	defer rows.Close()
+	var pairs []string
+	for rows.Next() {
+		var projectID, envName string
+		if err := rows.Scan(&projectID, &envName); err != nil {
+			return err
+		}
+		pairs = append(pairs, projectID+"/"+envName)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(pairs) > 0 {
+		return &DuplicateNamesError{Pairs: pairs}
 	}
 	return nil
 }

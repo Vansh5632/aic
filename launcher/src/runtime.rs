@@ -16,7 +16,7 @@ use crate::proto::client_frame::Body as ClientBody;
 use crate::proto::launcher_frame::Body as LauncherBody;
 use crate::proto::{
     AttemptEvent, AttemptObservation, AttemptPhase, CancelReply, ClientFrame, Error, ErrorCode,
-    HelloReply, InspectReply, LaunchReply, LauncherFrame, ShutdownReply,
+    HelloReply, InspectReply, LaunchReply, LauncherFrame, ReadLogReply, ShutdownReply,
 };
 use crate::reap::{self, Reaped};
 use crate::session::{self, HelloOutcome, Session};
@@ -193,6 +193,10 @@ impl Runtime {
         }
         if pid_ready {
             self.on_children()?;
+        } else {
+            // The leader may already have been reaped. The log pipe can
+            // reach EOF on a later wake, and that wake has no pidfd event.
+            self.finish_if_ready()?;
         }
         if stdin_ready || self.stdin_eof {
             self.read_stdin(scratch)?;
@@ -264,6 +268,9 @@ impl Runtime {
                 self.on_cancel(&request_id, cancel.attempt_id, cancel.grace_ms)
             }
             ClientBody::Shutdown(_) => self.on_shutdown(&request_id),
+            ClientBody::ReadLog(read) => {
+                self.on_read_log(&request_id, read.attempt_id, read.offset, read.max_bytes)
+            }
         }
     }
 
@@ -441,6 +448,47 @@ impl Runtime {
         self.on_children().ok();
     }
 
+    fn on_read_log(&mut self, request_id: &str, attempt_id: String, offset: u64, max_bytes: u64) {
+        self.refresh_active();
+        let Some(obs) = self.slot.remember(&attempt_id).cloned() else {
+            self.send_error(
+                request_id,
+                ErrorCode::UnknownAttempt as i32,
+                "attempt is not known to this launcher",
+            );
+            return;
+        };
+        let pipe_eof = match &self.active {
+            Some(active) if active.obs.attempt_id == attempt_id => active.log_read.is_none(),
+            _ => true,
+        };
+        let path = Path::new(LOG_DIR).join(format!("{attempt_id}.log"));
+        match crate::log::read_file(
+            &path,
+            offset,
+            max_bytes,
+            obs.log_bytes_written,
+            obs.log_bytes_dropped,
+            slot::phase_is_terminal(obs.phase),
+            pipe_eof,
+        ) {
+            Ok(window) => self.send(
+                LauncherBody::ReadLogReply(ReadLogReply {
+                    data: window.data,
+                    next_offset: window.next_offset,
+                    complete: window.complete,
+                    truncated: window.truncated,
+                }),
+                request_id,
+            ),
+            Err(_) => self.send_error(
+                request_id,
+                ErrorCode::InvalidRequest as i32,
+                "log read failed",
+            ),
+        }
+    }
+
     fn on_shutdown(&mut self, request_id: &str) {
         self.slot.admission_open = false;
         self.exit_when_clear = true;
@@ -543,7 +591,11 @@ impl Runtime {
         let wait_for_escapes = self.wait_for_escapes;
         let ready = self.active.as_ref().is_some_and(|active| {
             let hold = wait_for_escapes && !active.obs.escaped_pids.is_empty();
-            !active.leader_alive && active.obs.group_empty && !hold
+            // The pipe can still hold bytes after the leader is reaped.
+            // Retiring the attempt first drops those bytes and tells a
+            // reader the log is complete.
+            let log_open = active.log_read.is_some();
+            !active.leader_alive && active.obs.group_empty && !hold && !log_open
         });
         if !ready {
             return Ok(());

@@ -87,7 +87,7 @@ Reconnection to container stdio is **supported by Docker at the attach API level
 
 ## Resource and cancellation policy
 
-- Docker/container runtime manages environment-level CPU, memory, and PID limits via host cgroups.
+- Docker/container runtime manages the environment container scope's CPU, memory, and PID limits via host cgroups. ADR-0014 supersedes this sentence as a description of the whole hierarchy: systemd owns the parent slices, and the broker verifies the kernel result. The sentence remains true for the Docker-owned scope.
 - Per-job cgroups are **not** a V1 dependency; evaluate broker-controlled per-job cgroup containment separately if process-group behavior proves insufficient.
 - For cancellation, validate the attempt identity, send `SIGTERM` to the tracked process group, wait through the configured grace period, then escalate to `SIGKILL` if required. The duration is the daemon configuration recorded in ADR-0002. Delivery of the signal is not the observation that the attempt has ended.
 - Observe process exit and evidence of tracked scope cleanup before declaring `CANCELED`.
@@ -141,7 +141,9 @@ If any **security, reconnection, or correctness** gate cannot be satisfied, **re
 
 ## Later record
 
-ADR-0008 refines resource enforcement and admission. It does not change the launcher or the Docker Attach decision, and it does not pass the verification gates in this ADR. Docker still applies the runtime cgroup. Parent workload and control slices are systemd-managed, and admission reserves the full memory and PID limits before create. The resource sentence in this ADR remains true for the runtime scope and is incomplete as a description of that hierarchy. The conflict is reported for review. No supersession is approved. Per-job cgroups remain outside V1. When the PID budget is full, cancellation uses the existing launcher channel or external Docker-managed termination, not a new process inside the exhausted workload. The rule against a launcher management listener still forbids a workload TCP or filesystem control API. The host exposure gateway is a separate unprivileged process and is not that API. If an Attach security or correctness gate fails, this ADR is still the record to reopen.
+ADR-0008 refines resource enforcement and admission. It does not change the launcher or the Docker Attach decision, and it does not pass the verification gates in this ADR. Per-job cgroups remain outside V1. The rule against a launcher management listener still forbids a workload TCP or filesystem control API. The host exposure gateway is a separate unprivileged process and is not that API. If an Attach security or correctness gate fails, this ADR is still the record to reopen.
+
+ADR-0014 supersedes the hierarchy conflict that the previous paragraph left unresolved. systemd owns the parent slices. Docker owns the container scope under an authorized `CgroupParent`. The broker reads the kernel files before job admission. Full memory and PID limits are reserved before create. When the launcher `Cancel` cannot finish, including when the PID budget is full, the broker stops that generation's workload container with the Docker stop API. That fallback does not use `docker exec`, does not use `cgroup.kill`, and does not move `Cancel` onto the sidecar stream. A successful launcher cancel leaves the container and its reservation in place.
 
 ## References
 

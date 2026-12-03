@@ -305,3 +305,24 @@ func TestAdmissionObserved(t *testing.T) {
 		t.Fatal("ERROR and UNKNOWN must reject admission")
 	}
 }
+
+func TestADR0012SubmitAndLaunchGates(t *testing.T) {
+	if !SubmitAllowed(EnvStopped, false, false) || !SubmitAllowed(EnvAbsent, false, false) || !SubmitAllowed(EnvCreating, false, false) || !SubmitAllowed(EnvStarting, false, false) {
+		t.Fatal("a job submitted before the workload is running stays pending")
+	}
+	if SubmitAllowed(EnvRunning, false, true) || SubmitAllowed(EnvRunning, true, false) || SubmitAllowed(EnvRunning, false, false) {
+		t.Fatal("a running workload requires a connected supervisor and a valid certificate")
+	}
+	if !SubmitAllowed(EnvRunning, true, true) {
+		t.Fatal("a connected supervisor with a valid certificate accepts a submit")
+	}
+	if SubmitAllowed(EnvError, true, true) || SubmitAllowed(EnvUnknown, true, true) {
+		t.Fatal("ERROR and UNKNOWN still reject admission")
+	}
+	if LaunchAllowed(false, true) || LaunchAllowed(true, false) || LaunchAllowed(false, false) {
+		t.Fatal("launch waits for both a connection and a valid certificate")
+	}
+	if !LaunchAllowed(true, true) {
+		t.Fatal("launch proceeds when the supervisor is connected and the certificate is valid")
+	}
+}

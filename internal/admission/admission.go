@@ -37,11 +37,24 @@ var ErrRejected = errors.New("rejected")
 // ErrNotFound is a missing record.
 var ErrNotFound = errors.New("not found")
 
+// ErrAlreadyExists is a live environment name that the project already uses.
+var ErrAlreadyExists = errors.New("already exists")
+
+// ProjectIdentities allocates a container user and group when remap is enabled.
+type ProjectIdentities struct {
+	Remap   bool
+	UIDBase uint32
+	GIDBase uint32
+	Count   uint32
+}
+
 // Service commits catalog and job records.
 type Service struct {
-	DB    *store.DB
-	Now   func() time.Time
-	NewID func() string
+	DB         *store.DB
+	Now        func() time.Time
+	NewID      func() string
+	Durations  Durations
+	Identities *ProjectIdentities
 }
 
 // New returns a service with random IDs and the current time.
@@ -126,12 +139,20 @@ func (s *Service) CreateEnvironment(ctx context.Context, key, projectID, name st
 
 // SubmitJob reserves the single slot. A stopped environment moves to desired RUNNING
 // in the same transaction. The job stays PENDING.
-func (s *Service) SubmitJob(ctx context.Context, key, environmentID string) (sqlcgen.Job, error) {
+func (s *Service) SubmitJob(ctx context.Context, key, environmentID string, spec *apiv1.LaunchSpec, logMaxBytes int64) (sqlcgen.Job, error) {
 	if key == "" || environmentID == "" {
 		return sqlcgen.Job{}, fmt.Errorf("job fields are required: %w", ErrRejected)
 	}
+	if spec != nil || logMaxBytes != 0 {
+		if spec == nil || len(spec.GetArgv()) == 0 || logMaxBytes <= 0 {
+			return sqlcgen.Job{}, fmt.Errorf("launch spec and log_max_bytes are required: %w", ErrRejected)
+		}
+	}
 	id := s.NewID()
-	req := &apiv1.OperationRequest{OperationType: opSubmitJob, EnvironmentId: environmentID}
+	req := &apiv1.OperationRequest{
+		OperationType: opSubmitJob, EnvironmentId: environmentID,
+		LaunchSpec: spec, LogMaxBytes: logMaxBytes,
+	}
 	fp, payload, err := encode(req)
 	if err != nil {
 		return sqlcgen.Job{}, err
@@ -164,6 +185,9 @@ func (s *Service) SubmitJob(ctx context.Context, key, environmentID string) (sql
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
+		if err := s.supervisorAllowsSubmit(ctx, q, env); err != nil {
+			return err
+		}
 		if env.DesiredState == "STOPPED" {
 			rows, err := q.UpdateEnvironmentDesired(ctx, sqlcgen.UpdateEnvironmentDesiredParams{
 				DesiredState: "RUNNING", ID: env.ID, DesiredRevision: env.DesiredRevision,
@@ -184,6 +208,17 @@ func (s *Service) SubmitJob(ctx context.Context, key, environmentID string) (sql
 				return fmt.Errorf("reserve job slot: %w", ErrRejected)
 			}
 			return fmt.Errorf("reserve job slot: %w", err)
+		}
+		if spec != nil {
+			blob, err := proto.Marshal(spec)
+			if err != nil {
+				return err
+			}
+			if err := q.SetJobLaunch(ctx, sqlcgen.SetJobLaunchParams{
+				LaunchSpec: blob, LogMaxBytes: &logMaxBytes, ID: id,
+			}); err != nil {
+				return err
+			}
 		}
 		if err := q.InsertOperation(ctx, sqlcgen.InsertOperationParams{
 			ID: s.NewID(), ScopeType: scopeProject, ScopeID: env.ProjectID, IdempotencyKey: key,
@@ -218,8 +253,13 @@ func (s *Service) AuthorizeLaunch(ctx context.Context, jobID, attemptID string) 
 			return fmt.Errorf("launch from %s: %w", job.Status, ErrRejected)
 		}
 		now := s.Now().UTC().Format(time.RFC3339Nano)
+		started := job.StartedAt
+		if started == nil {
+			started = &now
+		}
 		rows, err := q.UpdateJobStatus(ctx, sqlcgen.UpdateJobStatusParams{
-			Status: decision.Next, ID: job.ID, Revision: job.Revision,
+			Status: decision.Next, TerminationReason: job.TerminationReason, ExitCode: job.ExitCode,
+			StartedAt: started, FinishedAt: job.FinishedAt, ID: job.ID, Revision: job.Revision,
 		})
 		if err != nil {
 			return err
@@ -437,7 +477,23 @@ func (s *Service) authorizeAndRun(ctx context.Context, op sqlcgen.Operation) (sq
 	if err != nil {
 		return sqlcgen.Operation{}, err
 	}
-	return journal.Run(ctx, s.tx(), op, metadataEffect{s}, 1, now)
+	next, err := journal.Run(ctx, s.tx(), op, metadataEffect{s}, 1, now)
+	if errors.Is(err, ErrAlreadyExists) {
+		if _, observeErr := journal.Observe(ctx, s.tx(), op, lifecycle.OpDefinitiveFail, 1, now, "name conflict"); observeErr != nil {
+			return sqlcgen.Operation{}, observeErr
+		}
+		return sqlcgen.Operation{}, ErrAlreadyExists
+	}
+	return next, err
+}
+
+func nameTaken(err error) bool {
+	var sqliteErr sqlite3.Error
+	if !errors.As(err, &sqliteErr) {
+		return false
+	}
+	return sqliteErr.ExtendedCode == sqlite3.ErrConstraintUnique &&
+		strings.Contains(sqliteErr.Error(), "environments")
 }
 
 type metadataEffect struct{ s *Service }
@@ -452,12 +508,22 @@ func (e metadataEffect) Do(ctx context.Context, op sqlcgen.Operation) error {
 	case opCreateWorkspace:
 		return e.s.DB.Queries().InsertWorkspace(ctx, sqlcgen.InsertWorkspaceParams{ID: op.TargetID, Name: req.GetName(), CreatedAt: now})
 	case opCreateProject:
-		return e.s.DB.Queries().InsertProject(ctx, sqlcgen.InsertProjectParams{ID: op.TargetID, WorkspaceID: req.GetWorkspaceId(), Name: req.GetName(), CreatedAt: now})
+		err := e.s.DB.Queries().InsertProject(ctx, sqlcgen.InsertProjectParams{ID: op.TargetID, WorkspaceID: req.GetWorkspaceId(), Name: req.GetName(), CreatedAt: now})
+		if err != nil {
+			if _, getErr := e.s.DB.Queries().GetProject(ctx, op.TargetID); getErr != nil {
+				return err
+			}
+		}
+		return e.s.assignIdentity(ctx, op.TargetID)
 	case opCreateEnvironment:
-		return e.s.DB.Queries().InsertEnvironment(ctx, sqlcgen.InsertEnvironmentParams{
+		err := e.s.DB.Queries().InsertEnvironment(ctx, sqlcgen.InsertEnvironmentParams{
 			ID: op.TargetID, ProjectID: req.GetProjectId(), WorkspaceID: req.GetWorkspaceId(), Name: req.GetName(),
 			DesiredState: "STOPPED", DesiredRevision: 1, ObservedState: "ABSENT", CreatedAt: now,
 		})
+		if nameTaken(err) {
+			return fmt.Errorf("environment name %s: %w", req.GetName(), ErrAlreadyExists)
+		}
+		return err
 	default:
 		return fmt.Errorf("unknown operation %s", op.OperationType)
 	}
@@ -473,7 +539,15 @@ func (s *Service) Inspect(ctx context.Context, op sqlcgen.Operation) (journal.In
 	case opCreateWorkspace:
 		_, err = s.DB.Queries().GetWorkspace(ctx, op.TargetID)
 	case opCreateProject:
-		_, err = s.DB.Queries().GetProject(ctx, op.TargetID)
+		row, getErr := s.DB.Queries().GetProject(ctx, op.TargetID)
+		if getErr != nil {
+			err = getErr
+			break
+		}
+		if s.Identities != nil && s.Identities.Remap && row.ProjectUid == nil {
+			return journal.Inspection{SafeToRepeat: true}, nil
+		}
+		return journal.Inspection{EffectDone: true}, nil
 	case opCreateEnvironment:
 		_, err = s.DB.Queries().GetEnvironment(ctx, op.TargetID)
 	default:
@@ -510,6 +584,45 @@ func bytesEqual(a, b []byte) bool {
 		}
 	}
 	return true
+}
+
+func (s *Service) assignIdentity(ctx context.Context, projectID string) error {
+	if s.Identities == nil || !s.Identities.Remap {
+		return nil
+	}
+	if s.Identities.Count == 0 {
+		return fmt.Errorf("project identity count is required: %w", ErrRejected)
+	}
+	return s.DB.WithImmediateTx(ctx, func(q *sqlcgen.Queries) error {
+		row, err := q.GetProjectIdentity(ctx, projectID)
+		if err != nil {
+			return err
+		}
+		if row.ProjectUid != nil {
+			return nil
+		}
+		raw, err := q.MaxProjectUID(ctx)
+		if err != nil {
+			return err
+		}
+		next := int64(s.Identities.UIDBase)
+		if max := asInt(raw); max+1 > next {
+			next = max + 1
+		}
+		limit := int64(s.Identities.UIDBase) + int64(s.Identities.Count)
+		if next < int64(s.Identities.UIDBase) || next >= limit {
+			return fmt.Errorf("project identity exhausted: %w", ErrRejected)
+		}
+		gid := int64(s.Identities.GIDBase) + (next - int64(s.Identities.UIDBase))
+		rows, err := q.SetProjectIdentity(ctx, sqlcgen.SetProjectIdentityParams{ProjectUid: &next, ProjectGid: &gid, ID: projectID})
+		if err != nil {
+			return err
+		}
+		if rows != 1 {
+			return ErrRejected
+		}
+		return nil
+	})
 }
 
 func asInt(raw any) int64 {

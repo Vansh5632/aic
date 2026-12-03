@@ -178,6 +178,15 @@ func envCmd(socketPath *string) *cobra.Command {
 				})
 			},
 		},
+		envConfigCmd(socketPath, &projectID),
+		envActionCmd(socketPath, &projectID, "start"),
+		envActionCmd(socketPath, &projectID, "stop"),
+		envRecreateCmd(socketPath, &projectID),
+		envActionCmd(socketPath, &projectID, "delete"),
+		envStatusCmd(socketPath, &projectID),
+		envBindCmd(socketPath, &projectID),
+		envUnbindCmd(socketPath, &projectID),
+		envBindingsCmd(socketPath, &projectID),
 	)
 	cmd.PersistentFlags().StringVar(&projectID, "project", "", "Project id")
 	cmd.PersistentFlags().String("idempotency-key", "", "Idempotency key for create")
