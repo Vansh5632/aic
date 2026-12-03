@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"strconv"
+	"strings"
 	"syscall"
 
 	"github.com/moby/moby/api/types/container"
@@ -80,6 +81,10 @@ func (c *Client) CreateSidecar(ctx context.Context, spec SidecarSpec) (string, e
 	if err != nil {
 		return "", err
 	}
+	remap, err := c.daemonRemapsUsers(ctx)
+	if err != nil {
+		return "", err
+	}
 	created, err := c.cli.ContainerCreate(ctx, client.ContainerCreateOptions{
 		Name: spec.Name,
 		Config: &container.Config{
@@ -96,7 +101,7 @@ func (c *Client) CreateSidecar(ctx context.Context, spec SidecarSpec) (string, e
 			},
 			Labels: sidecarLabels(spec),
 		},
-		HostConfig: sidecarHostConfig(spec),
+		HostConfig: sidecarHostConfig(spec, remap),
 	})
 	if err != nil {
 		return "", err
@@ -104,9 +109,9 @@ func (c *Client) CreateSidecar(ctx context.Context, spec SidecarSpec) (string, e
 	return created.ID, nil
 }
 
-func sidecarHostConfig(spec SidecarSpec) *container.HostConfig {
+func sidecarHostConfig(spec SidecarSpec, hostUserNS bool) *container.HostConfig {
 	pids := spec.Pids
-	return &container.HostConfig{
+	cfg := &container.HostConfig{
 		Binds: []string{
 			spec.BinaryPath + ":/aic-sidecar:ro",
 			spec.CertDir + ":/run/aic-sidecar:ro",
@@ -123,6 +128,26 @@ func sidecarHostConfig(spec SidecarSpec) *container.HostConfig {
 			PidsLimit: &pids,
 		},
 	}
+	// A remapped sidecar uid is not the host uid that owns the mode 0600 key.
+	// The host user namespace keeps the process uid equal to that owner.
+	// The workload container stays in the daemon's user namespace.
+	if hostUserNS {
+		cfg.UsernsMode = "host"
+	}
+	return cfg
+}
+
+func (c *Client) daemonRemapsUsers(ctx context.Context) (bool, error) {
+	info, err := c.cli.Info(ctx, client.InfoOptions{})
+	if err != nil {
+		return false, err
+	}
+	for _, opt := range info.Info.SecurityOptions {
+		if strings.Contains(opt, "userns") {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // sidecarUser is the certificate directory owner. The sidecar drops every

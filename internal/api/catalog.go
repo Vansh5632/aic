@@ -8,6 +8,7 @@ import (
 	apiv1 "github.com/vansh5632/aic/gen/go/api/v1"
 	"github.com/vansh5632/aic/internal/admission"
 	"github.com/vansh5632/aic/internal/journal"
+	"github.com/vansh5632/aic/internal/storage"
 	"github.com/vansh5632/aic/internal/store/sqlcgen"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -162,11 +163,11 @@ func statusFrom(err error) error {
 	switch {
 	case err == nil:
 		return nil
-	case errors.Is(err, admission.ErrNotFound):
+	case errors.Is(err, admission.ErrNotFound), errors.Is(err, storage.ErrNotFound):
 		return status.Error(codes.NotFound, err.Error())
 	case errors.Is(err, journal.ErrConflict), errors.Is(err, admission.ErrAlreadyExists):
 		return status.Error(codes.AlreadyExists, err.Error())
-	case errors.Is(err, admission.ErrRejected), errors.Is(err, journal.ErrStale):
+	case errors.Is(err, admission.ErrRejected), errors.Is(err, journal.ErrStale), errors.Is(err, storage.ErrRejected), errors.Is(err, journal.ErrFenced), errors.Is(err, storage.ErrIdentity):
 		return status.Error(codes.FailedPrecondition, err.Error())
 	default:
 		if errors.Is(err, sql.ErrNoRows) {

@@ -2,12 +2,25 @@ package broker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 
+	cerrdefs "github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/client"
 )
+
+// ErrNotFound is returned when Docker has no container with the given id.
+var ErrNotFound = errors.New("container not found")
+
+// MountSpec is one host bind published into the runtime.
+type MountSpec struct {
+	Source   string
+	Target   string
+	ReadOnly bool
+}
 
 const (
 	LabelEnvironment = "aic.environment_id"
@@ -37,6 +50,7 @@ type RuntimeSpec struct {
 	CPUMillis     int64
 	MemoryBytes   int64
 	Pids          int64
+	Mounts        []MountSpec
 }
 
 // Found is one container matched by identity labels.
@@ -66,6 +80,7 @@ func runtimeHostConfig(spec RuntimeSpec) *container.HostConfig {
 	pids := spec.Pids
 	return &container.HostConfig{
 		Binds:         []string{spec.LauncherPath + ":/aic-launcher:ro"},
+		Mounts:        runtimeMounts(spec.Mounts),
 		CapDrop:       []string{"NET_ADMIN", "NET_RAW", "SYS_ADMIN"},
 		SecurityOpt:   []string{"no-new-privileges:true"},
 		Privileged:    false,
@@ -139,6 +154,58 @@ func (c *Client) FindByLabels(ctx context.Context, labels map[string]string) ([]
 		})
 	}
 	return found, nil
+}
+
+func runtimeMounts(specs []MountSpec) []mount.Mount {
+	if len(specs) == 0 {
+		return nil
+	}
+	out := make([]mount.Mount, 0, len(specs))
+	for _, spec := range specs {
+		opts := &mount.BindOptions{Propagation: mount.PropagationRPrivate, CreateMountpoint: false}
+		item := mount.Mount{Type: mount.TypeBind, Source: spec.Source, Target: spec.Target, BindOptions: opts}
+		if spec.ReadOnly {
+			item.ReadOnly = true
+			opts.ReadOnlyForceRecursive = true
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
+// MountView is one mount read back from a container.
+type MountView struct {
+	Source      string
+	Destination string
+	Propagation string
+	RW          bool
+}
+
+// MountInspection is the mount set and generation label of one container.
+type MountInspection struct {
+	Generation string
+	Mounts     []MountView
+}
+
+// InspectMounts reads the container's mounts before it is started.
+func (c *Client) InspectMounts(ctx context.Context, containerID string) (MountInspection, error) {
+	res, err := c.cli.ContainerInspect(ctx, containerID, client.ContainerInspectOptions{})
+	if err != nil {
+		if cerrdefs.IsNotFound(err) {
+			return MountInspection{}, ErrNotFound
+		}
+		return MountInspection{}, err
+	}
+	out := MountInspection{}
+	if res.Container.Config != nil {
+		out.Generation = res.Container.Config.Labels[LabelGeneration]
+	}
+	for _, item := range res.Container.Mounts {
+		out.Mounts = append(out.Mounts, MountView{
+			Source: item.Source, Destination: item.Destination, Propagation: string(item.Propagation), RW: item.RW,
+		})
+	}
+	return out, nil
 }
 
 func runtimeLabels(spec RuntimeSpec) map[string]string {

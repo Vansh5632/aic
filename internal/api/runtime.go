@@ -106,6 +106,24 @@ func (r *RuntimeAPI) Status(ctx context.Context, req *apiv1.StatusRequest) (*api
 	if ok {
 		resp.Job = jobToProto(job)
 	}
+	runtime, err := r.Admission.DB.Queries().GetLatestRuntime(ctx, env.ID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, statusFrom(err)
+	}
+	if err == nil {
+		rows, err := r.Admission.DB.Queries().ListMountObservationsByEnvironment(ctx, sqlcgen.ListMountObservationsByEnvironmentParams{
+			EnvironmentID: env.ID, ID: runtime.ID,
+		})
+		if err != nil {
+			return nil, statusFrom(err)
+		}
+		for _, row := range rows {
+			resp.Mounts = append(resp.Mounts, &apiv1.MountObservation{
+				BindingId: row.BindingID, ResourceId: row.ResourceID, MountTarget: row.MountTarget,
+				Access: row.Access, Generation: row.Generation,
+			})
+		}
+	}
 	return resp, nil
 }
 

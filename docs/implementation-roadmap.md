@@ -262,13 +262,19 @@ Interactive terminal sessions (FR-05) need a design first. Reconnect behavior is
 
 ### M5 — Project storage
 
+**Prerequisite decision:** ADR-0013. It records the M5 state tables, detach rule, revoke behavior, mount targets, host layout, import root, and anonymous Git clone. It does not supersede ADR-0007.
+
+M5 is two stages. M5a runs on the current Docker daemon. M5b enables `userns-remap`.
+
+#### M5a — Host directories, bindings, and verified mounts
+
 **Build:**
 - Host-directory backend on the XFS disk with private staging, flush, no-replace rename publication, and identity verification before `READY`.
-- Directory import and standalone `git clone` into `SOURCE_TREE`. `DATA` resources.
+- Directory import from `--import-root` and standalone anonymous `git clone` into `SOURCE_TREE`. `DATA` resources.
 - Bindings with the many-`READ_ONLY` or one-`EXCLUSIVE_RW` matrix checked in one serialized transaction.
 - Deterministic mount plans, protected destinations, descriptor-relative path checks, post-create inspection before job admission.
 - Writer fencing, revoke flow (`ACTIVE`, `REVOKING`, `DETACHED_VERIFIED`, `REMOVED`), and resource deletion through quarantine with a tombstone.
-- `userns-remap` and tracked project UID/GID, with the compatibility test.
+- File owner recorded as `--job-uid` and `--job-gid` while `--remap-user` is `none`.
 
 **Check yourself:**
 - Bind one resource `EXCLUSIVE_RW` to environment A. An `EXCLUSIVE_RW` binding to B is rejected. A `READ_ONLY` binding to B is also rejected.
@@ -277,7 +283,19 @@ Interactive terminal sessions (FR-05) need a design first. Reconnect behavior is
 - A mount target of `/run/platform` is rejected. A symlink swapped into the source path is refused.
 - Failpoints at commit, publication, Docker create, inspect, detach, quarantine, and partial purge each recover without an empty replacement resource.
 
-**Requirements covered:** FR-33 through FR-63, with FR-66 as the gate list.
+**Requirements covered:** FR-33 through FR-51, FR-53 through FR-63, and the FR-66 cases other than clean-install restore and `userns-remap`. FR-52 stays unmet.
+
+#### M5b — userns-remap and project identity
+
+**Prerequisite:** the M5b addendum in ADR-0013. The lab remap user is `dockremap`. The container id range is daemon configuration: base `1` and count `65534`. Those numbers are experimental lab values.
+
+**Build:**
+- Docker `userns-remap` set to `default` in the lab provisioning file, with subordinate ids read from `/etc/subuid` and `/etc/subgid`.
+- One container uid and gid allocated per project, passed on the launcher `Launch` message.
+- `CHANGE_OWNER` for a resource created before remap, refused while a mount is still verified or unknown.
+- The FR-52 compatibility gate on alpine, distroless, and debian, then a rerun of the M3 and M4 gates on the remapped daemon.
+
+**Requirements covered:** FR-52, as a gate to run, not as a result already passed.
 
 ### M6 — Resource budgets and admission
 

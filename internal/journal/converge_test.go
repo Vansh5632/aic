@@ -321,11 +321,13 @@ func TestChangedLauncherInstanceRecordsVerificationFinding(t *testing.T) {
 }
 
 type fakeRuntime struct {
-	found   []Container
-	findErr error
-	creates int
-	starts  int
-	stops   int
+	found      []Container
+	findErr    error
+	inspectErr error
+	mounts     MountInspection
+	creates    int
+	starts     int
+	stops      int
 }
 
 func (f *fakeRuntime) ImageID(context.Context, string) (string, error) { return "sha256:abc", nil }
@@ -353,10 +355,16 @@ func (f *fakeRuntime) FindByLabels(context.Context, map[string]string) ([]Contai
 }
 func (f *fakeRuntime) Remove(context.Context, string) error { return nil }
 func (f *fakeRuntime) Inspect(context.Context, string) (Container, error) {
+	if f.inspectErr != nil {
+		return Container{}, f.inspectErr
+	}
 	if len(f.found) == 0 {
 		return Container{}, errors.New("missing")
 	}
 	return f.found[0], nil
+}
+func (f *fakeRuntime) InspectMounts(context.Context, string) (MountInspection, error) {
+	return f.mounts, nil
 }
 
 type fakeLauncher struct {
@@ -1023,4 +1031,67 @@ func seedPendingLaunch(t *testing.T, ctx context.Context, db interface {
 		t.Fatal(err)
 	}
 	return &fakeLauncher{instance: "inst"}
+}
+
+type fakeMounts struct {
+	match    bool
+	unknown  bool
+	detached bool
+}
+
+func (f *fakeMounts) Plan(context.Context, string, string) (MountPlan, error) {
+	return MountPlan{}, nil
+}
+func (f *fakeMounts) CommitPlan(context.Context, string, int64, MountPlan) error { return nil }
+func (f *fakeMounts) RecordMounts(context.Context, string, int64, MountInspection) (bool, error) {
+	return f.match, nil
+}
+func (f *fakeMounts) MarkUnknown(context.Context, string) error { f.unknown = true; return nil }
+func (f *fakeMounts) MountsVerified(context.Context, string) (bool, error) {
+	return false, nil
+}
+func (f *fakeMounts) NoteDetached(context.Context, string) error       { f.detached = true; return nil }
+func (f *fakeMounts) ReleaseEnvironment(context.Context, string) error { return nil }
+func (f *fakeMounts) FinishRevokes(context.Context) error              { return nil }
+func (f *fakeMounts) Reconcile(context.Context) error                  { return nil }
+func (f *fakeMounts) JobIdentity(context.Context, string) (uint32, uint32, bool, error) {
+	return 0, 0, false, nil
+}
+
+func TestFR46MountMismatchFailsTheRuntime(t *testing.T) {
+	db := openDB(t)
+	ctx := context.Background()
+	seedRunningEnv(t, ctx, db)
+	if err := db.Queries().InsertRuntimeInstance(ctx, sqlcgen.InsertRuntimeInstanceParams{
+		ID: "rt", EnvironmentID: "e", ProjectID: "p", Generation: 1, CreatedAt: "t",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	container := "c1"
+	if err := db.Queries().SetRuntimeObservation(ctx, sqlcgen.SetRuntimeObservationParams{ContainerID: &container, ID: "rt"}); err != nil {
+		t.Fatal(err)
+	}
+	mounts := &fakeMounts{}
+	loop := &Loop{
+		DB: db, Runtime: &fakeRuntime{inspectErr: ErrNotFound}, Mounts: mounts,
+		Now: time.Now, NewID: func() string { return "n" },
+	}
+	env, err := db.Queries().GetEnvironment(ctx, "e")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime, err := db.Queries().GetRuntimeInstance(ctx, "rt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := loop.verifyMounts(ctx, env, runtime); err == nil {
+		t.Fatal("mismatch was accepted")
+	}
+	env, err = db.Queries().GetEnvironment(ctx, "e")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if env.ObservedState != string(lifecycle.EnvError) || !mounts.unknown || !mounts.detached {
+		t.Fatalf("state %s unknown %v detached %v", env.ObservedState, mounts.unknown, mounts.detached)
+	}
 }

@@ -17,6 +17,8 @@ fails=0
 pid=""
 socket=""
 db=""
+storage=""
+import=""
 
 pass() { echo "PASS $*"; }
 fail() { echo "FAIL $*"; fails=$((fails + 1)); }
@@ -48,6 +50,9 @@ start_daemon() {
     socket="$tmp/aic.sock"
     db="$tmp/aic.db"
     ca="$tmp/ca"
+    storage="$tmp/storage"
+    import="$tmp/import"
+    mkdir -m 0700 "$storage" "$import"
   fi
   if [[ -n "${M3_DAEMON_ENV:-}" ]]; then
     # shellcheck disable=SC2086
@@ -58,7 +63,9 @@ start_daemon() {
       --job-uid 65534 --job-gid 65534 \
       --sidecar "$sidecar" --sidecar-image "$sidecar_image" \
       --sidecar-cpu-millis 100 --sidecar-memory-bytes 67108864 --sidecar-pids 64 \
-      --sidecar-redial 1s --sidecar-cert-lifetime 24h --control-port 7443 --ca-dir "$ca" &
+      --sidecar-redial 1s --sidecar-cert-lifetime 24h --control-port 7443 --ca-dir "$ca" \
+      --storage-root "$storage" --import-root "$import" --git-clone-timeout 60s \
+      --remap-user none --project-uid-base 1 --project-gid-base 1 --project-id-count 65534 &
   else
     "$aicd" \
     --socket "$socket" --db "$db" --migrations "$migrations" \
@@ -67,7 +74,9 @@ start_daemon() {
       --job-uid 65534 --job-gid 65534 \
       --sidecar "$sidecar" --sidecar-image "$sidecar_image" \
       --sidecar-cpu-millis 100 --sidecar-memory-bytes 67108864 --sidecar-pids 64 \
-      --sidecar-redial 1s --sidecar-cert-lifetime 24h --control-port 7443 --ca-dir "$ca" &
+      --sidecar-redial 1s --sidecar-cert-lifetime 24h --control-port 7443 --ca-dir "$ca" \
+      --storage-root "$storage" --import-root "$import" --git-clone-timeout 60s \
+      --remap-user none --project-uid-base 1 --project-gid-base 1 --project-id-count 65534 &
   fi
   pid="$!"
   for _ in $(seq 1 50); do
@@ -294,7 +303,7 @@ else
   pid=""
   if start_daemon reuse && wait_job "$live" SUCCEEDED; then
     web_id="$("$sql" "$db" "SELECT id FROM environments WHERE name = 'web' AND desired_state != 'DELETED'")"
-    cid="$(docker ps -aq --filter "label=aic.environment_id=${web_id}" | head -1)"
+    cid="$(docker ps -aq --filter "label=aic.environment_id=${web_id}" --filter "label=aic.role=workload" | head -1)"
     lines="$(docker exec "$cid" cat /tmp/live | wc -l | tr -d ' ')"
     attempts="$("$sql" "$db" "SELECT COUNT(*) FROM attempts WHERE job_id = '$live'")"
     if [[ "$lines" == 1 && "$attempts" == 1 ]]; then
@@ -316,7 +325,7 @@ fi
 "$aic" --socket "$socket" env stop web --project "$proj" --idempotency-key m3-stop >/dev/null
 if status="$(wait_terminal "$long")"; then
   web_id="$("$sql" "$db" "SELECT id FROM environments WHERE name = 'web'")"
-  cid="$(docker ps -aq --filter "label=aic.environment_id=${web_id}" | head -1)"
+  cid="$(docker ps -aq --filter "label=aic.environment_id=${web_id}" --filter "label=aic.role=workload" | head -1)"
   if [[ -n "$cid" ]]; then
     pass "job reached $status before the container was removed"
   else
@@ -422,7 +431,7 @@ else
   pid=""
   if start_daemon reuse && wait_job "$fp_job" SUCCEEDED; then
     web_id="$("$sql" "$db" "SELECT id FROM environments WHERE name = 'web' AND desired_state != 'DELETED'")"
-    cid="$(docker ps -aq --filter "label=aic.environment_id=${web_id}" | head -1)"
+    cid="$(docker ps -aq --filter "label=aic.environment_id=${web_id}" --filter "label=aic.role=workload" | head -1)"
     lines="$(docker exec "$cid" cat /tmp/out | wc -l | tr -d ' ')"
     attempts="$("$sql" "$db" "SELECT COUNT(*) FROM attempts WHERE job_id = '$fp_job'")"
     if [[ "$lines" == 1 && "$attempts" == 1 ]]; then

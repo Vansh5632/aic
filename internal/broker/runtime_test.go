@@ -76,13 +76,30 @@ func TestFR23WorkloadHostConfigHasNoSidecarMaterial(t *testing.T) {
 	side := sidecarHostConfig(SidecarSpec{
 		BinaryPath: "/usr/local/bin/aic-sidecar", CertDir: "/var/lib/aic/ca/runtimes/rt",
 		Network: ControlNetworkName, CPUMillis: 100, MemoryBytes: 1024, Pids: 16,
-	})
+	}, false)
 	joined := strings.Join(side.Binds, " ")
 	if strings.Contains(joined, "docker.sock") || !side.ReadonlyRootfs || side.NetworkMode != ControlNetworkName {
 		t.Fatalf("sidecar host %#v", side)
 	}
 	if labels := sidecarLabels(SidecarSpec{EnvironmentID: "env", ProjectID: "proj", Generation: 2, RuntimeID: "rt"}); labels[LabelRole] != RoleSidecar {
 		t.Fatalf("sidecar labels %#v", labels)
+	}
+}
+
+func TestReadOnlyBindIsPrivateAndDoesNotCreateTheTarget(t *testing.T) {
+	host := runtimeHostConfig(RuntimeSpec{
+		LauncherPath: "/usr/local/bin/aic-launcher", CPUMillis: 100, MemoryBytes: 1024, Pids: 16,
+		Mounts: []MountSpec{{Source: "/var/lib/aic/storage/resources/r/payload", Target: "/data", ReadOnly: true}},
+	})
+	if len(host.Mounts) != 1 {
+		t.Fatalf("mounts %#v", host.Mounts)
+	}
+	got := host.Mounts[0]
+	if got.Type != "bind" || got.Source == "" || got.Target != "/data" || !got.ReadOnly {
+		t.Fatalf("mount %#v", got)
+	}
+	if got.BindOptions == nil || got.BindOptions.Propagation != "rprivate" || got.BindOptions.CreateMountpoint || !got.BindOptions.ReadOnlyForceRecursive {
+		t.Fatalf("bind options %#v", got.BindOptions)
 	}
 }
 
@@ -100,5 +117,23 @@ func TestSidecarUserMatchesCertificateOwner(t *testing.T) {
 	want := fmt.Sprintf("%d:%d", stat.Uid, stat.Gid)
 	if got != want {
 		t.Fatalf("user %s want %s", got, want)
+	}
+}
+
+func TestSidecarUsesHostUserNamespaceOnlyWhenDaemonRemaps(t *testing.T) {
+	spec := SidecarSpec{
+		BinaryPath: "/usr/local/bin/aic-sidecar", CertDir: "/var/lib/aic/ca/runtimes/rt",
+		Network: ControlNetworkName, CPUMillis: 100, MemoryBytes: 1024, Pids: 16,
+	}
+	plain := sidecarHostConfig(spec, false)
+	if plain.UsernsMode != "" {
+		t.Fatalf("userns %q", plain.UsernsMode)
+	}
+	remapped := sidecarHostConfig(spec, true)
+	if remapped.UsernsMode != "host" {
+		t.Fatalf("userns %q", remapped.UsernsMode)
+	}
+	if remapped.NetworkMode != ControlNetworkName || !remapped.ReadonlyRootfs {
+		t.Fatalf("host %#v", remapped)
 	}
 }

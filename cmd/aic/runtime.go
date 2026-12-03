@@ -252,6 +252,9 @@ func envStatusCmd(socketPath, projectID *string) *cobra.Command {
 				if job := resp.GetJob(); job != nil && job.GetId() != "" {
 					fmt.Printf("job\t%s\t%s\n", job.GetId(), job.GetStatus())
 				}
+				for _, mount := range resp.GetMounts() {
+					fmt.Printf("mount\t%s\t%s\t%s\t%s\n", mount.GetBindingId(), mount.GetResourceId(), mount.GetMountTarget(), mount.GetAccess())
+				}
 				return nil
 			})
 		},

@@ -24,6 +24,12 @@ var ErrStale = errors.New("stale revision")
 // ErrCrashed is returned when a failpoint stops the sequence before the next commit.
 var ErrCrashed = errors.New("failpoint")
 
+// ErrFenced is returned when a new writer is blocked by a runtime that is still attached.
+var ErrFenced = errors.New("writer still attached")
+
+// ErrNotFound is returned when a container id is absent.
+var ErrNotFound = errors.New("container not found")
+
 // Effect performs one external effect. A metadata insert counts as an effect.
 type Effect interface {
 	Do(ctx context.Context, op sqlcgen.Operation) error

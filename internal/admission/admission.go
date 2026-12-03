@@ -40,12 +40,21 @@ var ErrNotFound = errors.New("not found")
 // ErrAlreadyExists is a live environment name that the project already uses.
 var ErrAlreadyExists = errors.New("already exists")
 
+// ProjectIdentities allocates a container user and group when remap is enabled.
+type ProjectIdentities struct {
+	Remap   bool
+	UIDBase uint32
+	GIDBase uint32
+	Count   uint32
+}
+
 // Service commits catalog and job records.
 type Service struct {
-	DB        *store.DB
-	Now       func() time.Time
-	NewID     func() string
-	Durations Durations
+	DB         *store.DB
+	Now        func() time.Time
+	NewID      func() string
+	Durations  Durations
+	Identities *ProjectIdentities
 }
 
 // New returns a service with random IDs and the current time.
@@ -499,7 +508,13 @@ func (e metadataEffect) Do(ctx context.Context, op sqlcgen.Operation) error {
 	case opCreateWorkspace:
 		return e.s.DB.Queries().InsertWorkspace(ctx, sqlcgen.InsertWorkspaceParams{ID: op.TargetID, Name: req.GetName(), CreatedAt: now})
 	case opCreateProject:
-		return e.s.DB.Queries().InsertProject(ctx, sqlcgen.InsertProjectParams{ID: op.TargetID, WorkspaceID: req.GetWorkspaceId(), Name: req.GetName(), CreatedAt: now})
+		err := e.s.DB.Queries().InsertProject(ctx, sqlcgen.InsertProjectParams{ID: op.TargetID, WorkspaceID: req.GetWorkspaceId(), Name: req.GetName(), CreatedAt: now})
+		if err != nil {
+			if _, getErr := e.s.DB.Queries().GetProject(ctx, op.TargetID); getErr != nil {
+				return err
+			}
+		}
+		return e.s.assignIdentity(ctx, op.TargetID)
 	case opCreateEnvironment:
 		err := e.s.DB.Queries().InsertEnvironment(ctx, sqlcgen.InsertEnvironmentParams{
 			ID: op.TargetID, ProjectID: req.GetProjectId(), WorkspaceID: req.GetWorkspaceId(), Name: req.GetName(),
@@ -524,7 +539,15 @@ func (s *Service) Inspect(ctx context.Context, op sqlcgen.Operation) (journal.In
 	case opCreateWorkspace:
 		_, err = s.DB.Queries().GetWorkspace(ctx, op.TargetID)
 	case opCreateProject:
-		_, err = s.DB.Queries().GetProject(ctx, op.TargetID)
+		row, getErr := s.DB.Queries().GetProject(ctx, op.TargetID)
+		if getErr != nil {
+			err = getErr
+			break
+		}
+		if s.Identities != nil && s.Identities.Remap && row.ProjectUid == nil {
+			return journal.Inspection{SafeToRepeat: true}, nil
+		}
+		return journal.Inspection{EffectDone: true}, nil
 	case opCreateEnvironment:
 		_, err = s.DB.Queries().GetEnvironment(ctx, op.TargetID)
 	default:
@@ -561,6 +584,45 @@ func bytesEqual(a, b []byte) bool {
 		}
 	}
 	return true
+}
+
+func (s *Service) assignIdentity(ctx context.Context, projectID string) error {
+	if s.Identities == nil || !s.Identities.Remap {
+		return nil
+	}
+	if s.Identities.Count == 0 {
+		return fmt.Errorf("project identity count is required: %w", ErrRejected)
+	}
+	return s.DB.WithImmediateTx(ctx, func(q *sqlcgen.Queries) error {
+		row, err := q.GetProjectIdentity(ctx, projectID)
+		if err != nil {
+			return err
+		}
+		if row.ProjectUid != nil {
+			return nil
+		}
+		raw, err := q.MaxProjectUID(ctx)
+		if err != nil {
+			return err
+		}
+		next := int64(s.Identities.UIDBase)
+		if max := asInt(raw); max+1 > next {
+			next = max + 1
+		}
+		limit := int64(s.Identities.UIDBase) + int64(s.Identities.Count)
+		if next < int64(s.Identities.UIDBase) || next >= limit {
+			return fmt.Errorf("project identity exhausted: %w", ErrRejected)
+		}
+		gid := int64(s.Identities.GIDBase) + (next - int64(s.Identities.UIDBase))
+		rows, err := q.SetProjectIdentity(ctx, sqlcgen.SetProjectIdentityParams{ProjectUid: &next, ProjectGid: &gid, ID: projectID})
+		if err != nil {
+			return err
+		}
+		if rows != 1 {
+			return ErrRejected
+		}
+		return nil
+	})
 }
 
 func asInt(raw any) int64 {

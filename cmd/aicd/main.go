@@ -19,6 +19,7 @@ import (
 	"github.com/vansh5632/aic/internal/broker"
 	"github.com/vansh5632/aic/internal/buildinfo"
 	"github.com/vansh5632/aic/internal/journal"
+	"github.com/vansh5632/aic/internal/storage"
 	"github.com/vansh5632/aic/internal/store"
 	"github.com/vansh5632/aic/internal/supervisor"
 	"google.golang.org/grpc"
@@ -44,17 +45,28 @@ func main() {
 	certLifetime := flag.Duration("sidecar-cert-lifetime", 0, "Validity of one generation certificate")
 	controlPort := flag.Int("control-port", 0, "Port of the broker control listener")
 	caDir := flag.String("ca-dir", "", "Directory of the host certificate authority")
+	storageRoot := flag.String("storage-root", "", "Host directory that holds project storage")
+	importRoot := flag.String("import-root", "", "Host directory directory imports may copy from")
+	gitTimeout := flag.Duration("git-clone-timeout", 0, "Time limit for one anonymous git clone")
+	remapUser := flag.String("remap-user", "", "Subordinate user, or none")
+	uidBase := flag.Uint("project-uid-base", 0, "First container user id allocated to a project")
+	gidBase := flag.Uint("project-gid-base", 0, "First container group id allocated to a project")
+	idCount := flag.Uint("project-id-count", 0, "How many container user and group ids may be allocated")
 	flag.Parse()
 	if err := requireFlags(
 		"launcher", "job-cancel-grace", "runtime-stop-grace", "termination-verify", "job-uid", "job-gid",
 		"sidecar", "sidecar-image", "sidecar-cpu-millis", "sidecar-memory-bytes", "sidecar-pids",
 		"sidecar-redial", "sidecar-cert-lifetime", "control-port", "ca-dir",
+		"storage-root", "import-root", "git-clone-timeout", "remap-user",
+		"project-uid-base", "project-gid-base", "project-id-count",
 	); err != nil {
 		log.Fatal(err)
 	}
 	if err := run(daemonConfig{
 		Socket: *socketPath, DB: *dbPath, Migrations: *migrationsDir, CADir: *caDir,
 		CertLifetime: *certLifetime, ControlPort: *controlPort,
+		StorageRoot: *storageRoot, ImportRoot: *importRoot, GitTimeout: *gitTimeout,
+		RemapUser: *remapUser, UIDBase: uint32(*uidBase), GIDBase: uint32(*gidBase), IDCount: uint32(*idCount),
 		Policy: journal.Policy{
 			JobCancel: *jobCancel, RuntimeStop: *runtimeStop, Verify: *verify,
 			UID: uint32(*jobUID), GID: uint32(*jobGID), LauncherPath: *launcherPath,
@@ -75,6 +87,13 @@ type daemonConfig struct {
 	CertLifetime time.Duration
 	ControlPort  int
 	Policy       journal.Policy
+	StorageRoot  string
+	ImportRoot   string
+	GitTimeout   time.Duration
+	RemapUser    string
+	UIDBase      uint32
+	GIDBase      uint32
+	IDCount      uint32
 }
 
 func requireFlags(names ...string) error {
@@ -95,6 +114,16 @@ func run(cfg daemonConfig) error {
 	}
 	if cfg.CertLifetime <= 0 || cfg.ControlPort <= 0 || cfg.Policy.SidecarRedial <= 0 || cfg.Policy.SidecarCPU <= 0 || cfg.Policy.SidecarMemory <= 0 || cfg.Policy.SidecarPids <= 0 {
 		return errors.New("sidecar limits, redial, certificate lifetime, and control port are required")
+	}
+	if cfg.GitTimeout <= 0 || cfg.UIDBase < 1 || cfg.GIDBase < 1 || cfg.IDCount < 1 {
+		return errors.New("git clone timeout, project uid base, project gid base, and project id count are required")
+	}
+	remap, err := loadRemap(cfg.RemapUser)
+	if err != nil {
+		return err
+	}
+	if err := storage.PrepareRoots(cfg.StorageRoot, cfg.ImportRoot); err != nil {
+		return err
 	}
 	if err := prepareSocket(socketPath); err != nil {
 		return err
@@ -121,6 +150,12 @@ func run(cfg daemonConfig) error {
 	defer db.Close()
 	catalog := admission.New(db)
 	catalog.Durations = admission.Durations{JobCancel: cfg.Policy.JobCancel, RuntimeStop: cfg.Policy.RuntimeStop, Verify: cfg.Policy.Verify}
+	catalog.Identities = &admission.ProjectIdentities{Remap: remap.Enabled, UIDBase: cfg.UIDBase, GIDBase: cfg.GIDBase, Count: cfg.IDCount}
+	files := storage.New(db, storage.Config{
+		Root: cfg.StorageRoot, ImportRoot: cfg.ImportRoot, GitTimeout: cfg.GitTimeout,
+		JobUID: cfg.Policy.UID, JobGID: cfg.Policy.GID, Remap: remap,
+		UIDBase: cfg.UIDBase, GIDBase: cfg.GIDBase, IDCount: cfg.IDCount,
+	})
 	if err := catalog.ReconcileIncomplete(context.Background()); err != nil {
 		_ = lis.Close()
 		return err
@@ -162,12 +197,12 @@ func run(cfg daemonConfig) error {
 	loop := &journal.Loop{
 		DB: db, Runtime: dockerRuntime{client: docker}, Sidecars: dockerSidecar{client: docker},
 		Issuer: certIssuer{auth: authority}, Dial: dialLauncher(docker),
-		Now: time.Now, NewID: catalog.NewID, Policy: cfg.Policy,
+		Now: time.Now, NewID: catalog.NewID, Policy: cfg.Policy, Mounts: files,
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go reconcile(ctx, loop)
-	srv := api.NewGRPCServer(api.BuildInfo{Version: buildinfo.Version, Commit: buildinfo.Commit}, catalog, loop)
+	srv := api.NewGRPCServer(api.BuildInfo{Version: buildinfo.Version, Commit: buildinfo.Commit}, catalog, loop, files)
 	log.Printf("listening on %s and %s", socketPath, cfg.Policy.ControlEndpoint)
 	errCh := make(chan error, 2)
 	go func() {
@@ -196,6 +231,24 @@ func run(cfg daemonConfig) error {
 		srv.GracefulStop()
 		return nil
 	}
+}
+
+func loadRemap(user string) (storage.Remap, error) {
+	if user == "none" {
+		return storage.Remap{}, nil
+	}
+	if user == "" {
+		return storage.Remap{}, errors.New("remap user is required")
+	}
+	uidStart, uidCount, err := storage.ReadSubordinate("/etc/subuid", user)
+	if err != nil {
+		return storage.Remap{}, err
+	}
+	gidStart, gidCount, err := storage.ReadSubordinate("/etc/subgid", user)
+	if err != nil {
+		return storage.Remap{}, err
+	}
+	return storage.Remap{Enabled: true, User: user, SubuidStart: uidStart, SubuidCount: uidCount, SubgidStart: gidStart, SubgidCount: gidCount}, nil
 }
 
 func reconcile(ctx context.Context, loop *journal.Loop) {

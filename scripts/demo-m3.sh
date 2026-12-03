@@ -6,6 +6,7 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 tmp="$(mktemp -d)"
+mkdir -m 0700 "$tmp/storage" "$tmp/import"
 pid=""
 socket="$tmp/aic.sock"
 db="$tmp/aic.db"
@@ -36,7 +37,9 @@ echo "demo: start aicd"
   --job-uid 65534 --job-gid 65534 \
   --sidecar "$tmp/aic-sidecar" --sidecar-image "${M3_SIDECAR_IMAGE:-debian:bookworm-slim}" \
   --sidecar-cpu-millis 100 --sidecar-memory-bytes 67108864 --sidecar-pids 64 \
-  --sidecar-redial 1s --sidecar-cert-lifetime 24h --control-port 7443 --ca-dir "$tmp/ca" &
+  --sidecar-redial 1s --sidecar-cert-lifetime 24h --control-port 7443 --ca-dir "$tmp/ca" \
+  --storage-root "$tmp/storage" --import-root "$tmp/import" --git-clone-timeout 60s \
+  --remap-user none --project-uid-base 1 --project-gid-base 1 --project-id-count 65534 &
 pid="$!"
 for _ in $(seq 1 50); do
   [[ -S "$socket" ]] && break

@@ -20,11 +20,16 @@ func (d dockerRuntime) ImageID(ctx context.Context, ref string) (string, error) 
 }
 
 func (d dockerRuntime) Create(ctx context.Context, spec journal.RuntimeSpec) (string, error) {
+	mounts := make([]broker.MountSpec, 0, len(spec.Mounts))
+	for _, mount := range spec.Mounts {
+		mounts = append(mounts, broker.MountSpec{Source: mount.Source, Target: mount.Target, ReadOnly: mount.ReadOnly})
+	}
 	return d.client.Create(ctx, broker.RuntimeSpec{
 		Name: spec.Name, Image: spec.Image, LauncherPath: spec.LauncherPath,
 		EnvironmentID: spec.EnvironmentID, ProjectID: spec.ProjectID,
 		Generation: spec.Generation, RuntimeID: spec.RuntimeID,
 		CPUMillis: spec.CPUMillis, MemoryBytes: spec.MemoryBytes, Pids: spec.Pids,
+		Mounts: mounts,
 	})
 }
 
@@ -55,9 +60,29 @@ func (d dockerRuntime) Remove(ctx context.Context, id string) error {
 func (d dockerRuntime) Inspect(ctx context.Context, id string) (journal.Container, error) {
 	state, err := d.client.Inspect(ctx, id)
 	if err != nil {
+		if errors.Is(err, broker.ErrNotFound) {
+			return journal.Container{}, journal.ErrNotFound
+		}
 		return journal.Container{}, err
 	}
 	return journal.Container{ID: id, Running: state.Running, Status: state.Status}, nil
+}
+
+func (d dockerRuntime) InspectMounts(ctx context.Context, id string) (journal.MountInspection, error) {
+	seen, err := d.client.InspectMounts(ctx, id)
+	if err != nil {
+		if errors.Is(err, broker.ErrNotFound) {
+			return journal.MountInspection{}, journal.ErrNotFound
+		}
+		return journal.MountInspection{}, err
+	}
+	out := journal.MountInspection{Generation: seen.Generation, Mounts: make([]journal.MountView, 0, len(seen.Mounts))}
+	for _, mount := range seen.Mounts {
+		out.Mounts = append(out.Mounts, journal.MountView{
+			Source: mount.Source, Destination: mount.Destination, Propagation: mount.Propagation, RW: mount.RW,
+		})
+	}
+	return out, nil
 }
 
 func dialLauncher(client *broker.Client) journal.Dial {

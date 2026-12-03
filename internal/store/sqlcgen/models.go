@@ -44,6 +44,32 @@ type Job struct {
 	LogMaxBytes       *int64
 }
 
+type MountInstance struct {
+	RuntimeInstanceID string
+	BindingID         string
+	Generation        int64
+	Access            string
+	ObservedAt        string
+}
+
+type MountPlan struct {
+	RuntimeInstanceID string
+	Generation        int64
+	PlanHash          []byte
+	CreatedAt         string
+}
+
+type MountPlanEntry struct {
+	RuntimeInstanceID string
+	BindingID         string
+	ResourceID        string
+	Source            string
+	Destination       string
+	ReadOnly          int64
+	PayloadDev        int64
+	PayloadIno        int64
+}
+
 type Operation struct {
 	ID             string
 	ScopeType      string
@@ -72,6 +98,8 @@ type Project struct {
 	WorkspaceID string
 	Name        string
 	CreatedAt   string
+	ProjectUid  *int64
+	ProjectGid  *int64
 }
 
 type RecoveryFinding struct {
@@ -110,6 +138,36 @@ type Session struct {
 	RuntimeInstanceID string
 	Epoch             int64
 	UpdatedAt         string
+}
+
+type StorageBinding struct {
+	ID            string
+	ProjectID     string
+	EnvironmentID string
+	ResourceID    string
+	MountTarget   string
+	AccessMode    string
+	State         string
+	Generation    int64
+	CreatedAt     string
+}
+
+type StorageResource struct {
+	ID                  string
+	ProjectID           string
+	Kind                string
+	State               string
+	Generation          int64
+	BackendObjectID     string
+	OwnerUid            int64
+	OwnerGid            int64
+	IdentityDev         *int64
+	IdentityIno         *int64
+	PayloadDev          *int64
+	PayloadIno          *int64
+	DeletionOperationID *string
+	PurgedAt            *string
+	CreatedAt           string
 }
 
 type SupervisorSession struct {

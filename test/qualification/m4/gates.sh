@@ -19,6 +19,8 @@ pid=""
 socket=""
 db=""
 ca=""
+storage=""
+import=""
 
 pass() { echo "PASS $*"; }
 fail() { echo "FAIL $*"; fails=$((fails + 1)); }
@@ -52,6 +54,9 @@ start_daemon() {
     socket="$tmp/aic.sock"
     db="$tmp/aic.db"
     ca="$tmp/ca"
+    storage="$tmp/storage"
+    import="$tmp/import"
+    mkdir -m 0700 "$storage" "$import"
   fi
   # shellcheck disable=SC2046
   "$aicd" \
@@ -59,7 +64,9 @@ start_daemon() {
     --launcher "$launcher" \
     --job-cancel-grace 10s --runtime-stop-grace 15s --termination-verify 5s \
     --job-uid 65534 --job-gid 65534 \
-    $(sidecar_flags) &
+    $(sidecar_flags) \
+    --storage-root "$storage" --import-root "$import" --git-clone-timeout 60s \
+    --remap-user none --project-uid-base 1 --project-gid-base 1 --project-id-count 65534 &
   pid="$!"
   for _ in $(seq 1 50); do
     if [[ -S "$socket" ]] && kill -0 "$pid" 2>/dev/null; then

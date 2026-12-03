@@ -51,7 +51,8 @@ daemon=/etc/docker/daemon.json
 tmp="$(mktemp)"
 cat > "$tmp" <<'EOF'
 {
-  "exec-opts": ["native.cgroupdriver=systemd"]
+  "exec-opts": ["native.cgroupdriver=systemd"],
+  "userns-remap": "default"
 }
 EOF
 if ! cmp -s "$tmp" "$daemon"; then

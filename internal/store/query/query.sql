@@ -11,10 +11,10 @@ SELECT id, name, created_at FROM workspaces ORDER BY created_at, id;
 INSERT INTO projects (id, workspace_id, name, created_at) VALUES (?, ?, ?, ?);
 
 -- name: GetProject :one
-SELECT id, workspace_id, name, created_at FROM projects WHERE id = ?;
+SELECT id, workspace_id, name, created_at, project_uid, project_gid FROM projects WHERE id = ?;
 
 -- name: ListProjectsByWorkspace :many
-SELECT id, workspace_id, name, created_at FROM projects
+SELECT id, workspace_id, name, created_at, project_uid, project_gid FROM projects
 WHERE workspace_id = ? ORDER BY created_at, id;
 
 -- name: InsertEnvironment :exec
@@ -243,3 +243,147 @@ FROM terminations WHERE operation_id = ?;
 SELECT operation_id, job_id, reason, job_cancel_grace_ms, runtime_stop_grace_ms, termination_verify_ms,
   job_cancel_deadline, runtime_stop_deadline, verify_deadline, created_at
 FROM terminations WHERE job_id = ?;
+
+-- name: MaxProjectUID :one
+SELECT COALESCE(MAX(project_uid), 0) FROM projects;
+
+-- name: SetProjectIdentity :execrows
+UPDATE projects SET project_uid = ?, project_gid = ? WHERE id = ? AND project_uid IS NULL;
+
+-- name: GetProjectIdentity :one
+SELECT project_uid, project_gid FROM projects WHERE id = ?;
+
+-- name: InsertStorageResource :exec
+INSERT INTO storage_resources (
+  id, project_id, kind, state, generation, backend_object_id, owner_uid, owner_gid, created_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+-- name: GetStorageResource :one
+SELECT id, project_id, kind, state, generation, backend_object_id, owner_uid, owner_gid,
+  identity_dev, identity_ino, payload_dev, payload_ino, deletion_operation_id, purged_at, created_at
+FROM storage_resources WHERE id = ?;
+
+-- name: ListStorageResourcesByProject :many
+SELECT id, project_id, kind, state, generation, backend_object_id, owner_uid, owner_gid,
+  identity_dev, identity_ino, payload_dev, payload_ino, deletion_operation_id, purged_at, created_at
+FROM storage_resources WHERE project_id = ? ORDER BY created_at, id;
+
+-- name: MarkStorageResourceReady :execrows
+UPDATE storage_resources
+SET state = 'READY', generation = generation + 1,
+  identity_dev = ?, identity_ino = ?, payload_dev = ?, payload_ino = ?
+WHERE id = ? AND state = 'PROVISIONING' AND generation = ?;
+
+-- name: UpdateStorageResourceState :execrows
+UPDATE storage_resources
+SET state = ?, generation = generation + 1
+WHERE id = ? AND state = ? AND generation = ?;
+
+-- name: MarkStorageResourceDeleting :execrows
+UPDATE storage_resources
+SET state = 'DELETE_REQUESTED', generation = generation + 1, deletion_operation_id = ?
+WHERE id = ? AND state = 'READY' AND generation = ?;
+
+-- name: MarkStorageResourcePurged :execrows
+UPDATE storage_resources
+SET state = 'PURGED', generation = generation + 1, purged_at = ?
+WHERE id = ? AND state = 'QUARANTINED' AND generation = ?;
+
+-- name: SetStorageResourceOwner :execrows
+UPDATE storage_resources
+SET owner_uid = ?, owner_gid = ?, generation = generation + 1
+WHERE id = ? AND state = 'READY' AND generation = ?;
+
+-- name: InsertStorageBinding :exec
+INSERT INTO storage_bindings (
+  id, project_id, environment_id, resource_id, mount_target, access_mode, state, generation, created_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+-- name: GetStorageBinding :one
+SELECT id, project_id, environment_id, resource_id, mount_target, access_mode, state, generation, created_at
+FROM storage_bindings WHERE id = ?;
+
+-- name: ListStorageBindingsByEnvironment :many
+SELECT id, project_id, environment_id, resource_id, mount_target, access_mode, state, generation, created_at
+FROM storage_bindings WHERE environment_id = ? AND project_id = ? ORDER BY created_at, id;
+
+-- name: ListStorageBindingsByResource :many
+SELECT id, project_id, environment_id, resource_id, mount_target, access_mode, state, generation, created_at
+FROM storage_bindings WHERE resource_id = ? ORDER BY created_at, id;
+
+-- name: ListActiveBindingsByEnvironment :many
+SELECT id, project_id, environment_id, resource_id, mount_target, access_mode, state, generation, created_at
+FROM storage_bindings
+WHERE environment_id = ? AND state = 'ACTIVE'
+ORDER BY mount_target, id;
+
+-- name: UpdateStorageBindingState :execrows
+UPDATE storage_bindings
+SET state = ?, generation = generation + 1
+WHERE id = ? AND state = ? AND generation = ?;
+
+-- name: CountLiveBindings :one
+SELECT COUNT(*) FROM storage_bindings
+WHERE resource_id = ? AND state IN ('ACTIVE', 'REVOKING');
+
+-- name: CountLiveWriters :one
+SELECT COUNT(*) FROM mount_instances mi
+JOIN mount_plan_entries e
+  ON e.runtime_instance_id = mi.runtime_instance_id AND e.binding_id = mi.binding_id
+WHERE e.resource_id = ? AND mi.access IN ('VERIFIED_RW', 'UNKNOWN')
+  AND mi.runtime_instance_id != ?;
+
+-- name: CountLiveAccess :one
+SELECT COUNT(*) FROM mount_instances mi
+JOIN mount_plan_entries e
+  ON e.runtime_instance_id = mi.runtime_instance_id AND e.binding_id = mi.binding_id
+WHERE e.resource_id = ? AND mi.access IN ('VERIFIED_RO', 'VERIFIED_RW', 'UNKNOWN');
+
+-- name: InsertMountPlan :exec
+INSERT INTO mount_plans (runtime_instance_id, generation, plan_hash, created_at)
+VALUES (?, ?, ?, ?);
+
+-- name: GetMountPlan :one
+SELECT runtime_instance_id, generation, plan_hash, created_at
+FROM mount_plans WHERE runtime_instance_id = ?;
+
+-- name: InsertMountPlanEntry :exec
+INSERT INTO mount_plan_entries (
+  runtime_instance_id, binding_id, resource_id, source, destination, read_only, payload_dev, payload_ino
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+
+-- name: ListMountPlanEntries :many
+SELECT runtime_instance_id, binding_id, resource_id, source, destination, read_only, payload_dev, payload_ino
+FROM mount_plan_entries WHERE runtime_instance_id = ? ORDER BY destination, binding_id;
+
+-- name: UpsertMountInstance :exec
+INSERT INTO mount_instances (runtime_instance_id, binding_id, generation, access, observed_at)
+VALUES (?, ?, ?, ?, ?)
+ON CONFLICT(runtime_instance_id, binding_id) DO UPDATE
+SET access = excluded.access, observed_at = excluded.observed_at, generation = excluded.generation
+WHERE mount_instances.access != 'DETACHED_VERIFIED';
+
+-- name: ListMountInstancesByRuntime :many
+SELECT runtime_instance_id, binding_id, generation, access, observed_at
+FROM mount_instances WHERE runtime_instance_id = ? ORDER BY binding_id;
+
+-- name: ListMountObservationsByEnvironment :many
+SELECT mi.binding_id, b.resource_id, b.mount_target, mi.access, mi.generation
+FROM mount_instances mi
+JOIN storage_bindings b ON b.id = mi.binding_id
+JOIN runtime_instances r ON r.id = mi.runtime_instance_id
+WHERE r.environment_id = ? AND r.id = ?
+ORDER BY b.mount_target, mi.binding_id;
+
+-- name: DetachMountInstances :exec
+UPDATE mount_instances
+SET access = 'DETACHED_VERIFIED', observed_at = ?
+WHERE runtime_instance_id = ? AND access != 'DETACHED_VERIFIED';
+
+-- name: ListRevokingBindings :many
+SELECT id, project_id, environment_id, resource_id, mount_target, access_mode, state, generation, created_at
+FROM storage_bindings WHERE state = 'REVOKING' ORDER BY created_at, id;
+
+-- name: CountUndetachedByBinding :one
+SELECT COUNT(*) FROM mount_instances
+WHERE binding_id = ? AND access != 'DETACHED_VERIFIED';

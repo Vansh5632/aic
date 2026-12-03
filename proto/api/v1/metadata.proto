@@ -21,6 +21,16 @@ message OperationRequest {
   int64 pids = 11;
   LaunchSpec launch_spec = 12;
   int64 log_max_bytes = 13;
+  string resource_kind = 14;
+  string import_path = 15;
+  string git_url = 16;
+  string mount_target = 17;
+  string access_mode = 18;
+  int64 expected_generation = 19;
+  bool discard_local_history = 20;
+  string binding_id = 21;
+  int64 owner_uid = 22;
+  int64 owner_gid = 23;
 }
 
 message EnvVar {
@@ -226,9 +236,18 @@ message StatusRequest {
   string name = 3;
 }
 
+message MountObservation {
+  string binding_id = 1;
+  string resource_id = 2;
+  string mount_target = 3;
+  string access = 4;
+  int64 generation = 5;
+}
+
 message StatusResponse {
   Environment environment = 1;
   Job job = 2;
+  repeated MountObservation mounts = 3;
 }
 
 service JobService {

@@ -6,6 +6,7 @@ import (
 	"context"
 	"io"
 
+	cerrdefs "github.com/containerd/errdefs"
 	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
@@ -140,6 +141,9 @@ type State struct {
 func (c *Client) Inspect(ctx context.Context, containerID string) (State, error) {
 	res, err := c.cli.ContainerInspect(ctx, containerID, client.ContainerInspectOptions{})
 	if err != nil {
+		if cerrdefs.IsNotFound(err) {
+			return State{}, ErrNotFound
+		}
 		return State{}, err
 	}
 	st := res.Container.State

@@ -6,6 +6,7 @@ import (
 	apiv1 "github.com/vansh5632/aic/gen/go/api/v1"
 	"github.com/vansh5632/aic/internal/admission"
 	"github.com/vansh5632/aic/internal/journal"
+	"github.com/vansh5632/aic/internal/storage"
 	"google.golang.org/grpc"
 )
 
@@ -30,7 +31,7 @@ func (s *Server) Version(context.Context, *apiv1.VersionRequest) (*apiv1.Version
 }
 
 // NewGRPCServer returns a server with the control API registered.
-func NewGRPCServer(info BuildInfo, catalog *admission.Service, loop *journal.Loop) *grpc.Server {
+func NewGRPCServer(info BuildInfo, catalog *admission.Service, loop *journal.Loop, files *storage.Service) *grpc.Server {
 	srv := grpc.NewServer()
 	apiv1.RegisterAicServiceServer(srv, &Server{info: info})
 	if catalog != nil {
@@ -38,6 +39,9 @@ func NewGRPCServer(info BuildInfo, catalog *admission.Service, loop *journal.Loo
 		rt := &RuntimeAPI{Admission: catalog, Loop: loop}
 		apiv1.RegisterEnvironmentServiceServer(srv, rt)
 		apiv1.RegisterJobServiceServer(srv, rt)
+	}
+	if files != nil {
+		apiv1.RegisterStorageServiceServer(srv, &StorageAPI{Storage: files})
 	}
 	return srv
 }

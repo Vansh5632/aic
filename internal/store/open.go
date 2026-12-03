@@ -144,6 +144,24 @@ func (db *DB) WithTx(ctx context.Context, fn func(*sqlcgen.Queries) error) error
 	return tx.Commit()
 }
 
+// WithImmediateTx runs fn inside BEGIN IMMEDIATE so writers serialize before the body reads.
+func (db *DB) WithImmediateTx(ctx context.Context, fn func(*sqlcgen.Queries) error) error {
+	conn, err := db.SQL.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		return err
+	}
+	if err := fn(sqlcgen.New(conn)); err != nil {
+		_, _ = conn.ExecContext(ctx, "ROLLBACK")
+		return err
+	}
+	_, err = conn.ExecContext(ctx, "COMMIT")
+	return err
+}
+
 func (db *DB) migrate(ctx context.Context, dir string) error {
 	if _, err := db.SQL.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
 		version TEXT PRIMARY KEY,

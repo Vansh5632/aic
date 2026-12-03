@@ -23,6 +23,13 @@ const (
 	verificationDeadlineFinding = "verification deadline passed; outcome not verified"
 )
 
+// MountSpec is one bind the broker creates for a runtime.
+type MountSpec struct {
+	Source   string
+	Target   string
+	ReadOnly bool
+}
+
 // RuntimeSpec is one offline container generation.
 type RuntimeSpec struct {
 	Name          string
@@ -35,6 +42,52 @@ type RuntimeSpec struct {
 	CPUMillis     int64
 	MemoryBytes   int64
 	Pids          int64
+	Mounts        []MountSpec
+}
+
+// MountView is one mount read back from the runtime.
+type MountView struct {
+	Source      string
+	Destination string
+	Propagation string
+	RW          bool
+}
+
+// MountInspection is the mount set observed before a runtime starts.
+type MountInspection struct {
+	Generation string
+	Mounts     []MountView
+}
+
+// PlannedMount is one entry of a committed mount plan.
+type PlannedMount struct {
+	Source      string
+	Destination string
+	BindingID   string
+	ResourceID  string
+	ReadOnly    bool
+	PayloadDev  int64
+	PayloadIno  int64
+}
+
+// MountPlan is the intent committed before the container is created.
+type MountPlan struct {
+	Hash   []byte
+	Mounts []PlannedMount
+}
+
+// Mounts records and checks the mounts of a runtime generation.
+type Mounts interface {
+	Plan(ctx context.Context, environmentID, runtimeID string) (MountPlan, error)
+	CommitPlan(ctx context.Context, runtimeID string, generation int64, plan MountPlan) error
+	RecordMounts(ctx context.Context, runtimeID string, generation int64, seen MountInspection) (bool, error)
+	MarkUnknown(ctx context.Context, runtimeID string) error
+	MountsVerified(ctx context.Context, runtimeID string) (bool, error)
+	NoteDetached(ctx context.Context, runtimeID string) error
+	ReleaseEnvironment(ctx context.Context, environmentID string) error
+	FinishRevokes(ctx context.Context) error
+	Reconcile(ctx context.Context) error
+	JobIdentity(ctx context.Context, projectID string) (uid, gid uint32, ok bool, err error)
 }
 
 // Container is a Docker identity the loop has inspected.
@@ -54,6 +107,7 @@ type Runtime interface {
 	FindByLabels(ctx context.Context, labels map[string]string) ([]Container, error)
 	Remove(ctx context.Context, id string) error
 	Inspect(ctx context.Context, id string) (Container, error)
+	InspectMounts(ctx context.Context, id string) (MountInspection, error)
 }
 
 // AttemptView is launcher evidence, without a protobuf dependency on the caller.
@@ -122,6 +176,7 @@ type Loop struct {
 	Now      func() time.Time
 	NewID    func() string
 	Policy   Policy
+	Mounts   Mounts
 	wait     map[string]time.Time
 }
 
@@ -132,6 +187,14 @@ func (l *Loop) Pass(ctx context.Context) error {
 	}
 	if l.NewID == nil {
 		l.NewID = newID
+	}
+	if l.Mounts != nil {
+		if err := l.Mounts.Reconcile(ctx); err != nil {
+			return err
+		}
+		if err := l.Mounts.FinishRevokes(ctx); err != nil {
+			return err
+		}
 	}
 	envs, err := l.DB.Queries().ListEnvironments(ctx)
 	if err != nil {
@@ -297,6 +360,13 @@ func (l *Loop) create(ctx context.Context, env sqlcgen.Environment, runtime sqlc
 		if err := l.ensureConfig(ctx, runtime.ID, *env.DesiredImage, imageID, *env.DesiredCpuMillis, *env.DesiredMemoryBytes, *env.DesiredPids); err != nil {
 			return err
 		}
+		mounts, err := l.commitMounts(ctx, env, runtime)
+		if err != nil {
+			if errors.Is(err, ErrFenced) {
+				return nil
+			}
+			return err
+		}
 		if err := l.applyEnv(ctx, env.ID, lifecycle.EnvCreateAuthorized); err != nil {
 			return err
 		}
@@ -304,6 +374,7 @@ func (l *Loop) create(ctx context.Context, env sqlcgen.Environment, runtime sqlc
 			Name: "aic-" + runtime.ID, Image: *env.DesiredImage, LauncherPath: l.Policy.LauncherPath,
 			EnvironmentID: env.ID, ProjectID: env.ProjectID, Generation: runtime.Generation, RuntimeID: runtime.ID,
 			CPUMillis: *env.DesiredCpuMillis, MemoryBytes: *env.DesiredMemoryBytes, Pids: *env.DesiredPids,
+			Mounts: mounts,
 		})
 		if err != nil {
 			return err
@@ -314,8 +385,16 @@ func (l *Loop) create(ctx context.Context, env sqlcgen.Environment, runtime sqlc
 		if err := l.rememberWorkload(ctx, &runtime, containerID); err != nil {
 			return err
 		}
+	} else if _, err := l.commitMounts(ctx, env, runtime); err != nil {
+		if errors.Is(err, ErrFenced) {
+			return nil
+		}
+		return err
 	}
 	if err := l.applyEnv(ctx, env.ID, lifecycle.EnvCreateAuthorized); err != nil {
+		return err
+	}
+	if err := l.verifyMounts(ctx, env, runtime); err != nil {
 		return err
 	}
 	if err := l.ensureSidecar(ctx, env, &runtime); err != nil {
@@ -324,9 +403,113 @@ func (l *Loop) create(ctx context.Context, env sqlcgen.Environment, runtime sqlc
 	return l.confirmCreated(ctx, env.ID)
 }
 
+func (l *Loop) commitMounts(ctx context.Context, env sqlcgen.Environment, runtime sqlcgen.RuntimeInstance) ([]MountSpec, error) {
+	if l.Mounts == nil {
+		return nil, nil
+	}
+	plan, err := l.Mounts.Plan(ctx, env.ID, runtime.ID)
+	if err != nil {
+		return nil, err
+	}
+	if err := l.Mounts.CommitPlan(ctx, runtime.ID, runtime.Generation, plan); err != nil {
+		return nil, err
+	}
+	if err := hit("after_storage_intent_commit"); err != nil {
+		return nil, err
+	}
+	specs := make([]MountSpec, 0, len(plan.Mounts))
+	for _, mount := range plan.Mounts {
+		specs = append(specs, MountSpec{Source: mount.Source, Target: mount.Destination, ReadOnly: mount.ReadOnly})
+	}
+	return specs, nil
+}
+
+func (l *Loop) verifyMounts(ctx context.Context, env sqlcgen.Environment, runtime sqlcgen.RuntimeInstance) error {
+	if l.Mounts == nil {
+		return nil
+	}
+	ok, err := l.Mounts.MountsVerified(ctx, runtime.ID)
+	if err != nil {
+		return err
+	}
+	if ok {
+		return nil
+	}
+	if runtime.ContainerID == nil || *runtime.ContainerID == "" {
+		return nil
+	}
+	if err := hit("after_mount_create_before_inspect"); err != nil {
+		return err
+	}
+	seen, err := l.Runtime.InspectMounts(ctx, *runtime.ContainerID)
+	if err != nil {
+		_ = l.Mounts.MarkUnknown(ctx, runtime.ID)
+		return l.failMount(ctx, env, runtime)
+	}
+	if err := hit("after_mount_inspect_before_commit"); err != nil {
+		return err
+	}
+	match, err := l.Mounts.RecordMounts(ctx, runtime.ID, runtime.Generation, seen)
+	if err != nil {
+		return err
+	}
+	if !match {
+		_ = l.Mounts.MarkUnknown(ctx, runtime.ID)
+		return l.failMount(ctx, env, runtime)
+	}
+	return nil
+}
+
+func (l *Loop) failMount(ctx context.Context, env sqlcgen.Environment, runtime sqlcgen.RuntimeInstance) error {
+	if err := l.applyEnv(ctx, env.ID, lifecycle.EnvDefinitiveFailure); err != nil {
+		return err
+	}
+	if runtime.ContainerID != nil && *runtime.ContainerID != "" {
+		if err := l.Runtime.Remove(ctx, *runtime.ContainerID); err != nil {
+			return err
+		}
+	}
+	if err := l.absent(ctx, env, runtime); err != nil {
+		return err
+	}
+	if err := l.Mounts.NoteDetached(ctx, runtime.ID); err != nil {
+		return err
+	}
+	return errors.New("mount inspection did not match the plan")
+}
+
+func (l *Loop) absent(ctx context.Context, env sqlcgen.Environment, runtime sqlcgen.RuntimeInstance) error {
+	if runtime.ContainerID != nil && *runtime.ContainerID != "" {
+		_, err := l.Runtime.Inspect(ctx, *runtime.ContainerID)
+		if err == nil {
+			return errors.New("container still present")
+		}
+		if !errors.Is(err, ErrNotFound) {
+			return err
+		}
+	}
+	found, err := l.Runtime.FindByLabels(ctx, identityLabels(env, runtime))
+	if err != nil {
+		return err
+	}
+	if len(found) != 0 {
+		return errors.New("labeled container still present")
+	}
+	return nil
+}
+
 func (l *Loop) start(ctx context.Context, env sqlcgen.Environment, runtime sqlcgen.RuntimeInstance) error {
 	if runtime.ContainerID == nil || *runtime.ContainerID == "" {
 		return nil
+	}
+	if l.Mounts != nil {
+		ok, err := l.Mounts.MountsVerified(ctx, runtime.ID)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
+		}
 	}
 	seen, err := l.Runtime.Inspect(ctx, *runtime.ContainerID)
 	if err != nil {
@@ -371,6 +554,15 @@ func (l *Loop) launch(ctx context.Context, env sqlcgen.Environment, runtime sqlc
 	}
 	if !ready {
 		return nil
+	}
+	if l.Mounts != nil {
+		ok, err := l.Mounts.MountsVerified(ctx, runtime.ID)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
+		}
 	}
 	spec, ok := decodeLaunch(job.LaunchSpec)
 	if !ok {
@@ -424,9 +616,19 @@ func (l *Loop) launch(ctx context.Context, env sqlcgen.Environment, runtime sqlc
 		if job.LogMaxBytes != nil {
 			logMax = uint64(*job.LogMaxBytes)
 		}
+		uid, gid := l.Policy.UID, l.Policy.GID
+		if l.Mounts != nil {
+			projectUID, projectGID, ok, err := l.Mounts.JobIdentity(ctx, env.ProjectID)
+			if err != nil {
+				return err
+			}
+			if ok {
+				uid, gid = projectUID, projectGID
+			}
+		}
 		view, err = launcher.Launch(ctx, l.NewID(), Command{
 			Argv: spec.GetArgv(), Env: envPairs, WorkDir: spec.GetWorkingDirectory(),
-			UID: l.Policy.UID, GID: l.Policy.GID, LogMaxBytes: logMax,
+			UID: uid, GID: gid, LogMaxBytes: logMax,
 			AttemptID: attempt.ID, EnvironmentID: env.ID, JobID: job.ID, Generation: uint64(runtime.Generation),
 		})
 		if err != nil {
@@ -526,6 +728,22 @@ func (l *Loop) remove(ctx context.Context, env sqlcgen.Environment, runtime sqlc
 	if runtime.ContainerID != nil && *runtime.ContainerID != "" {
 		if err := l.Runtime.Remove(ctx, *runtime.ContainerID); err != nil {
 			return err
+		}
+	}
+	if l.Mounts != nil {
+		if err := l.absent(ctx, env, runtime); err != nil {
+			return err
+		}
+		if err := l.Mounts.NoteDetached(ctx, runtime.ID); err != nil {
+			return err
+		}
+		if err := hit("after_detach_before_release"); err != nil {
+			return err
+		}
+		if env.DesiredState == lifecycle.DesiredDeleted {
+			if err := l.Mounts.ReleaseEnvironment(ctx, env.ID); err != nil {
+				return err
+			}
 		}
 	}
 	return l.applyEnv(ctx, env.ID, lifecycle.EnvRuntimeRemoved)
