@@ -297,22 +297,33 @@ M5 is two stages. M5a runs on the current Docker daemon. M5b enables `userns-rem
 
 **Requirements covered:** FR-52 for the recorded image, project-identity, and bind-mount cases. The record does not call that a hostile-code sandbox.
 
-### M6 — Resource budgets and admission
+### M6 — Resource enforcement, host capacity, and scheduling
 
-**Build:**
-- systemd parent slices: `platform-control.slice`, `platform-workload.slice`, and one slice per project. Docker `CgroupParent` set per runtime.
-- Read effective limits from `/sys/fs/cgroup` and block admission on a missing controller or a mismatch.
-- Admission ledger with full memory, swap, and PID reservations and bounded CPU-limit overcommit. Allocation states `RESERVED` through `RELEASED`.
-- Per-project FIFO queue with a durable enqueue sequence. Bypass and aging come after basic FIFO passes.
-- Cancellation path that does not need a new process inside an exhausted PID budget.
+M6 is in V1. The contract is ADR-0014. M7 through M9 are not started until the M6 gates have a recorded pass. No pool size, PSI threshold, or overcommit factor is compiled in. The first CPU overcommit experiment uses 1.0. A 4 GB workload pool is a lab fixture for one check, not a platform default.
+
+**Build, in order:**
+
+| Stage | Work |
+| --- | --- |
+| M6.1 | systemd slices through the D-Bus API, Docker `CgroupParent` from the internal project id, control and workload budgets, fail closed when cgroup v2 or the systemd cgroup driver is missing. |
+| M6.2 | Capacity ledger, the allocation allow-list, idempotent reserve and release, startup reconciliation. |
+| M6.3 | Read-only kernel verification before job admission, bound to the runtime generation. |
+| M6.4 | Weighted dominant-resource fairness and strict per-project FIFO. No bypass and no aging. |
+| M6.5 | When the launcher `Cancel` cannot finish, the broker stops that generation's workload container. No `docker exec` and no new sidecar channel. |
+| M6.6 | PSI admission states `NORMAL`, `PRESSURED`, and `CRITICAL`, with hysteresis. |
+| M6.7 | XFS project quotas on storage resources. Writable layers, images, container logs, temporary files, and shared metadata stay documented limitations. |
+| M6.8 | The lab gates. The milestone is not complete when this row is written. |
 
 **Check yourself:**
-- `systemd-cgls` shows the slice tree in `ARCHITECTURE.MD`.
-- With a 4 GB workload pool, two 2 GB environments start and a third waits as `WAITING_CAPACITY`.
-- A fork bomb reaches the PID limit and `aic job cancel` still ends it.
-- `cat memory.max` in the runtime's cgroup matches the requested limit.
+- `systemd-cgls` shows `platform.slice`, `platform-control.slice`, `platform-workload.slice`, and `platform-workload-<project-id>.slice`. The sidecar is under the control slice.
+- With a 4 GB workload-pool fixture, two 2 GB environments start and a third waits as `WAITING_CAPACITY`.
+- A fork bomb reaches the PID limit and `aic job cancel` still ends it, including when the launcher session is down.
+- `memory.max` in the runtime cgroup matches the reservation.
+- Two projects with different weights admit in the order the ADR-0014 formula specifies.
+- A crash after the reservation commit does not create a second container and does not drop the charge.
+- Filling the byte quota or the inode quota stops that write. Deleting the environment leaves the resource in place. The charge remains until purge and the XFS report agree.
 
-**Requirements covered:** FR-17, FR-30, FR-93 through FR-107, gates VG-07, VG-08, VG-10, VG-11, VG-13.
+**Requirements covered:** FR-17, FR-30, FR-93 through FR-107, gates VG-07, VG-08, VG-09, VG-10, VG-11, VG-13, and VG-14. The failpoints in ADR-0014 are the M6 part of VG-12.
 
 ### M7 — Networks, discovery, and firewall
 
@@ -364,10 +375,12 @@ M5 is two stages. M5a runs on the current Docker daemon. M5b enables `userns-rem
 | Certificate renewal within a generation, and authority rotation | After the M4 issuance recorded in ADR-0012 | ADR-0004, ADR-0012 |
 | Terminal session model and reconnect | After M4 | `ARCHITECTURE.MD` |
 | Firewall backend qualification | M7 | FR-89 |
-| Numerical defaults in ADR-0008 | M6 to M8 | FR-72, FR-85, FR-91, FR-101, FR-105 |
+| Subnet prefix, port pool, and exposure drain deadline | M7 to M8 | FR-72, FR-85, FR-91 |
+| Go package for the systemd D-Bus client | First M6 code that would add a package | ADR-0014 |
+| M6 numeric configuration (pool sizes, `memory.low`, `cpu.weight`, PSI thresholds) | Compiling a default | FR-101, FR-105. The policy is decided. The numbers stay daemon configuration. |
 | Heartbeat timing and reconnect backoff | Launcher channel work beyond the M3 log read | ADR-0010 |
 | Log retention, and retrieval from a stopped container | Any work that keeps logs after the launcher exits | ADR-0010 |
 
 ## Scope note
 
-The requirements contain 111 functional requirements. M3 is the first slice that is usable day to day. Decide where V1 stops, for example after M5, before committing effort to M6 through M9.
+The requirements contain 111 functional requirements. M3 is the first slice that is usable day to day. M6 is in V1. M7 through M9 wait until the M6 validation file records a pass. M6 is not complete when ADR-0014 is accepted.

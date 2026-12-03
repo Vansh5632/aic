@@ -91,7 +91,7 @@ While `--remap-user` is `none`, the recorded file owner is `--job-uid` and `--jo
 
 ### Quotas
 
-Byte and inode quotas stay with FR-98 and M6. Git imports and clones are not charged in M5. FR-52 is not met by M5a.
+Byte and inode quotas are M6, recorded in ADR-0014. Each storage resource receives a durable XFS project-quota id. The project total is a SQLite sum, because XFS project quotas are not a hierarchy. The reservation survives environment stop and is released only after verified purge and a verified quota removal. Git imports and clones are not charged in M5, and ADR-0014 leaves them uncharged. FR-52 is not met by M5a.
 
 ### Mount plan and admission
 
@@ -124,7 +124,7 @@ The lab provisioning file sets Docker `userns-remap` to `default` as part of M5b
 
 - Backup archive format, encryption, and recovery-time objectives. Those stay with M9.
 - A restore that takes over an existing resource id.
-- Filesystem project quotas.
+- Filesystem project quotas, which ADR-0014 now records for M6. This ADR's ownership, binding, mount, and revoke rules are unchanged.
 - Linked Git worktrees, Docker named volumes, and a shared writable mount.
 - Rootless Docker and idmapped mounts.
 

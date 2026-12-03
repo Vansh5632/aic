@@ -470,3 +470,7 @@ M2 is closed only when this specification is finalized, the implementation match
 **Benefits:** M3 and later milestones share one admission rule, one journal state machine, one idempotency scope, and one crash-recovery contract. A completion that races a cancel has a recorded winner. A second job, a blind relaunch, and a stale session have recorded refusals. The database, not only Go checks, holds the single slot, the idempotency key, the terminal outcome, and the session epoch.
 
 **Costs:** The pure lifecycle function, the journal, and the store each enforce part of the same contract. M2 still does not run a workload, so the external-effect adapters and their crash tests arrive later.
+
+## Later record
+
+ADR-0014 adds the runtime-allocation lifecycle, the storage-quota reservation lifecycle, admission-request classes, and the PSI states. Those states are not environment states and not job states. The allow-list in this ADR is unchanged. A job still takes no second allocation. Release of a runtime charge still waits for verified absence. A timeout still does not release a charge and still does not record a terminal job outcome. The operation journal in this ADR is the intent record for the systemd, Docker, and quota calls. ADR-0014 does not add a second journal.

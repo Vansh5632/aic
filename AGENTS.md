@@ -99,7 +99,7 @@ Reject a change that breaks any of these. The requirement text in `REQUIREMENTS.
 - **FR-32.** V1 is owner-operated isolation. It is not a sandbox for deliberately hostile code, and it is not multi-tenant or kernel-level isolation.
 - **FR-18, FR-31.** Live process memory and undeclared container writable-layer data are outside the durability guarantee.
 - A verification gate in ADR-0006, ADR-0007, or ADR-0008 is unrun until a file under `docs/qualification/` records that run. ADR-0006 gates 1 through 9 are recorded in `docs/qualification/m1-2026-11-27.md`. `userns-remap`, iptables-nft, the cgroup hierarchy, backup, and restore stay unrun. The two gate 5 windows that need the execution journal were not run.
-- Numerical defaults in ADR-0008 (subnet prefix length, port pool, drain deadline, CPU overcommit, scheduler aging, pressure thresholds) stay experimental hypotheses.
+- Subnet prefix length, the port pool, and the exposure drain deadline stay experimental hypotheses. M6 pool sizes, `memory.low`, `cpu.weight`, and PSI thresholds are required daemon configuration and are not compiled defaults. The first CPU overcommit experiment is 1.0. Scheduler bypass and aging are deferred.
 - The three ADR-0002 termination durations are daemon configuration. The lab values of 10 seconds, 15 seconds, and 5 seconds are experimental and are not compiled in as platform defaults. A deadline or a delivered signal is not proof of termination.
 
 ## Open decisions that stop implementation
@@ -110,7 +110,9 @@ The full list is "Open, and not part of a closed decision" in `ARCHITECTURE.MD` 
 | --- | --- |
 | Certificate issuance and rotation, and sidecar responsibilities relative to the launcher | M4 |
 | Firewall backend qualification | M7 |
-| Numerical defaults in ADR-0008 | M6 through M8 |
+| Subnet prefix, port pool, and exposure drain deadline | M7 through M8 |
+| Go package for the systemd D-Bus client | The first M6 change that would add a package |
+| Compiling an M6 pool size, `memory.low`, `cpu.weight`, or PSI threshold | Any M6 change that needs a number the operator did not set |
 | Heartbeat timing and reconnect backoff | Launcher channel work beyond the M3 log read |
 | Log retention, and retrieval from a stopped container | Any work that keeps logs after the launcher exits |
 
@@ -120,7 +122,7 @@ When a task needs one of these, write the design note or ask. Do not invent the 
 
 A behavior change updates the requirement and the ADR in the same change as the code. A new decision becomes the next ADR. Edit an accepted ADR to match code only when the task asks for that design change.
 
-Supersession is explicit. ADR-0003's in-container placement is already superseded. ADR-0011 supersedes ADR-0003's Phase 1.2 lifecycle authority for the paths it records, and it supersedes ADR-0002's rejection of a conflicting environment start, stop, or delete while a mutation is active. ADR-0002's shutdown order remains. Its three termination durations are daemon configuration, and the lab values are not platform defaults. ADR-0008's cgroup wording has not superseded the runtime-managed cgroup sentences in ADR-0005 and ADR-0006. ADR-0008's exposure and fencing steps are a proposed refinement of ADR-0002, not an approved replacement.
+Supersession is explicit. ADR-0003's in-container placement is already superseded. ADR-0011 supersedes ADR-0003's Phase 1.2 lifecycle authority for the paths it records, and it supersedes ADR-0002's rejection of a conflicting environment start, stop, or delete while a mutation is active. ADR-0002's shutdown order remains. Its three termination durations are daemon configuration, and the lab values are not platform defaults. ADR-0014 supersedes the runtime-only cgroup sentences in ADR-0005 and ADR-0006, and it supersedes the ADR-0008 round-robin scheduler, the 1.5 overcommit hypothesis as the value under test, and the pressure name `CONSTRAINED`. The launcher, sidecar placement, storage ownership, and the ADR-0011 environment and job transitions stay in force. ADR-0008's exposure and fencing steps remain a proposed refinement of ADR-0002, not an approved replacement.
 
 ## Evidence
 
