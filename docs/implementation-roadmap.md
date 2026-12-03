@@ -262,7 +262,7 @@ Interactive terminal sessions (FR-05) need a design first. Reconnect behavior is
 
 ### M5 — Project storage
 
-**Prerequisite decision:** ADR-0013. It records the M5 state tables, detach rule, revoke behavior, mount targets, host layout, import root, and anonymous Git clone. It does not supersede ADR-0007.
+**Prerequisite decision:** ADR-0013. It records the M5 state tables, detach rule, revoke behavior, mount targets, host layout, import root, and anonymous Git clone. It does not supersede ADR-0007. The lab gates passed on the pinned VM at 8905a9a with a clean worktree. The record is `docs/qualification/m5-2026-12-03.md`.
 
 M5 is two stages. M5a runs on the current Docker daemon. M5b enables `userns-remap`.
 
@@ -283,7 +283,7 @@ M5 is two stages. M5a runs on the current Docker daemon. M5b enables `userns-rem
 - A mount target of `/run/platform` is rejected. A symlink swapped into the source path is refused.
 - Failpoints at commit, publication, Docker create, inspect, detach, quarantine, and partial purge each recover without an empty replacement resource.
 
-**Requirements covered:** FR-33 through FR-51, FR-53 through FR-63, and the FR-66 cases other than clean-install restore and `userns-remap`. FR-52 stays unmet.
+**Requirements covered:** FR-33 through FR-51, FR-53 through FR-63, and the FR-66 cases other than clean-install restore. Clean-install restore stays with M9.
 
 #### M5b — userns-remap and project identity
 
@@ -295,7 +295,7 @@ M5 is two stages. M5a runs on the current Docker daemon. M5b enables `userns-rem
 - `CHANGE_OWNER` for a resource created before remap, refused while a mount is still verified or unknown.
 - The FR-52 compatibility gate on alpine, distroless, and debian, then a rerun of the M3 and M4 gates on the remapped daemon.
 
-**Requirements covered:** FR-52, as a gate to run, not as a result already passed.
+**Requirements covered:** FR-52 for the recorded image, project-identity, and bind-mount cases. The record does not call that a hostile-code sandbox.
 
 ### M6 — Resource budgets and admission
 

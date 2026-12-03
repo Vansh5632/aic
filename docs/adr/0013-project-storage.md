@@ -1,6 +1,6 @@
 # ADR-0013: Project Storage Implementation
 
-- **Status:** Accepted for the M5 choices it records. Not a qualification result. FR-52 stays unmet until the M5b gate is recorded as a pass.
+- **Status:** Accepted for the M5 choices it records. The lab qualification is `docs/qualification/m5-2026-12-03.md`.
 - **Date:** 2026-12-02
 - **Scope:** How M5 implements ADR-0007 on the current single host: resource and binding states, detach, revoke, mount targets, the host directory layout, import, anonymous Git clone, and the M5b user-namespace addendum
 - **Related:** ADR-0007 (Project Storage), ADR-0011 (Lifecycle, Journal, and Crash Recovery), FR-33 through FR-63, FR-66, FR-52
@@ -118,7 +118,7 @@ When a remap user is set, creating a project allocates the next container uid an
 
 Changing an existing resource's owner is `CHANGE_OWNER`. It is refused while any mount instance for that resource is `VERIFIED_RO`, `VERIFIED_RW`, or `UNKNOWN`. It chowns the payload once, without following symlinks, to the project's mapped host id. Start does not do that walk.
 
-The lab provisioning file sets Docker `userns-remap` to `default` as part of M5b. Image, subuid, filesystem, and bind-mount compatibility are still a gate. A failed gate reopens the mechanism in ADR-0007. This addendum does not record that gate as passed.
+The lab provisioning file sets Docker `userns-remap` to `default` as part of M5b. Image, subuid, filesystem, and bind-mount compatibility are the M5b gate. A failed gate reopens the mechanism in ADR-0007. The passing run is `docs/qualification/m5-2026-12-03.md`.
 
 ## What this ADR does not decide
 
@@ -130,4 +130,4 @@ The lab provisioning file sets Docker `userns-remap` to `default` as part of M5b
 
 ## Qualification
 
-M5a and M5b are not closed by this ADR. The gate list is FR-66, except the clean-install restore, which is M9, and the user-namespace compatibility test, which is M5b. Power-loss crashes are outside a daemon-crash run.
+This ADR does not replace the qualification record. The gate list is FR-66, except the clean-install restore, which is M9. The user-namespace cases are part of that record. A published resource survived one hard power cut; a cut in the middle of a copy was not the recorded run.

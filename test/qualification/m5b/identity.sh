@@ -168,14 +168,23 @@ fi
 if cli env delete web --project "$proj" --idempotency-key m5b-delete >/dev/null; then
   gone=0
   for _ in $(seq 1 90); do
-    if [[ "$(cli env status web --project "$proj" 2>/dev/null | awk 'NR==1 {print $4}')" == "ABSENT" ]]; then
+    pair="$(python3 - "$db" "$env_id" <<'PY'
+import sqlite3, sys
+row = sqlite3.connect(sys.argv[1]).execute(
+    "select desired_state, observed_state from environments where id=?", (sys.argv[2],)).fetchone()
+print("" if row is None else f"{row[0]} {row[1]}")
+PY
+)"
+    if [[ "$pair" == "DELETED ABSENT" ]]; then
       gone=1
       break
     fi
     sleep 0.5
   done
-  if [[ "$gone" != 1 ]]; then
-    fail "environment did not reach ABSENT"
+  if [[ "$gone" == 1 ]]; then
+    pass "environment delete reached ABSENT"
+  else
+    fail "environment did not reach ABSENT (${pair:-missing})"
   fi
 else
   fail "environment delete was rejected"
