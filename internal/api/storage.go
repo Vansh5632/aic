@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"fmt"
 
 	apiv1 "github.com/vansh5632/aic/gen/go/api/v1"
 	"github.com/vansh5632/aic/internal/storage"
@@ -15,7 +16,10 @@ type StorageAPI struct {
 }
 
 func (s *StorageAPI) CreateResource(ctx context.Context, req *apiv1.CreateResourceRequest) (*apiv1.CreateResourceResponse, error) {
-	row, err := s.Storage.CreateResource(ctx, req.GetIdempotencyKey(), req.GetProjectId(), req.GetKind(), req.GetImportPath(), req.GetGitUrl())
+	if req.GetByteQuota() <= 0 || req.GetInodeQuota() <= 0 {
+		return nil, statusFrom(fmt.Errorf("byte and inode quotas are required: %w", storage.ErrRejected))
+	}
+	row, err := s.Storage.CreateResource(ctx, req.GetIdempotencyKey(), req.GetProjectId(), req.GetKind(), req.GetImportPath(), req.GetGitUrl(), req.GetByteQuota(), req.GetInodeQuota())
 	if err != nil {
 		return nil, statusFrom(err)
 	}

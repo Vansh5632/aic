@@ -260,12 +260,12 @@ INSERT INTO storage_resources (
 
 -- name: GetStorageResource :one
 SELECT id, project_id, kind, state, generation, backend_object_id, owner_uid, owner_gid,
-  identity_dev, identity_ino, payload_dev, payload_ino, deletion_operation_id, purged_at, created_at
+  identity_dev, identity_ino, payload_dev, payload_ino, deletion_operation_id, purged_at, created_at, xfs_projid
 FROM storage_resources WHERE id = ?;
 
 -- name: ListStorageResourcesByProject :many
 SELECT id, project_id, kind, state, generation, backend_object_id, owner_uid, owner_gid,
-  identity_dev, identity_ino, payload_dev, payload_ino, deletion_operation_id, purged_at, created_at
+  identity_dev, identity_ino, payload_dev, payload_ino, deletion_operation_id, purged_at, created_at, xfs_projid
 FROM storage_resources WHERE project_id = ? ORDER BY created_at, id;
 
 -- name: MarkStorageResourceReady :execrows

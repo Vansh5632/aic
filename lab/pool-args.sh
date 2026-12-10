@@ -1,0 +1,31 @@
+# shellcheck shell=bash
+# Builds AIC_POOL_ARGS from the lab fixture. Source this file; do not execute it.
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck disable=SC1091
+source "$here/m6-pools.env"
+AIC_POOL_ARGS=(
+  --workload-cpu-millis "$WORKLOAD_CPU_MILLIS"
+  --workload-memory-bytes "$WORKLOAD_MEMORY_BYTES"
+  --workload-pids "$WORKLOAD_PIDS"
+  --workload-swap-bytes "$WORKLOAD_SWAP_BYTES"
+  --control-cpu-millis "$CONTROL_CPU_MILLIS"
+  --control-memory-bytes "$CONTROL_MEMORY_BYTES"
+  --control-pids "$CONTROL_PIDS"
+  --control-swap-bytes "$CONTROL_SWAP_BYTES"
+  --headroom-memory-bytes "$HEADROOM_MEMORY_BYTES"
+  --control-memory-low-bytes "$CONTROL_MEMORY_LOW_BYTES"
+  --cpu-weight "$CPU_WEIGHT"
+  --cpu-overcommit-numerator "$CPU_OVERCOMMIT_NUMERATOR"
+  --cpu-overcommit-denominator "$CPU_OVERCOMMIT_DENOMINATOR"
+  --storage-byte-pool "$STORAGE_BYTE_POOL"
+  --storage-inode-pool "$STORAGE_INODE_POOL"
+  --psi-cpu-high "$PSI_CPU_HIGH"
+  --psi-cpu-low "$PSI_CPU_LOW"
+  --psi-memory-high "$PSI_MEMORY_HIGH"
+  --psi-memory-low "$PSI_MEMORY_LOW"
+  --psi-io-high "$PSI_IO_HIGH"
+  --psi-io-low "$PSI_IO_LOW"
+  --psi-sample "$PSI_SAMPLE"
+  --psi-sustain "$PSI_SUSTAIN"
+  --psi-recovery "$PSI_RECOVERY"
+)

@@ -4,7 +4,7 @@
 
 Phase 1.1 through Phase 1.4 decisions that were accepted as direction remain in force. Component boundaries, communication direction, privilege placement, and project-storage ownership are chosen. Phase 1.5 networking, service exposure, and firewall enforcement follow [ADR-0008](docs/adr/0008-networking-service-exposure-and-resource-management.md). That record is proposed for acceptance as V1 architectural direction. Resource budgets, the capacity ledger, and scheduling follow [ADR-0014](docs/adr/0014-resource-enforcement-and-scheduling.md), which is accepted for the M6 decisions it records. Accepting or restating the direction does not mean the guarantees have been proven.
 
-ADR-0006 selects the restricted workload launcher and the broker-owned Docker Attach path. ADR-0007 selects project-owned storage, explicit bindings, mount verification, and recovery contracts. ADR-0008 selects project-owned networks, an independent exposure gateway, default-deny host policy, hybrid cgroups, and transactional admission. The verification gates in those records have not been run. Concrete protocol schema, process-containment limits, and the ADR-0008 numerical defaults that ADR-0014 did not close remain open. M6 is in V1. M7 through M9 wait until the M6 gates pass. The three termination durations are daemon configuration recorded in ADR-0002. The lab values are experimental and are not platform defaults. Those items are listed at the end.
+ADR-0006 selects the restricted workload launcher and the broker-owned Docker Attach path. ADR-0007 selects project-owned storage, explicit bindings, mount verification, and recovery contracts. ADR-0008 selects project-owned networks, an independent exposure gateway, default-deny host policy, hybrid cgroups, and transactional admission. The verification gates in those records have not been run. Concrete protocol schema, process-containment limits, and the ADR-0008 numerical defaults that ADR-0014 did not close remain open. M6 is in V1. The M6 gates passed and are recorded in `docs/qualification/m6-2026-12-10.md`. M7 through M9 stay unstarted. The three termination durations are daemon configuration recorded in ADR-0002. The lab values are experimental and are not platform defaults. Those items are listed at the end.
 
 ADR-0007's storage lifecycle is unchanged. Quotas and capacity accounting sit beside that lifecycle. They do not change who owns a `StorageResource`, who may write it, or when a writer is fenced.
 
@@ -107,6 +107,8 @@ flowchart TB
 ```
 
 The boxes inside the trusted boundary are responsibilities. This document does not require them to be separate operating-system processes. On a single host the control plane, admission controller, storage manager, network control, and worker may share a process. The exposure gateway is a separate unprivileged host process. The firewall installer is a narrow privileged helper under the broker's authority. Those choices are separate from the sidecar stream and from the Docker Attach session.
+
+The control socket is the operator boundary. `aicd` creates it and sets mode 0660 in `cmd/aicd/main.go`. Membership in the socket's group is full control of environments, jobs, and storage.
 
 Only the worker opens the privileged runtime edge, resolves a backend object to a host location, creates mounts, and creates or attaches managed networks. The sidecar's arrow is the management connection it initiates on the platform control network. The launcher arrow is the broker-owned Docker Attach session from ADR-0006. The gateway arrow is authorized TCP forwarding for a current route. It is not a management channel. That launch path and the Phase 1.5 network path are direction. Their verification gates have not been passed. Attach is not authorization, replay protection, or a durability guarantee. A route grant is not application authentication.
 
@@ -410,7 +412,7 @@ Cancellation cannot depend on spawning `docker exec` when the PID budget is full
 
 ADR-0007 remains authoritative for durable ownership, mount mode, and writer fencing. A byte or inode quota is not an I/O throughput guarantee. An I/O rate limit does not prevent eventual disk exhaustion. A quota does not authorize sharing writable data.
 
-ADR-0014 enforces XFS project quotas on each host-directory storage resource. Each resource has one quota id, and that id is never reused. Project and host totals are ledger sums, because those quotas are not a hierarchy. The reservation survives stop and recreate and is released only after verified deletion. Container writable layers, Docker images, container logs, temporary files, and metadata on a shared filesystem are outside the quota. M6 does not claim host-wide storage protection while those paths are uncovered. Free blocks and inodes are monitoring signals, not enforcement. The quota gates have not been run.
+ADR-0014 enforces XFS project quotas on each host-directory storage resource. Each resource has one quota id, and that id is never reused. Project and host totals are ledger sums, because those quotas are not a hierarchy. The reservation survives stop and recreate and is released only after verified deletion. Container writable layers, Docker images, container logs, temporary files, and metadata on a shared filesystem are outside the quota. M6 does not claim host-wide storage protection while those paths are uncovered. Free blocks and inodes are monitoring signals, not enforcement. The quota gates passed and are recorded in `docs/qualification/m6-2026-12-10.md`.
 
 A strict storage-containment claim requires verified quotas on every supported write path. An unsupported backend may be offered only as an explicitly authorized monitoring-only development configuration, with the reduced guarantee disclosed. I/O limiting depends on the real device and writeback behavior. Page charges and delayed writeback can remain after a task exits.
 
@@ -670,8 +672,8 @@ None of the Docker Attach, `userns-remap`, mount-isolation, sync, crash, backup,
 - Docker embedded DNS with reserved aliases, explicit `ServiceDefinition` records, and generation-bound `ServiceEndpoint` observations. No custom DNS server.
 - An independent unprivileged IPv4 loopback TCP gateway, dynamic listener reservations, broker-verified routes, and coordinated draining before endpoint reuse.
 - Default-deny policy for managed paths, covering host input, output, and forward, plus the bridge, with Docker left in charge of its own NAT and filtering.
-- Hybrid cgroups v2: systemd-managed parent slices, Docker-managed runtime limits, mandatory finite CPU, memory, and PID ceilings, and separate bounded infrastructure pools.
-- Single-host transactional admission with full memory and PID reservations, a configured static CPU-limit factor, weighted dominant-resource fairness, and PSI pressure gating, as recorded in ADR-0014. The gates have not been run.
+- Hybrid cgroups v2: systemd-managed parent slices, Docker-managed runtime limits, mandatory finite CPU, memory, and PID ceilings, and separate bounded infrastructure pools. `internal/systemd` opens the D-Bus connection with `github.com/coreos/go-systemd/v22/dbus`. `cmd/aicd` wires it. The journal and the broker do not.
+- Single-host transactional admission with full memory and PID reservations, a configured static CPU-limit factor, weighted dominant-resource fairness, and PSI pressure gating, as recorded in ADR-0014. The gates passed and are recorded in `docs/qualification/m6-2026-12-10.md`.
 - Go for orchestration and infrastructure programs, and Rust for `aic-launcher`. This is proposed in ADR-0009. M0 already used that selection.
 - Launcher protocol v1: the frame layout, `HELLO`, `LAUNCH`, `INSPECT`, `CANCEL`, shutdown, session epochs, and error codes. The M3 log read is recorded in ADR-0010 and is not yet in the proto file. This protocol is proposed in ADR-0010. ADR-0006 gates 1 through 9 passed on the lab VM; the record is `docs/qualification/m1-2026-11-27.md`. The two gate 5 windows that need the execution journal were not run.
 - Environment names unique within a project until verified deletion, immutable environment IDs, and recreation that keeps the ID and allocates a new runtime generation. Desired runtime configuration on the environment and an immutable snapshot on each generation, including an explicit image reference, resolved image ID, and CPU, memory, and PID limits. Recorded in ADR-0011. Not yet implemented.
@@ -685,7 +687,6 @@ None of the Docker Attach, `userns-remap`, mount-isolation, sync, crash, backup,
 - The execution journal's location and intent-before-effect order are ADR-0011. Crash durability of that store is not a passed test. Sidecar startup order and the liveness policy after sidecar failure are recorded in ADR-0012.
 - Terminal session reconnect behavior.
 - Docker Engine, `userns-remap`, bind-mount, firewall-backend, cgroup, and Attach compatibility on the supported host. Failure of a critical gate reopens the affected mechanism. It does not silently drop the ownership, isolation, or admission invariants.
-- The Go package that owns the systemd D-Bus client. ADR-0014 leaves the placement unresolved. `cmd/aicd` wires the client. The journal does not open D-Bus.
 - Whether ADR-0008's exposure and fencing steps are recorded as an approved addition to the ADR-0002 procedure. They are documented as a proposed refinement. The ADR-0002 procedure remains. Its three termination durations are daemon configuration. The exposure drain deadline remains unaccepted.
 - Backup archive format, encryption details, and recovery-time or recovery-point objectives.
 - A selective restore protocol that would replace an existing resource identity. Selective import currently assigns new IDs.
@@ -693,7 +694,7 @@ None of the Docker Attach, `userns-remap`, mount-isolation, sync, crash, backup,
 - Numerical defaults that ADR-0014 did not close: subnet prefix length, port pool, and the exposure drain deadline. M6 pool sizes, `memory.low`, `cpu.weight`, and PSI thresholds are required configuration with no compiled value. The first CPU overcommit experiment is 1.0. Bypass and aging are deferred, not open scheduler choices.
 - Stronger gateway identity than verified address grants when Docker reuses an address unexpectedly. If that guarantee is required and not demonstrated, the affected exposure is blocked or the contract is narrowed.
 - Which firewall backend passes qualification. iptables-nft plus platform nftables is the candidate. It is not a passed result.
-- Whether the XFS quotas in ADR-0014 pass VG-09. Optional I/O limits, a non-zero workload swap allowance, and bandwidth shaping stay unqualified.
+- Optional I/O limits, a non-zero workload swap allowance, and bandwidth shaping stay unqualified.
 - The M2 lifecycle, journal, idempotency, fingerprint, and schema contract is ADR-0011. Its qualification run is not recorded.
 
 **Deferred**

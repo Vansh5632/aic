@@ -105,6 +105,7 @@ func projectCmd(socketPath *string) *cobra.Command {
 				})
 			},
 		},
+		projectBudgetCmd(socketPath),
 		&cobra.Command{
 			Use: "list",
 			RunE: func(cmd *cobra.Command, args []string) error {
@@ -184,6 +185,7 @@ func envCmd(socketPath *string) *cobra.Command {
 		envRecreateCmd(socketPath, &projectID),
 		envActionCmd(socketPath, &projectID, "delete"),
 		envStatusCmd(socketPath, &projectID),
+		envCancelAdmissionCmd(socketPath, &projectID),
 		envBindCmd(socketPath, &projectID),
 		envUnbindCmd(socketPath, &projectID),
 		envBindingsCmd(socketPath, &projectID),
@@ -191,6 +193,71 @@ func envCmd(socketPath *string) *cobra.Command {
 	cmd.PersistentFlags().StringVar(&projectID, "project", "", "Project id")
 	cmd.PersistentFlags().String("idempotency-key", "", "Idempotency key for create")
 	return cmd
+}
+
+func projectBudgetCmd(socketPath *string) *cobra.Command {
+	var weight, cpu, memory, pids, swap, bytes, inodes int64
+	cmd := &cobra.Command{
+		Use:  "budget PROJECT_ID",
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			req := &apiv1.SetProjectBudgetRequest{ProjectId: args[0], Weight: weight}
+			if cmd.Flags().Changed("cpu-millis") {
+				req.CpuMillis = &cpu
+			}
+			if cmd.Flags().Changed("memory-bytes") {
+				req.MemoryBytes = &memory
+			}
+			if cmd.Flags().Changed("pids") {
+				req.Pids = &pids
+			}
+			if cmd.Flags().Changed("swap-bytes") {
+				req.SwapBytes = &swap
+			}
+			if cmd.Flags().Changed("storage-bytes") {
+				req.StorageBytes = &bytes
+			}
+			if cmd.Flags().Changed("storage-inodes") {
+				req.StorageInodes = &inodes
+			}
+			return withCatalog(*socketPath, func(ctx context.Context, client apiv1.CatalogServiceClient) error {
+				resp, err := client.SetProjectBudget(ctx, req)
+				if err != nil {
+					return err
+				}
+				row := resp.GetBudget()
+				fmt.Printf("%s\tweight\t%d\tgeneration\t%d\n", row.GetProjectId(), row.GetWeight(), row.GetBudgetGeneration())
+				return nil
+			})
+		},
+	}
+	cmd.Flags().Int64Var(&weight, "weight", 1, "Project weight")
+	cmd.Flags().Int64Var(&cpu, "cpu-millis", 0, "Optional CPU budget")
+	cmd.Flags().Int64Var(&memory, "memory-bytes", 0, "Optional memory budget")
+	cmd.Flags().Int64Var(&pids, "pids", 0, "Optional process budget")
+	cmd.Flags().Int64Var(&swap, "swap-bytes", 0, "Optional swap budget")
+	cmd.Flags().Int64Var(&bytes, "storage-bytes", 0, "Optional storage byte budget")
+	cmd.Flags().Int64Var(&inodes, "storage-inodes", 0, "Optional storage inode budget")
+	return cmd
+}
+
+func envCancelAdmissionCmd(socketPath, projectID *string) *cobra.Command {
+	return &cobra.Command{
+		Use:  "admission-cancel NAME",
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return withEnv(*socketPath, func(ctx context.Context, client apiv1.EnvironmentServiceClient) error {
+				status, err := client.Status(ctx, &apiv1.StatusRequest{ProjectId: *projectID, Name: args[0]})
+				if err != nil {
+					return err
+				}
+				_, err = client.CancelAdmission(ctx, &apiv1.CancelAdmissionRequest{
+					ProjectId: *projectID, EnvironmentId: status.GetEnvironment().GetId(),
+				})
+				return err
+			})
+		},
+	}
 }
 
 func withCatalog(socketPath string, fn func(context.Context, apiv1.CatalogServiceClient) error) error {

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mattn/go-sqlite3"
@@ -55,6 +56,8 @@ type Service struct {
 	NewID      func() string
 	Durations  Durations
 	Identities *ProjectIdentities
+	mu         sync.Mutex
+	pressure   string
 }
 
 // New returns a service with random IDs and the current time.
@@ -140,6 +143,9 @@ func (s *Service) CreateEnvironment(ctx context.Context, key, projectID, name st
 // SubmitJob reserves the single slot. A stopped environment moves to desired RUNNING
 // in the same transaction. The job stays PENDING.
 func (s *Service) SubmitJob(ctx context.Context, key, environmentID string, spec *apiv1.LaunchSpec, logMaxBytes int64) (sqlcgen.Job, error) {
+	if s.currentPressure() == PressureCritical {
+		return sqlcgen.Job{}, fmt.Errorf("host pressure is critical: %w", ErrRejected)
+	}
 	if key == "" || environmentID == "" {
 		return sqlcgen.Job{}, fmt.Errorf("job fields are required: %w", ErrRejected)
 	}
@@ -171,6 +177,9 @@ func (s *Service) SubmitJob(ctx context.Context, key, environmentID string, spec
 		}
 		if !lifecycle.AdmissionAllowed(lifecycle.EnvState(env.ObservedState)) {
 			return fmt.Errorf("observed state %s: %w", env.ObservedState, ErrRejected)
+		}
+		if err := runtimeAdmitted(ctx, q, environmentID, 0, false); err != nil {
+			return err
 		}
 		existing, err := q.GetOperationByKey(ctx, sqlcgen.GetOperationByKeyParams{
 			ScopeType: scopeProject, ScopeID: env.ProjectID, IdempotencyKey: key,

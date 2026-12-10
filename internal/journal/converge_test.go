@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -328,11 +329,16 @@ type fakeRuntime struct {
 	creates    int
 	starts     int
 	stops      int
+	stopErr    error
+	stopHalts  bool
+	stoppedID  string
+	last       RuntimeSpec
 }
 
 func (f *fakeRuntime) ImageID(context.Context, string) (string, error) { return "sha256:abc", nil }
-func (f *fakeRuntime) Create(context.Context, RuntimeSpec) (string, error) {
+func (f *fakeRuntime) Create(_ context.Context, spec RuntimeSpec) (string, error) {
 	f.creates++
+	f.last = spec
 	return "new", nil
 }
 func (f *fakeRuntime) Start(context.Context, string) error {
@@ -343,8 +349,16 @@ func (f *fakeRuntime) Start(context.Context, string) error {
 	}
 	return nil
 }
-func (f *fakeRuntime) Stop(context.Context, string, int) error {
+func (f *fakeRuntime) Stop(_ context.Context, id string, _ int) error {
 	f.stops++
+	f.stoppedID = id
+	if f.stopErr != nil {
+		return f.stopErr
+	}
+	if f.stopHalts && len(f.found) > 0 {
+		f.found[0].Running = false
+		f.found[0].Status = "exited"
+	}
 	return nil
 }
 func (f *fakeRuntime) FindByLabels(context.Context, map[string]string) ([]Container, error) {
@@ -368,13 +382,14 @@ func (f *fakeRuntime) InspectMounts(context.Context, string) (MountInspection, e
 }
 
 type fakeLauncher struct {
-	instance string
-	helloErr error
-	hellos   int
-	launches int
-	cancels  int
-	inspect  AttemptView
-	cancel   AttemptView
+	instance   string
+	helloErr   error
+	hellos     int
+	launches   int
+	cancels    int
+	hangCancel bool
+	inspect    AttemptView
+	cancel     AttemptView
 }
 
 func (f *fakeLauncher) Hello(context.Context, uint64) (string, error) {
@@ -393,8 +408,12 @@ func (f *fakeLauncher) Launch(context.Context, string, Command) (AttemptView, er
 	f.inspect = AttemptView{Present: true, Phase: "RUNNING", GroupEmpty: true}
 	return f.inspect, nil
 }
-func (f *fakeLauncher) Cancel(context.Context, string, string, uint64) (AttemptView, error) {
+func (f *fakeLauncher) Cancel(ctx context.Context, _, _ string, _ uint64) (AttemptView, error) {
 	f.cancels++
+	if f.hangCancel {
+		<-ctx.Done()
+		return AttemptView{}, ctx.Err()
+	}
 	return f.cancel, nil
 }
 func (f *fakeLauncher) ReadLog(context.Context, string, string, uint64, uint64) ([]byte, uint64, bool, bool, error) {
@@ -531,7 +550,7 @@ func TestDeadlineExpiryDoesNotInventOutcome(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if job.Status != "CANCELING" || env.ObservedState != "RUNNING" || fake.stops != 0 {
+	if job.Status != "CANCELING" || env.ObservedState != "RUNNING" || fake.stops != 1 {
 		t.Fatalf("status %s observed %s stops %d", job.Status, env.ObservedState, fake.stops)
 	}
 	findings, err := db.Queries().ListRecoveryFindingsByAttempt(ctx, "a")
@@ -599,7 +618,7 @@ func TestHelloFailureDoesNotPersistEpoch(t *testing.T) {
 	}
 	loop := &Loop{DB: db, Now: func() time.Time { return time.Unix(0, 0).UTC() }}
 	launcher := &fakeLauncher{instance: "inst"}
-	if err := loop.hello(ctx, runtime, launcher); err != nil {
+	if err := loop.hello(ctx, ctx, runtime, launcher); err != nil {
 		t.Fatal(err)
 	}
 	session, err := db.Queries().GetSession(ctx, "rt")
@@ -607,7 +626,7 @@ func TestHelloFailureDoesNotPersistEpoch(t *testing.T) {
 		t.Fatalf("session %+v err %v", session, err)
 	}
 	launcher.helloErr = errors.New("attach failed")
-	if err := loop.hello(ctx, runtime, launcher); err == nil {
+	if err := loop.hello(ctx, ctx, runtime, launcher); err == nil {
 		t.Fatal("expected hello error")
 	}
 	session, err = db.Queries().GetSession(ctx, "rt")
@@ -1093,5 +1112,94 @@ func TestFR46MountMismatchFailsTheRuntime(t *testing.T) {
 	}
 	if env.ObservedState != string(lifecycle.EnvError) || !mounts.unknown || !mounts.detached {
 		t.Fatalf("state %s unknown %v detached %v", env.ObservedState, mounts.unknown, mounts.detached)
+	}
+}
+
+// chargingCapacity records ReserveRuntime and writes a charged row for that generation.
+// The journal package cannot import admission, so this stands in for the ledger.
+type chargingCapacity struct {
+	q           *sqlcgen.Queries
+	generations []int64
+}
+
+func (c *chargingCapacity) ReserveRuntime(ctx context.Context, projectID, environmentID string, generation, cpu, memory, pids, swap int64) error {
+	c.generations = append(c.generations, generation)
+	opID := fmt.Sprintf("op-charge-%d", generation)
+	if err := c.q.InsertOperation(ctx, sqlcgen.InsertOperationParams{
+		ID: opID, ScopeType: "PROJECT", ScopeID: projectID, IdempotencyKey: fmt.Sprintf("runtime/%s/%d", environmentID, generation),
+		Fingerprint: []byte("fp"), Payload: []byte("p"), State: "SUCCEEDED",
+		OperationType: "RESERVE_RUNTIME", TargetID: environmentID, Revision: 1, CreatedAt: "t",
+	}); err != nil {
+		return err
+	}
+	return c.q.InsertRuntimeAllocation(ctx, sqlcgen.InsertRuntimeAllocationParams{
+		ID: fmt.Sprintf("alloc-%d", generation), EnvironmentID: environmentID, ProjectID: projectID,
+		RuntimeGeneration: generation, OperationID: opID,
+		PolicyGeneration: 1, BudgetGeneration: 1, CpuMillis: cpu, MemoryBytes: memory, Pids: pids, SwapBytes: swap,
+		State: string(lifecycle.AllocReserved), CreatedAt: "t",
+	})
+}
+
+func (c *chargingCapacity) Advance(context.Context, string, int64, lifecycle.AllocEvent) error {
+	return nil
+}
+
+func (c *chargingCapacity) Admitted(context.Context, string, int64) (bool, error) {
+	return true, nil
+}
+
+func TestFR94ReleasedEmptyContainerAllocatesTheNextCharge(t *testing.T) {
+	db := openDB(t)
+	ctx := context.Background()
+	seedRunningEnv(t, ctx, db)
+	q := db.Queries()
+	if err := q.InsertRuntimeInstance(ctx, sqlcgen.InsertRuntimeInstanceParams{
+		ID: "rt", EnvironmentID: "e", ProjectID: "p", Generation: 1, CreatedAt: "t",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	empty := ""
+	if err := q.SetRuntimeObservation(ctx, sqlcgen.SetRuntimeObservationParams{ContainerID: &empty, ID: "rt"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.InsertOperation(ctx, sqlcgen.InsertOperationParams{
+		ID: "op-released", ScopeType: "PROJECT", ScopeID: "p", IdempotencyKey: "runtime/e/1",
+		Fingerprint: []byte("fp"), Payload: []byte("p"), State: "SUCCEEDED",
+		OperationType: "RESERVE_RUNTIME", TargetID: "e", Revision: 1, CreatedAt: "t",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.InsertRuntimeAllocation(ctx, sqlcgen.InsertRuntimeAllocationParams{
+		ID: "alloc-released", EnvironmentID: "e", ProjectID: "p", RuntimeGeneration: 1, OperationID: "op-released",
+		PolicyGeneration: 1, BudgetGeneration: 1, CpuMillis: 100, MemoryBytes: 1024, Pids: 16, SwapBytes: 0,
+		State: string(lifecycle.AllocReleased), CreatedAt: "t",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	capacity := &chargingCapacity{q: q}
+	n := 0
+	loop := &Loop{
+		DB: db, Runtime: &fakeRuntime{}, Capacity: capacity,
+		Now:    func() time.Time { return time.Unix(0, 0).UTC() },
+		NewID:  func() string { n++; return fmt.Sprintf("id-%d", n) },
+		Policy: Policy{LauncherPath: "/aic-launcher"},
+	}
+	if err := loop.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(capacity.generations) != 1 || capacity.generations[0] != 2 {
+		t.Fatalf("reserved generations %v", capacity.generations)
+	}
+	latest, err := q.GetLatestRuntime(ctx, "e")
+	if err != nil || latest.Generation != 2 || latest.ID == "rt" {
+		t.Fatalf("latest %+v err %v", latest, err)
+	}
+	rows, err := q.ListChargedRuntimeAllocations(ctx)
+	if err != nil || len(rows) != 1 || rows[0].RuntimeGeneration != 2 || rows[0].State == string(lifecycle.AllocReleased) {
+		t.Fatalf("charged %+v err %v", rows, err)
+	}
+	released, err := q.GetRuntimeAllocation(ctx, sqlcgen.GetRuntimeAllocationParams{EnvironmentID: "e", RuntimeGeneration: 1})
+	if err != nil || released.State != string(lifecycle.AllocReleased) {
+		t.Fatalf("released %+v err %v", released, err)
 	}
 }

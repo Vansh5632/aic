@@ -49,6 +49,8 @@ type OperationRequest struct {
 	BindingId           string                 `protobuf:"bytes,21,opt,name=binding_id,json=bindingId,proto3" json:"binding_id,omitempty"`
 	OwnerUid            int64                  `protobuf:"varint,22,opt,name=owner_uid,json=ownerUid,proto3" json:"owner_uid,omitempty"`
 	OwnerGid            int64                  `protobuf:"varint,23,opt,name=owner_gid,json=ownerGid,proto3" json:"owner_gid,omitempty"`
+	StorageBytes        int64                  `protobuf:"varint,24,opt,name=storage_bytes,json=storageBytes,proto3" json:"storage_bytes,omitempty"`
+	StorageInodes       int64                  `protobuf:"varint,25,opt,name=storage_inodes,json=storageInodes,proto3" json:"storage_inodes,omitempty"`
 	unknownFields       protoimpl.UnknownFields
 	sizeCache           protoimpl.SizeCache
 }
@@ -240,6 +242,20 @@ func (x *OperationRequest) GetOwnerUid() int64 {
 func (x *OperationRequest) GetOwnerGid() int64 {
 	if x != nil {
 		return x.OwnerGid
+	}
+	return 0
+}
+
+func (x *OperationRequest) GetStorageBytes() int64 {
+	if x != nil {
+		return x.StorageBytes
+	}
+	return 0
+}
+
+func (x *OperationRequest) GetStorageInodes() int64 {
+	if x != nil {
+		return x.StorageInodes
 	}
 	return 0
 }
@@ -1324,6 +1340,7 @@ type Environment struct {
 	DesiredPids         int64                  `protobuf:"varint,12,opt,name=desired_pids,json=desiredPids,proto3" json:"desired_pids,omitempty"`
 	SupervisorConnected bool                   `protobuf:"varint,13,opt,name=supervisor_connected,json=supervisorConnected,proto3" json:"supervisor_connected,omitempty"`
 	SupervisorEpoch     int64                  `protobuf:"varint,14,opt,name=supervisor_epoch,json=supervisorEpoch,proto3" json:"supervisor_epoch,omitempty"`
+	AdmissionClass      string                 `protobuf:"bytes,15,opt,name=admission_class,json=admissionClass,proto3" json:"admission_class,omitempty"`
 	unknownFields       protoimpl.UnknownFields
 	sizeCache           protoimpl.SizeCache
 }
@@ -1454,6 +1471,13 @@ func (x *Environment) GetSupervisorEpoch() int64 {
 		return x.SupervisorEpoch
 	}
 	return 0
+}
+
+func (x *Environment) GetAdmissionClass() string {
+	if x != nil {
+		return x.AdmissionClass
+	}
+	return ""
 }
 
 type SetConfigRequest struct {
@@ -2668,6 +2692,442 @@ func (x *ReadLogResponse) GetTruncated() bool {
 	return false
 }
 
+type SetProjectBudgetRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ProjectId     string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	Weight        int64                  `protobuf:"varint,2,opt,name=weight,proto3" json:"weight,omitempty"`
+	CpuMillis     *int64                 `protobuf:"varint,3,opt,name=cpu_millis,json=cpuMillis,proto3,oneof" json:"cpu_millis,omitempty"`
+	MemoryBytes   *int64                 `protobuf:"varint,4,opt,name=memory_bytes,json=memoryBytes,proto3,oneof" json:"memory_bytes,omitempty"`
+	Pids          *int64                 `protobuf:"varint,5,opt,name=pids,proto3,oneof" json:"pids,omitempty"`
+	SwapBytes     *int64                 `protobuf:"varint,6,opt,name=swap_bytes,json=swapBytes,proto3,oneof" json:"swap_bytes,omitempty"`
+	StorageBytes  *int64                 `protobuf:"varint,7,opt,name=storage_bytes,json=storageBytes,proto3,oneof" json:"storage_bytes,omitempty"`
+	StorageInodes *int64                 `protobuf:"varint,8,opt,name=storage_inodes,json=storageInodes,proto3,oneof" json:"storage_inodes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetProjectBudgetRequest) Reset() {
+	*x = SetProjectBudgetRequest{}
+	mi := &file_api_v1_metadata_proto_msgTypes[45]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetProjectBudgetRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetProjectBudgetRequest) ProtoMessage() {}
+
+func (x *SetProjectBudgetRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_metadata_proto_msgTypes[45]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetProjectBudgetRequest.ProtoReflect.Descriptor instead.
+func (*SetProjectBudgetRequest) Descriptor() ([]byte, []int) {
+	return file_api_v1_metadata_proto_rawDescGZIP(), []int{45}
+}
+
+func (x *SetProjectBudgetRequest) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *SetProjectBudgetRequest) GetWeight() int64 {
+	if x != nil {
+		return x.Weight
+	}
+	return 0
+}
+
+func (x *SetProjectBudgetRequest) GetCpuMillis() int64 {
+	if x != nil && x.CpuMillis != nil {
+		return *x.CpuMillis
+	}
+	return 0
+}
+
+func (x *SetProjectBudgetRequest) GetMemoryBytes() int64 {
+	if x != nil && x.MemoryBytes != nil {
+		return *x.MemoryBytes
+	}
+	return 0
+}
+
+func (x *SetProjectBudgetRequest) GetPids() int64 {
+	if x != nil && x.Pids != nil {
+		return *x.Pids
+	}
+	return 0
+}
+
+func (x *SetProjectBudgetRequest) GetSwapBytes() int64 {
+	if x != nil && x.SwapBytes != nil {
+		return *x.SwapBytes
+	}
+	return 0
+}
+
+func (x *SetProjectBudgetRequest) GetStorageBytes() int64 {
+	if x != nil && x.StorageBytes != nil {
+		return *x.StorageBytes
+	}
+	return 0
+}
+
+func (x *SetProjectBudgetRequest) GetStorageInodes() int64 {
+	if x != nil && x.StorageInodes != nil {
+		return *x.StorageInodes
+	}
+	return 0
+}
+
+type ProjectBudget struct {
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	ProjectId        string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	Weight           int64                  `protobuf:"varint,2,opt,name=weight,proto3" json:"weight,omitempty"`
+	BudgetGeneration int64                  `protobuf:"varint,3,opt,name=budget_generation,json=budgetGeneration,proto3" json:"budget_generation,omitempty"`
+	CpuMillis        *int64                 `protobuf:"varint,4,opt,name=cpu_millis,json=cpuMillis,proto3,oneof" json:"cpu_millis,omitempty"`
+	MemoryBytes      *int64                 `protobuf:"varint,5,opt,name=memory_bytes,json=memoryBytes,proto3,oneof" json:"memory_bytes,omitempty"`
+	Pids             *int64                 `protobuf:"varint,6,opt,name=pids,proto3,oneof" json:"pids,omitempty"`
+	SwapBytes        *int64                 `protobuf:"varint,7,opt,name=swap_bytes,json=swapBytes,proto3,oneof" json:"swap_bytes,omitempty"`
+	StorageBytes     *int64                 `protobuf:"varint,8,opt,name=storage_bytes,json=storageBytes,proto3,oneof" json:"storage_bytes,omitempty"`
+	StorageInodes    *int64                 `protobuf:"varint,9,opt,name=storage_inodes,json=storageInodes,proto3,oneof" json:"storage_inodes,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
+}
+
+func (x *ProjectBudget) Reset() {
+	*x = ProjectBudget{}
+	mi := &file_api_v1_metadata_proto_msgTypes[46]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ProjectBudget) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ProjectBudget) ProtoMessage() {}
+
+func (x *ProjectBudget) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_metadata_proto_msgTypes[46]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ProjectBudget.ProtoReflect.Descriptor instead.
+func (*ProjectBudget) Descriptor() ([]byte, []int) {
+	return file_api_v1_metadata_proto_rawDescGZIP(), []int{46}
+}
+
+func (x *ProjectBudget) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *ProjectBudget) GetWeight() int64 {
+	if x != nil {
+		return x.Weight
+	}
+	return 0
+}
+
+func (x *ProjectBudget) GetBudgetGeneration() int64 {
+	if x != nil {
+		return x.BudgetGeneration
+	}
+	return 0
+}
+
+func (x *ProjectBudget) GetCpuMillis() int64 {
+	if x != nil && x.CpuMillis != nil {
+		return *x.CpuMillis
+	}
+	return 0
+}
+
+func (x *ProjectBudget) GetMemoryBytes() int64 {
+	if x != nil && x.MemoryBytes != nil {
+		return *x.MemoryBytes
+	}
+	return 0
+}
+
+func (x *ProjectBudget) GetPids() int64 {
+	if x != nil && x.Pids != nil {
+		return *x.Pids
+	}
+	return 0
+}
+
+func (x *ProjectBudget) GetSwapBytes() int64 {
+	if x != nil && x.SwapBytes != nil {
+		return *x.SwapBytes
+	}
+	return 0
+}
+
+func (x *ProjectBudget) GetStorageBytes() int64 {
+	if x != nil && x.StorageBytes != nil {
+		return *x.StorageBytes
+	}
+	return 0
+}
+
+func (x *ProjectBudget) GetStorageInodes() int64 {
+	if x != nil && x.StorageInodes != nil {
+		return *x.StorageInodes
+	}
+	return 0
+}
+
+type SetProjectBudgetResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Budget        *ProjectBudget         `protobuf:"bytes,1,opt,name=budget,proto3" json:"budget,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetProjectBudgetResponse) Reset() {
+	*x = SetProjectBudgetResponse{}
+	mi := &file_api_v1_metadata_proto_msgTypes[47]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetProjectBudgetResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetProjectBudgetResponse) ProtoMessage() {}
+
+func (x *SetProjectBudgetResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_metadata_proto_msgTypes[47]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetProjectBudgetResponse.ProtoReflect.Descriptor instead.
+func (*SetProjectBudgetResponse) Descriptor() ([]byte, []int) {
+	return file_api_v1_metadata_proto_rawDescGZIP(), []int{47}
+}
+
+func (x *SetProjectBudgetResponse) GetBudget() *ProjectBudget {
+	if x != nil {
+		return x.Budget
+	}
+	return nil
+}
+
+type GetProjectBudgetRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ProjectId     string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetProjectBudgetRequest) Reset() {
+	*x = GetProjectBudgetRequest{}
+	mi := &file_api_v1_metadata_proto_msgTypes[48]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetProjectBudgetRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetProjectBudgetRequest) ProtoMessage() {}
+
+func (x *GetProjectBudgetRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_metadata_proto_msgTypes[48]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetProjectBudgetRequest.ProtoReflect.Descriptor instead.
+func (*GetProjectBudgetRequest) Descriptor() ([]byte, []int) {
+	return file_api_v1_metadata_proto_rawDescGZIP(), []int{48}
+}
+
+func (x *GetProjectBudgetRequest) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+type GetProjectBudgetResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Budget        *ProjectBudget         `protobuf:"bytes,1,opt,name=budget,proto3" json:"budget,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetProjectBudgetResponse) Reset() {
+	*x = GetProjectBudgetResponse{}
+	mi := &file_api_v1_metadata_proto_msgTypes[49]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetProjectBudgetResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetProjectBudgetResponse) ProtoMessage() {}
+
+func (x *GetProjectBudgetResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_metadata_proto_msgTypes[49]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetProjectBudgetResponse.ProtoReflect.Descriptor instead.
+func (*GetProjectBudgetResponse) Descriptor() ([]byte, []int) {
+	return file_api_v1_metadata_proto_rawDescGZIP(), []int{49}
+}
+
+func (x *GetProjectBudgetResponse) GetBudget() *ProjectBudget {
+	if x != nil {
+		return x.Budget
+	}
+	return nil
+}
+
+type CancelAdmissionRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ProjectId     string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	EnvironmentId string                 `protobuf:"bytes,2,opt,name=environment_id,json=environmentId,proto3" json:"environment_id,omitempty"`
+	ResourceId    string                 `protobuf:"bytes,3,opt,name=resource_id,json=resourceId,proto3" json:"resource_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CancelAdmissionRequest) Reset() {
+	*x = CancelAdmissionRequest{}
+	mi := &file_api_v1_metadata_proto_msgTypes[50]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CancelAdmissionRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CancelAdmissionRequest) ProtoMessage() {}
+
+func (x *CancelAdmissionRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_metadata_proto_msgTypes[50]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CancelAdmissionRequest.ProtoReflect.Descriptor instead.
+func (*CancelAdmissionRequest) Descriptor() ([]byte, []int) {
+	return file_api_v1_metadata_proto_rawDescGZIP(), []int{50}
+}
+
+func (x *CancelAdmissionRequest) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *CancelAdmissionRequest) GetEnvironmentId() string {
+	if x != nil {
+		return x.EnvironmentId
+	}
+	return ""
+}
+
+func (x *CancelAdmissionRequest) GetResourceId() string {
+	if x != nil {
+		return x.ResourceId
+	}
+	return ""
+}
+
+type CancelAdmissionResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CancelAdmissionResponse) Reset() {
+	*x = CancelAdmissionResponse{}
+	mi := &file_api_v1_metadata_proto_msgTypes[51]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CancelAdmissionResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CancelAdmissionResponse) ProtoMessage() {}
+
+func (x *CancelAdmissionResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_metadata_proto_msgTypes[51]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CancelAdmissionResponse.ProtoReflect.Descriptor instead.
+func (*CancelAdmissionResponse) Descriptor() ([]byte, []int) {
+	return file_api_v1_metadata_proto_rawDescGZIP(), []int{51}
+}
+
 type Job struct {
 	state             protoimpl.MessageState `protogen:"open.v1"`
 	Id                string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -2688,7 +3148,7 @@ type Job struct {
 
 func (x *Job) Reset() {
 	*x = Job{}
-	mi := &file_api_v1_metadata_proto_msgTypes[45]
+	mi := &file_api_v1_metadata_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2700,7 +3160,7 @@ func (x *Job) String() string {
 func (*Job) ProtoMessage() {}
 
 func (x *Job) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_metadata_proto_msgTypes[45]
+	mi := &file_api_v1_metadata_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2713,7 +3173,7 @@ func (x *Job) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Job.ProtoReflect.Descriptor instead.
 func (*Job) Descriptor() ([]byte, []int) {
-	return file_api_v1_metadata_proto_rawDescGZIP(), []int{45}
+	return file_api_v1_metadata_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *Job) GetId() string {
@@ -2804,7 +3264,7 @@ var File_api_v1_metadata_proto protoreflect.FileDescriptor
 
 const file_api_v1_metadata_proto_rawDesc = "" +
 	"\n" +
-	"\x15api/v1/metadata.proto\x12\x06api.v1\"\x9e\x06\n" +
+	"\x15api/v1/metadata.proto\x12\x06api.v1\"\xea\x06\n" +
 	"\x10OperationRequest\x12%\n" +
 	"\x0eoperation_type\x18\x01 \x01(\tR\roperationType\x12\x1b\n" +
 	"\ttarget_id\x18\x02 \x01(\tR\btargetId\x12\x12\n" +
@@ -2835,7 +3295,9 @@ const file_api_v1_metadata_proto_rawDesc = "" +
 	"\n" +
 	"binding_id\x18\x15 \x01(\tR\tbindingId\x12\x1b\n" +
 	"\towner_uid\x18\x16 \x01(\x03R\bownerUid\x12\x1b\n" +
-	"\towner_gid\x18\x17 \x01(\x03R\bownerGid\"0\n" +
+	"\towner_gid\x18\x17 \x01(\x03R\bownerGid\x12#\n" +
+	"\rstorage_bytes\x18\x18 \x01(\x03R\fstorageBytes\x12%\n" +
+	"\x0estorage_inodes\x18\x19 \x01(\x03R\rstorageInodes\"0\n" +
 	"\x06EnvVar\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value\"o\n" +
@@ -2898,7 +3360,7 @@ const file_api_v1_metadata_proto_rawDesc = "" +
 	"\n" +
 	"project_id\x18\x01 \x01(\tR\tprojectId\"S\n" +
 	"\x18ListEnvironmentsResponse\x127\n" +
-	"\fenvironments\x18\x01 \x03(\v2\x13.api.v1.EnvironmentR\fenvironments\"\x8f\x04\n" +
+	"\fenvironments\x18\x01 \x03(\v2\x13.api.v1.EnvironmentR\fenvironments\"\xb8\x04\n" +
 	"\vEnvironment\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1d\n" +
 	"\n" +
@@ -2916,7 +3378,8 @@ const file_api_v1_metadata_proto_rawDesc = "" +
 	"\x14desired_memory_bytes\x18\v \x01(\x03R\x12desiredMemoryBytes\x12!\n" +
 	"\fdesired_pids\x18\f \x01(\x03R\vdesiredPids\x121\n" +
 	"\x14supervisor_connected\x18\r \x01(\bR\x13supervisorConnected\x12)\n" +
-	"\x10supervisor_epoch\x18\x0e \x01(\x03R\x0fsupervisorEpoch\"\xda\x01\n" +
+	"\x10supervisor_epoch\x18\x0e \x01(\x03R\x0fsupervisorEpoch\x12'\n" +
+	"\x0fadmission_class\x18\x0f \x01(\tR\x0eadmissionClass\"\xda\x01\n" +
 	"\x10SetConfigRequest\x12'\n" +
 	"\x0fidempotency_key\x18\x01 \x01(\tR\x0eidempotencyKey\x12\x1d\n" +
 	"\n" +
@@ -3010,7 +3473,58 @@ const file_api_v1_metadata_proto_rawDesc = "" +
 	"\vnext_offset\x18\x02 \x01(\x04R\n" +
 	"nextOffset\x12\x1a\n" +
 	"\bcomplete\x18\x03 \x01(\bR\bcomplete\x12\x1c\n" +
-	"\ttruncated\x18\x04 \x01(\bR\ttruncated\"\x82\x03\n" +
+	"\ttruncated\x18\x04 \x01(\bR\ttruncated\"\x8c\x03\n" +
+	"\x17SetProjectBudgetRequest\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x01 \x01(\tR\tprojectId\x12\x16\n" +
+	"\x06weight\x18\x02 \x01(\x03R\x06weight\x12\"\n" +
+	"\n" +
+	"cpu_millis\x18\x03 \x01(\x03H\x00R\tcpuMillis\x88\x01\x01\x12&\n" +
+	"\fmemory_bytes\x18\x04 \x01(\x03H\x01R\vmemoryBytes\x88\x01\x01\x12\x17\n" +
+	"\x04pids\x18\x05 \x01(\x03H\x02R\x04pids\x88\x01\x01\x12\"\n" +
+	"\n" +
+	"swap_bytes\x18\x06 \x01(\x03H\x03R\tswapBytes\x88\x01\x01\x12(\n" +
+	"\rstorage_bytes\x18\a \x01(\x03H\x04R\fstorageBytes\x88\x01\x01\x12*\n" +
+	"\x0estorage_inodes\x18\b \x01(\x03H\x05R\rstorageInodes\x88\x01\x01B\r\n" +
+	"\v_cpu_millisB\x0f\n" +
+	"\r_memory_bytesB\a\n" +
+	"\x05_pidsB\r\n" +
+	"\v_swap_bytesB\x10\n" +
+	"\x0e_storage_bytesB\x11\n" +
+	"\x0f_storage_inodes\"\xaf\x03\n" +
+	"\rProjectBudget\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x01 \x01(\tR\tprojectId\x12\x16\n" +
+	"\x06weight\x18\x02 \x01(\x03R\x06weight\x12+\n" +
+	"\x11budget_generation\x18\x03 \x01(\x03R\x10budgetGeneration\x12\"\n" +
+	"\n" +
+	"cpu_millis\x18\x04 \x01(\x03H\x00R\tcpuMillis\x88\x01\x01\x12&\n" +
+	"\fmemory_bytes\x18\x05 \x01(\x03H\x01R\vmemoryBytes\x88\x01\x01\x12\x17\n" +
+	"\x04pids\x18\x06 \x01(\x03H\x02R\x04pids\x88\x01\x01\x12\"\n" +
+	"\n" +
+	"swap_bytes\x18\a \x01(\x03H\x03R\tswapBytes\x88\x01\x01\x12(\n" +
+	"\rstorage_bytes\x18\b \x01(\x03H\x04R\fstorageBytes\x88\x01\x01\x12*\n" +
+	"\x0estorage_inodes\x18\t \x01(\x03H\x05R\rstorageInodes\x88\x01\x01B\r\n" +
+	"\v_cpu_millisB\x0f\n" +
+	"\r_memory_bytesB\a\n" +
+	"\x05_pidsB\r\n" +
+	"\v_swap_bytesB\x10\n" +
+	"\x0e_storage_bytesB\x11\n" +
+	"\x0f_storage_inodes\"I\n" +
+	"\x18SetProjectBudgetResponse\x12-\n" +
+	"\x06budget\x18\x01 \x01(\v2\x15.api.v1.ProjectBudgetR\x06budget\"8\n" +
+	"\x17GetProjectBudgetRequest\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x01 \x01(\tR\tprojectId\"I\n" +
+	"\x18GetProjectBudgetResponse\x12-\n" +
+	"\x06budget\x18\x01 \x01(\v2\x15.api.v1.ProjectBudgetR\x06budget\"\x7f\n" +
+	"\x16CancelAdmissionRequest\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x01 \x01(\tR\tprojectId\x12%\n" +
+	"\x0eenvironment_id\x18\x02 \x01(\tR\renvironmentId\x12\x1f\n" +
+	"\vresource_id\x18\x03 \x01(\tR\n" +
+	"resourceId\"\x19\n" +
+	"\x17CancelAdmissionResponse\"\x82\x03\n" +
 	"\x03Job\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12%\n" +
 	"\x0eenvironment_id\x18\x02 \x01(\tR\renvironmentId\x12\x1d\n" +
@@ -3028,7 +3542,7 @@ const file_api_v1_metadata_proto_rawDesc = "" +
 	" \x01(\tR\tstartedAt\x12\x1f\n" +
 	"\vfinished_at\x18\v \x01(\tR\n" +
 	"finishedAt\x12\"\n" +
-	"\rlog_max_bytes\x18\f \x01(\x03R\vlogMaxBytes2\xe0\x05\n" +
+	"\rlog_max_bytes\x18\f \x01(\x03R\vlogMaxBytes2\x8e\a\n" +
 	"\x0eCatalogService\x12R\n" +
 	"\x0fCreateWorkspace\x12\x1e.api.v1.CreateWorkspaceRequest\x1a\x1f.api.v1.CreateWorkspaceResponse\x12I\n" +
 	"\fGetWorkspace\x12\x1b.api.v1.GetWorkspaceRequest\x1a\x1c.api.v1.GetWorkspaceResponse\x12O\n" +
@@ -3036,17 +3550,20 @@ const file_api_v1_metadata_proto_rawDesc = "" +
 	"\rCreateProject\x12\x1c.api.v1.CreateProjectRequest\x1a\x1d.api.v1.CreateProjectResponse\x12C\n" +
 	"\n" +
 	"GetProject\x12\x19.api.v1.GetProjectRequest\x1a\x1a.api.v1.GetProjectResponse\x12I\n" +
-	"\fListProjects\x12\x1b.api.v1.ListProjectsRequest\x1a\x1c.api.v1.ListProjectsResponse\x12X\n" +
+	"\fListProjects\x12\x1b.api.v1.ListProjectsRequest\x1a\x1c.api.v1.ListProjectsResponse\x12U\n" +
+	"\x10SetProjectBudget\x12\x1f.api.v1.SetProjectBudgetRequest\x1a .api.v1.SetProjectBudgetResponse\x12U\n" +
+	"\x10GetProjectBudget\x12\x1f.api.v1.GetProjectBudgetRequest\x1a .api.v1.GetProjectBudgetResponse\x12X\n" +
 	"\x11CreateEnvironment\x12 .api.v1.CreateEnvironmentRequest\x1a!.api.v1.CreateEnvironmentResponse\x12O\n" +
 	"\x0eGetEnvironment\x12\x1d.api.v1.GetEnvironmentRequest\x1a\x1e.api.v1.GetEnvironmentResponse\x12U\n" +
-	"\x10ListEnvironments\x12\x1f.api.v1.ListEnvironmentsRequest\x1a .api.v1.ListEnvironmentsResponse2\xf0\x02\n" +
+	"\x10ListEnvironments\x12\x1f.api.v1.ListEnvironmentsRequest\x1a .api.v1.ListEnvironmentsResponse2\xc4\x03\n" +
 	"\x12EnvironmentService\x12@\n" +
 	"\tSetConfig\x12\x18.api.v1.SetConfigRequest\x1a\x19.api.v1.SetConfigResponse\x124\n" +
 	"\x05Start\x12\x14.api.v1.StartRequest\x1a\x15.api.v1.StartResponse\x121\n" +
 	"\x04Stop\x12\x13.api.v1.StopRequest\x1a\x14.api.v1.StopResponse\x12=\n" +
 	"\bRecreate\x12\x17.api.v1.RecreateRequest\x1a\x18.api.v1.RecreateResponse\x127\n" +
 	"\x06Delete\x12\x15.api.v1.DeleteRequest\x1a\x16.api.v1.DeleteResponse\x127\n" +
-	"\x06Status\x12\x15.api.v1.StatusRequest\x1a\x16.api.v1.StatusResponse2\xea\x01\n" +
+	"\x06Status\x12\x15.api.v1.StatusRequest\x1a\x16.api.v1.StatusResponse\x12R\n" +
+	"\x0fCancelAdmission\x12\x1e.api.v1.CancelAdmissionRequest\x1a\x1f.api.v1.CancelAdmissionResponse2\xea\x01\n" +
 	"\n" +
 	"JobService\x127\n" +
 	"\x06Submit\x12\x15.api.v1.SubmitRequest\x1a\x16.api.v1.SubmitResponse\x12.\n" +
@@ -3066,7 +3583,7 @@ func file_api_v1_metadata_proto_rawDescGZIP() []byte {
 	return file_api_v1_metadata_proto_rawDescData
 }
 
-var file_api_v1_metadata_proto_msgTypes = make([]protoimpl.MessageInfo, 46)
+var file_api_v1_metadata_proto_msgTypes = make([]protoimpl.MessageInfo, 53)
 var file_api_v1_metadata_proto_goTypes = []any{
 	(*OperationRequest)(nil),          // 0: api.v1.OperationRequest
 	(*EnvVar)(nil),                    // 1: api.v1.EnvVar
@@ -3113,7 +3630,14 @@ var file_api_v1_metadata_proto_goTypes = []any{
 	(*CancelResponse)(nil),            // 42: api.v1.CancelResponse
 	(*ReadLogRequest)(nil),            // 43: api.v1.ReadLogRequest
 	(*ReadLogResponse)(nil),           // 44: api.v1.ReadLogResponse
-	(*Job)(nil),                       // 45: api.v1.Job
+	(*SetProjectBudgetRequest)(nil),   // 45: api.v1.SetProjectBudgetRequest
+	(*ProjectBudget)(nil),             // 46: api.v1.ProjectBudget
+	(*SetProjectBudgetResponse)(nil),  // 47: api.v1.SetProjectBudgetResponse
+	(*GetProjectBudgetRequest)(nil),   // 48: api.v1.GetProjectBudgetRequest
+	(*GetProjectBudgetResponse)(nil),  // 49: api.v1.GetProjectBudgetResponse
+	(*CancelAdmissionRequest)(nil),    // 50: api.v1.CancelAdmissionRequest
+	(*CancelAdmissionResponse)(nil),   // 51: api.v1.CancelAdmissionResponse
+	(*Job)(nil),                       // 52: api.v1.Job
 }
 var file_api_v1_metadata_proto_depIdxs = []int32{
 	2,  // 0: api.v1.OperationRequest.launch_spec:type_name -> api.v1.LaunchSpec
@@ -3133,55 +3657,63 @@ var file_api_v1_metadata_proto_depIdxs = []int32{
 	23, // 14: api.v1.RecreateResponse.environment:type_name -> api.v1.Environment
 	23, // 15: api.v1.DeleteResponse.environment:type_name -> api.v1.Environment
 	23, // 16: api.v1.StatusResponse.environment:type_name -> api.v1.Environment
-	45, // 17: api.v1.StatusResponse.job:type_name -> api.v1.Job
+	52, // 17: api.v1.StatusResponse.job:type_name -> api.v1.Job
 	35, // 18: api.v1.StatusResponse.mounts:type_name -> api.v1.MountObservation
 	2,  // 19: api.v1.SubmitRequest.launch_spec:type_name -> api.v1.LaunchSpec
-	45, // 20: api.v1.SubmitResponse.job:type_name -> api.v1.Job
-	45, // 21: api.v1.GetResponse.job:type_name -> api.v1.Job
-	45, // 22: api.v1.CancelResponse.job:type_name -> api.v1.Job
-	3,  // 23: api.v1.CatalogService.CreateWorkspace:input_type -> api.v1.CreateWorkspaceRequest
-	4,  // 24: api.v1.CatalogService.GetWorkspace:input_type -> api.v1.GetWorkspaceRequest
-	7,  // 25: api.v1.CatalogService.ListWorkspaces:input_type -> api.v1.ListWorkspacesRequest
-	10, // 26: api.v1.CatalogService.CreateProject:input_type -> api.v1.CreateProjectRequest
-	11, // 27: api.v1.CatalogService.GetProject:input_type -> api.v1.GetProjectRequest
-	14, // 28: api.v1.CatalogService.ListProjects:input_type -> api.v1.ListProjectsRequest
-	17, // 29: api.v1.CatalogService.CreateEnvironment:input_type -> api.v1.CreateEnvironmentRequest
-	18, // 30: api.v1.CatalogService.GetEnvironment:input_type -> api.v1.GetEnvironmentRequest
-	21, // 31: api.v1.CatalogService.ListEnvironments:input_type -> api.v1.ListEnvironmentsRequest
-	24, // 32: api.v1.EnvironmentService.SetConfig:input_type -> api.v1.SetConfigRequest
-	26, // 33: api.v1.EnvironmentService.Start:input_type -> api.v1.StartRequest
-	28, // 34: api.v1.EnvironmentService.Stop:input_type -> api.v1.StopRequest
-	30, // 35: api.v1.EnvironmentService.Recreate:input_type -> api.v1.RecreateRequest
-	32, // 36: api.v1.EnvironmentService.Delete:input_type -> api.v1.DeleteRequest
-	34, // 37: api.v1.EnvironmentService.Status:input_type -> api.v1.StatusRequest
-	37, // 38: api.v1.JobService.Submit:input_type -> api.v1.SubmitRequest
-	39, // 39: api.v1.JobService.Get:input_type -> api.v1.GetRequest
-	41, // 40: api.v1.JobService.Cancel:input_type -> api.v1.CancelRequest
-	43, // 41: api.v1.JobService.ReadLog:input_type -> api.v1.ReadLogRequest
-	5,  // 42: api.v1.CatalogService.CreateWorkspace:output_type -> api.v1.CreateWorkspaceResponse
-	6,  // 43: api.v1.CatalogService.GetWorkspace:output_type -> api.v1.GetWorkspaceResponse
-	8,  // 44: api.v1.CatalogService.ListWorkspaces:output_type -> api.v1.ListWorkspacesResponse
-	12, // 45: api.v1.CatalogService.CreateProject:output_type -> api.v1.CreateProjectResponse
-	13, // 46: api.v1.CatalogService.GetProject:output_type -> api.v1.GetProjectResponse
-	15, // 47: api.v1.CatalogService.ListProjects:output_type -> api.v1.ListProjectsResponse
-	19, // 48: api.v1.CatalogService.CreateEnvironment:output_type -> api.v1.CreateEnvironmentResponse
-	20, // 49: api.v1.CatalogService.GetEnvironment:output_type -> api.v1.GetEnvironmentResponse
-	22, // 50: api.v1.CatalogService.ListEnvironments:output_type -> api.v1.ListEnvironmentsResponse
-	25, // 51: api.v1.EnvironmentService.SetConfig:output_type -> api.v1.SetConfigResponse
-	27, // 52: api.v1.EnvironmentService.Start:output_type -> api.v1.StartResponse
-	29, // 53: api.v1.EnvironmentService.Stop:output_type -> api.v1.StopResponse
-	31, // 54: api.v1.EnvironmentService.Recreate:output_type -> api.v1.RecreateResponse
-	33, // 55: api.v1.EnvironmentService.Delete:output_type -> api.v1.DeleteResponse
-	36, // 56: api.v1.EnvironmentService.Status:output_type -> api.v1.StatusResponse
-	38, // 57: api.v1.JobService.Submit:output_type -> api.v1.SubmitResponse
-	40, // 58: api.v1.JobService.Get:output_type -> api.v1.GetResponse
-	42, // 59: api.v1.JobService.Cancel:output_type -> api.v1.CancelResponse
-	44, // 60: api.v1.JobService.ReadLog:output_type -> api.v1.ReadLogResponse
-	42, // [42:61] is the sub-list for method output_type
-	23, // [23:42] is the sub-list for method input_type
-	23, // [23:23] is the sub-list for extension type_name
-	23, // [23:23] is the sub-list for extension extendee
-	0,  // [0:23] is the sub-list for field type_name
+	52, // 20: api.v1.SubmitResponse.job:type_name -> api.v1.Job
+	52, // 21: api.v1.GetResponse.job:type_name -> api.v1.Job
+	52, // 22: api.v1.CancelResponse.job:type_name -> api.v1.Job
+	46, // 23: api.v1.SetProjectBudgetResponse.budget:type_name -> api.v1.ProjectBudget
+	46, // 24: api.v1.GetProjectBudgetResponse.budget:type_name -> api.v1.ProjectBudget
+	3,  // 25: api.v1.CatalogService.CreateWorkspace:input_type -> api.v1.CreateWorkspaceRequest
+	4,  // 26: api.v1.CatalogService.GetWorkspace:input_type -> api.v1.GetWorkspaceRequest
+	7,  // 27: api.v1.CatalogService.ListWorkspaces:input_type -> api.v1.ListWorkspacesRequest
+	10, // 28: api.v1.CatalogService.CreateProject:input_type -> api.v1.CreateProjectRequest
+	11, // 29: api.v1.CatalogService.GetProject:input_type -> api.v1.GetProjectRequest
+	14, // 30: api.v1.CatalogService.ListProjects:input_type -> api.v1.ListProjectsRequest
+	45, // 31: api.v1.CatalogService.SetProjectBudget:input_type -> api.v1.SetProjectBudgetRequest
+	48, // 32: api.v1.CatalogService.GetProjectBudget:input_type -> api.v1.GetProjectBudgetRequest
+	17, // 33: api.v1.CatalogService.CreateEnvironment:input_type -> api.v1.CreateEnvironmentRequest
+	18, // 34: api.v1.CatalogService.GetEnvironment:input_type -> api.v1.GetEnvironmentRequest
+	21, // 35: api.v1.CatalogService.ListEnvironments:input_type -> api.v1.ListEnvironmentsRequest
+	24, // 36: api.v1.EnvironmentService.SetConfig:input_type -> api.v1.SetConfigRequest
+	26, // 37: api.v1.EnvironmentService.Start:input_type -> api.v1.StartRequest
+	28, // 38: api.v1.EnvironmentService.Stop:input_type -> api.v1.StopRequest
+	30, // 39: api.v1.EnvironmentService.Recreate:input_type -> api.v1.RecreateRequest
+	32, // 40: api.v1.EnvironmentService.Delete:input_type -> api.v1.DeleteRequest
+	34, // 41: api.v1.EnvironmentService.Status:input_type -> api.v1.StatusRequest
+	50, // 42: api.v1.EnvironmentService.CancelAdmission:input_type -> api.v1.CancelAdmissionRequest
+	37, // 43: api.v1.JobService.Submit:input_type -> api.v1.SubmitRequest
+	39, // 44: api.v1.JobService.Get:input_type -> api.v1.GetRequest
+	41, // 45: api.v1.JobService.Cancel:input_type -> api.v1.CancelRequest
+	43, // 46: api.v1.JobService.ReadLog:input_type -> api.v1.ReadLogRequest
+	5,  // 47: api.v1.CatalogService.CreateWorkspace:output_type -> api.v1.CreateWorkspaceResponse
+	6,  // 48: api.v1.CatalogService.GetWorkspace:output_type -> api.v1.GetWorkspaceResponse
+	8,  // 49: api.v1.CatalogService.ListWorkspaces:output_type -> api.v1.ListWorkspacesResponse
+	12, // 50: api.v1.CatalogService.CreateProject:output_type -> api.v1.CreateProjectResponse
+	13, // 51: api.v1.CatalogService.GetProject:output_type -> api.v1.GetProjectResponse
+	15, // 52: api.v1.CatalogService.ListProjects:output_type -> api.v1.ListProjectsResponse
+	47, // 53: api.v1.CatalogService.SetProjectBudget:output_type -> api.v1.SetProjectBudgetResponse
+	49, // 54: api.v1.CatalogService.GetProjectBudget:output_type -> api.v1.GetProjectBudgetResponse
+	19, // 55: api.v1.CatalogService.CreateEnvironment:output_type -> api.v1.CreateEnvironmentResponse
+	20, // 56: api.v1.CatalogService.GetEnvironment:output_type -> api.v1.GetEnvironmentResponse
+	22, // 57: api.v1.CatalogService.ListEnvironments:output_type -> api.v1.ListEnvironmentsResponse
+	25, // 58: api.v1.EnvironmentService.SetConfig:output_type -> api.v1.SetConfigResponse
+	27, // 59: api.v1.EnvironmentService.Start:output_type -> api.v1.StartResponse
+	29, // 60: api.v1.EnvironmentService.Stop:output_type -> api.v1.StopResponse
+	31, // 61: api.v1.EnvironmentService.Recreate:output_type -> api.v1.RecreateResponse
+	33, // 62: api.v1.EnvironmentService.Delete:output_type -> api.v1.DeleteResponse
+	36, // 63: api.v1.EnvironmentService.Status:output_type -> api.v1.StatusResponse
+	51, // 64: api.v1.EnvironmentService.CancelAdmission:output_type -> api.v1.CancelAdmissionResponse
+	38, // 65: api.v1.JobService.Submit:output_type -> api.v1.SubmitResponse
+	40, // 66: api.v1.JobService.Get:output_type -> api.v1.GetResponse
+	42, // 67: api.v1.JobService.Cancel:output_type -> api.v1.CancelResponse
+	44, // 68: api.v1.JobService.ReadLog:output_type -> api.v1.ReadLogResponse
+	47, // [47:69] is the sub-list for method output_type
+	25, // [25:47] is the sub-list for method input_type
+	25, // [25:25] is the sub-list for extension type_name
+	25, // [25:25] is the sub-list for extension extendee
+	0,  // [0:25] is the sub-list for field type_name
 }
 
 func init() { file_api_v1_metadata_proto_init() }
@@ -3189,13 +3721,15 @@ func file_api_v1_metadata_proto_init() {
 	if File_api_v1_metadata_proto != nil {
 		return
 	}
+	file_api_v1_metadata_proto_msgTypes[45].OneofWrappers = []any{}
+	file_api_v1_metadata_proto_msgTypes[46].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_api_v1_metadata_proto_rawDesc), len(file_api_v1_metadata_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   46,
+			NumMessages:   53,
 			NumExtensions: 0,
 			NumServices:   3,
 		},

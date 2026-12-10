@@ -1,6 +1,6 @@
 # ADR-0014: Resource Enforcement, Host Capacity, and Scheduling
 
-- **Status:** Accepted for the M6 decisions it records. Not a qualification result. No M6 gate has been run.
+- **Status:** Accepted for the M6 decisions it records. The lab qualification is `docs/qualification/m6-2026-12-10.md`.
 - **Date:** 2026-12-03
 - **Scope:** Single-host resource enforcement, capacity accounting, and scheduling for V1. M6 is in V1. M7 through M9 wait until M6 is validated.
 - **Related:** ADR-0005, ADR-0006, ADR-0007, ADR-0008, ADR-0011, ADR-0012, ADR-0013, FR-17, FR-30, FR-93 through FR-107, FR-111
@@ -70,9 +70,9 @@ systemd owns parent-slice properties. The broker asks systemd to create and set 
 
 Docker chooses the container scope name. The diagram's `docker-<runtime>.scope` describes the expected child. The broker does not invent that name and does not write files inside a Docker-owned cgroup. The workload does not receive a writable cgroup.
 
-The broker coordinates these privileged calls and reads the kernel result. Slice and runtime state are reconciled after a crash before any new start is admitted. A required controller or parent that cannot be verified fails closed: job admission for that runtime stays closed and the reservation stays charged.
+The broker coordinates the Docker effect, including `CgroupParent`, and reads the kernel result through the systemd package below. Slice and runtime state are reconciled after a crash before any new start is admitted. A required controller or parent that cannot be verified fails closed: job admission for that runtime stays closed and the reservation stays charged.
 
-**Unresolved placement.** D2 says the broker coordinates systemd. `internal/broker` is the package that opens the Docker client. Adding the D-Bus client there gives that package a second reason to change. A sibling package is a new directory. This record does not choose the Go package. `cmd/aicd` wires the client. The journal describes the effect and does not open D-Bus itself.
+**Package.** `internal/systemd` is the only package that opens the systemd D-Bus connection. It uses `github.com/coreos/go-systemd/v22/dbus`. Its one reason to change is parent slices and read-only cgroup and PSI inspection. `cmd/aicd` constructs the client and passes a small interface into the journal. `internal/broker` stays the Docker client. `internal/journal` describes the effect and does not open D-Bus. D2's "the broker coordinates systemd" means the daemon orders the Docker and slice effects. It does not put the D-Bus client in `internal/broker`.
 
 ## D3 — Control-plane protection
 
@@ -372,7 +372,7 @@ The migration that implements M6 has to enforce the following. Column types foll
 
 Runtime allocations:
 
-- One non-released row per environment. The partial unique index covers every state except `RELEASED`.
+- One row per environment and runtime generation. A second row for the same generation is rejected. A recreate may hold two non-released generations, both charged, until the older generation is verified absent. A partial unique index on the environment alone would make that overlap impossible, so the unique key is `(environment_id, runtime_generation)`.
 - `environment_id`, `project_id`, `runtime_generation`, `operation_id`, policy generation, and budget generation are required.
 - Quantities are non-negative integers. CPU, memory, and PIDs for a runtime allocation are positive.
 - The state check lists only the seven states in D4.
@@ -474,12 +474,11 @@ These are not silent defaults.
 
 | Item | Status |
 | --- | --- |
-| Go package that owns the systemd D-Bus client | Unresolved. `cmd/aicd` wires it. The journal does not open D-Bus. |
+| Go package that owns the systemd D-Bus client | Resolved. `internal/systemd` uses `github.com/coreos/go-systemd/v22/dbus`. `cmd/aicd` wires it. The journal and the broker do not open D-Bus. |
 | Pool sizes, headroom, control budget, gateway allowance, `memory.low`, `cpu.weight`, PSI thresholds, sample interval, sustain interval, recovery duration | Experimental parameters. Required in daemon configuration. No compiled value. |
 | Overcommit factor above `1/1` | Candidate only. The first experiment uses `1/1`. |
 | Project weight other than the initial 1 | Operator configuration. No automatic adjustment. |
 | Writable layer, images, container logs, temporary files, metadata on a shared filesystem | Documented limitations. Not an M6 enforcement claim. |
-| Which package boundary is chosen for systemd | Blocks the first code change that would add a package. It does not block this specification. |
 
 ## Consequences
 

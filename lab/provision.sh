@@ -108,4 +108,9 @@ else
   mount /var/lib/aic
 fi
 
+install -d -m 0755 /etc/systemd/system/aicd.service.d
+install -m 0644 /vagrant/lab/systemd/aicd.service.d/10-platform-slice.conf \
+  /etc/systemd/system/aicd.service.d/10-platform-slice.conf
+systemctl daemon-reload || true
+
 echo "lab provision complete"

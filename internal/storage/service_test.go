@@ -284,6 +284,73 @@ func TestFR51ReservedNestedAndSymlink(t *testing.T) {
 	}
 }
 
+func TestFR51ImportKeepsAbsoluteAndDotdotSymlinkText(t *testing.T) {
+	importRoot := t.TempDir()
+	tree := filepath.Join(importRoot, "tree")
+	if err := os.Mkdir(tree, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	absTarget := filepath.Join(t.TempDir(), "aic-not-created")
+	const (
+		absName      = "absolute"
+		dotdotName   = "dotdot"
+		dotdotTarget = "../aic-not-created"
+	)
+	if err := os.Symlink(absTarget, filepath.Join(tree, absName)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(dotdotTarget, filepath.Join(tree, dotdotName)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(absTarget); !os.IsNotExist(err) {
+		t.Fatalf("absolute target before import: %v", err)
+	}
+
+	destParent := t.TempDir()
+	dest := filepath.Join(destParent, "out")
+	outside := filepath.Join(destParent, "aic-not-created")
+	if _, err := os.Lstat(outside); !os.IsNotExist(err) {
+		t.Fatalf("dotdot target before import: %v", err)
+	}
+
+	if err := Import(importRoot, tree, dest); err != nil {
+		t.Fatal(err)
+	}
+
+	assertKept := func(name, target string) {
+		t.Helper()
+		path := filepath.Join(dest, name)
+		var st unix.Stat_t
+		if err := unix.Lstat(path, &st); err != nil {
+			t.Fatal(err)
+		}
+		kind := st.Mode & unix.S_IFMT
+		if kind == unix.S_IFREG {
+			t.Fatalf("destination contains regular file %s", name)
+		}
+		if kind != unix.S_IFLNK {
+			t.Fatalf("%s mode %#o, want symlink", name, st.Mode)
+		}
+		got, err := os.Readlink(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != target {
+			t.Fatalf("Readlink %s = %q, want %q", name, got, target)
+		}
+	}
+	assertKept(absName, absTarget)
+	assertKept(dotdotName, dotdotTarget)
+
+	if _, err := os.Lstat(absTarget); !os.IsNotExist(err) {
+		t.Fatalf("import created absolute target %s: %v", absTarget, err)
+	}
+	if _, err := os.Lstat(outside); !os.IsNotExist(err) {
+		t.Fatalf("import created %s outside the destination: %v", outside, err)
+	}
+}
+
 func TestChangeOwnerStaysFencedUntilDetach(t *testing.T) {
 	for _, access := range []string{AccessVerifiedRO, AccessVerifiedRW, AccessUnknown} {
 		t.Run(access, func(t *testing.T) {
@@ -321,7 +388,7 @@ func TestChangeOwnerStaysFencedUntilDetach(t *testing.T) {
 func TestFailpointAfterStagingPublishResumesTheSameResource(t *testing.T) {
 	svc, ctx := readyService(t)
 	t.Setenv("AIC_FAILPOINT", "after_staging_publish")
-	if _, err := svc.CreateResource(ctx, "k", "p", KindData, "", ""); !errors.Is(err, journal.ErrCrashed) {
+	if _, err := svc.CreateResource(ctx, "k", "p", KindData, "", "", 0, 0); !errors.Is(err, journal.ErrCrashed) {
 		t.Fatalf("create err %v", err)
 	}
 	rows := mustResources(t, ctx, svc)
@@ -345,7 +412,7 @@ func TestFailpointAfterStagingPublishResumesTheSameResource(t *testing.T) {
 func TestFailpointFsyncErrorDoesNotMarkReady(t *testing.T) {
 	svc, ctx := readyService(t)
 	t.Setenv("AIC_FAILPOINT", "fsync_error")
-	if _, err := svc.CreateResource(ctx, "k", "p", KindData, "", ""); !errors.Is(err, journal.ErrCrashed) {
+	if _, err := svc.CreateResource(ctx, "k", "p", KindData, "", "", 0, 0); !errors.Is(err, journal.ErrCrashed) {
 		t.Fatalf("create err %v", err)
 	}
 	rows := mustResources(t, ctx, svc)
@@ -511,7 +578,7 @@ func mustResources(t *testing.T, ctx context.Context, svc *Service) []sqlcgen.St
 
 func mustCreateData(t *testing.T, ctx context.Context, svc *Service, key string) sqlcgen.StorageResource {
 	t.Helper()
-	row, err := svc.CreateResource(ctx, key, "p", KindData, "", "")
+	row, err := svc.CreateResource(ctx, key, "p", KindData, "", "", 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

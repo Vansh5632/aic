@@ -25,6 +25,8 @@ const (
 	CatalogService_CreateProject_FullMethodName     = "/api.v1.CatalogService/CreateProject"
 	CatalogService_GetProject_FullMethodName        = "/api.v1.CatalogService/GetProject"
 	CatalogService_ListProjects_FullMethodName      = "/api.v1.CatalogService/ListProjects"
+	CatalogService_SetProjectBudget_FullMethodName  = "/api.v1.CatalogService/SetProjectBudget"
+	CatalogService_GetProjectBudget_FullMethodName  = "/api.v1.CatalogService/GetProjectBudget"
 	CatalogService_CreateEnvironment_FullMethodName = "/api.v1.CatalogService/CreateEnvironment"
 	CatalogService_GetEnvironment_FullMethodName    = "/api.v1.CatalogService/GetEnvironment"
 	CatalogService_ListEnvironments_FullMethodName  = "/api.v1.CatalogService/ListEnvironments"
@@ -40,6 +42,8 @@ type CatalogServiceClient interface {
 	CreateProject(ctx context.Context, in *CreateProjectRequest, opts ...grpc.CallOption) (*CreateProjectResponse, error)
 	GetProject(ctx context.Context, in *GetProjectRequest, opts ...grpc.CallOption) (*GetProjectResponse, error)
 	ListProjects(ctx context.Context, in *ListProjectsRequest, opts ...grpc.CallOption) (*ListProjectsResponse, error)
+	SetProjectBudget(ctx context.Context, in *SetProjectBudgetRequest, opts ...grpc.CallOption) (*SetProjectBudgetResponse, error)
+	GetProjectBudget(ctx context.Context, in *GetProjectBudgetRequest, opts ...grpc.CallOption) (*GetProjectBudgetResponse, error)
 	CreateEnvironment(ctx context.Context, in *CreateEnvironmentRequest, opts ...grpc.CallOption) (*CreateEnvironmentResponse, error)
 	GetEnvironment(ctx context.Context, in *GetEnvironmentRequest, opts ...grpc.CallOption) (*GetEnvironmentResponse, error)
 	ListEnvironments(ctx context.Context, in *ListEnvironmentsRequest, opts ...grpc.CallOption) (*ListEnvironmentsResponse, error)
@@ -113,6 +117,26 @@ func (c *catalogServiceClient) ListProjects(ctx context.Context, in *ListProject
 	return out, nil
 }
 
+func (c *catalogServiceClient) SetProjectBudget(ctx context.Context, in *SetProjectBudgetRequest, opts ...grpc.CallOption) (*SetProjectBudgetResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetProjectBudgetResponse)
+	err := c.cc.Invoke(ctx, CatalogService_SetProjectBudget_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *catalogServiceClient) GetProjectBudget(ctx context.Context, in *GetProjectBudgetRequest, opts ...grpc.CallOption) (*GetProjectBudgetResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetProjectBudgetResponse)
+	err := c.cc.Invoke(ctx, CatalogService_GetProjectBudget_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *catalogServiceClient) CreateEnvironment(ctx context.Context, in *CreateEnvironmentRequest, opts ...grpc.CallOption) (*CreateEnvironmentResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(CreateEnvironmentResponse)
@@ -153,6 +177,8 @@ type CatalogServiceServer interface {
 	CreateProject(context.Context, *CreateProjectRequest) (*CreateProjectResponse, error)
 	GetProject(context.Context, *GetProjectRequest) (*GetProjectResponse, error)
 	ListProjects(context.Context, *ListProjectsRequest) (*ListProjectsResponse, error)
+	SetProjectBudget(context.Context, *SetProjectBudgetRequest) (*SetProjectBudgetResponse, error)
+	GetProjectBudget(context.Context, *GetProjectBudgetRequest) (*GetProjectBudgetResponse, error)
 	CreateEnvironment(context.Context, *CreateEnvironmentRequest) (*CreateEnvironmentResponse, error)
 	GetEnvironment(context.Context, *GetEnvironmentRequest) (*GetEnvironmentResponse, error)
 	ListEnvironments(context.Context, *ListEnvironmentsRequest) (*ListEnvironmentsResponse, error)
@@ -183,6 +209,12 @@ func (UnimplementedCatalogServiceServer) GetProject(context.Context, *GetProject
 }
 func (UnimplementedCatalogServiceServer) ListProjects(context.Context, *ListProjectsRequest) (*ListProjectsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListProjects not implemented")
+}
+func (UnimplementedCatalogServiceServer) SetProjectBudget(context.Context, *SetProjectBudgetRequest) (*SetProjectBudgetResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetProjectBudget not implemented")
+}
+func (UnimplementedCatalogServiceServer) GetProjectBudget(context.Context, *GetProjectBudgetRequest) (*GetProjectBudgetResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetProjectBudget not implemented")
 }
 func (UnimplementedCatalogServiceServer) CreateEnvironment(context.Context, *CreateEnvironmentRequest) (*CreateEnvironmentResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CreateEnvironment not implemented")
@@ -322,6 +354,42 @@ func _CatalogService_ListProjects_Handler(srv interface{}, ctx context.Context, 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _CatalogService_SetProjectBudget_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetProjectBudgetRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(CatalogServiceServer).SetProjectBudget(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: CatalogService_SetProjectBudget_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(CatalogServiceServer).SetProjectBudget(ctx, req.(*SetProjectBudgetRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _CatalogService_GetProjectBudget_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetProjectBudgetRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(CatalogServiceServer).GetProjectBudget(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: CatalogService_GetProjectBudget_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(CatalogServiceServer).GetProjectBudget(ctx, req.(*GetProjectBudgetRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _CatalogService_CreateEnvironment_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(CreateEnvironmentRequest)
 	if err := dec(in); err != nil {
@@ -408,6 +476,14 @@ var CatalogService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _CatalogService_ListProjects_Handler,
 		},
 		{
+			MethodName: "SetProjectBudget",
+			Handler:    _CatalogService_SetProjectBudget_Handler,
+		},
+		{
+			MethodName: "GetProjectBudget",
+			Handler:    _CatalogService_GetProjectBudget_Handler,
+		},
+		{
 			MethodName: "CreateEnvironment",
 			Handler:    _CatalogService_CreateEnvironment_Handler,
 		},
@@ -425,12 +501,13 @@ var CatalogService_ServiceDesc = grpc.ServiceDesc{
 }
 
 const (
-	EnvironmentService_SetConfig_FullMethodName = "/api.v1.EnvironmentService/SetConfig"
-	EnvironmentService_Start_FullMethodName     = "/api.v1.EnvironmentService/Start"
-	EnvironmentService_Stop_FullMethodName      = "/api.v1.EnvironmentService/Stop"
-	EnvironmentService_Recreate_FullMethodName  = "/api.v1.EnvironmentService/Recreate"
-	EnvironmentService_Delete_FullMethodName    = "/api.v1.EnvironmentService/Delete"
-	EnvironmentService_Status_FullMethodName    = "/api.v1.EnvironmentService/Status"
+	EnvironmentService_SetConfig_FullMethodName       = "/api.v1.EnvironmentService/SetConfig"
+	EnvironmentService_Start_FullMethodName           = "/api.v1.EnvironmentService/Start"
+	EnvironmentService_Stop_FullMethodName            = "/api.v1.EnvironmentService/Stop"
+	EnvironmentService_Recreate_FullMethodName        = "/api.v1.EnvironmentService/Recreate"
+	EnvironmentService_Delete_FullMethodName          = "/api.v1.EnvironmentService/Delete"
+	EnvironmentService_Status_FullMethodName          = "/api.v1.EnvironmentService/Status"
+	EnvironmentService_CancelAdmission_FullMethodName = "/api.v1.EnvironmentService/CancelAdmission"
 )
 
 // EnvironmentServiceClient is the client API for EnvironmentService service.
@@ -443,6 +520,7 @@ type EnvironmentServiceClient interface {
 	Recreate(ctx context.Context, in *RecreateRequest, opts ...grpc.CallOption) (*RecreateResponse, error)
 	Delete(ctx context.Context, in *DeleteRequest, opts ...grpc.CallOption) (*DeleteResponse, error)
 	Status(ctx context.Context, in *StatusRequest, opts ...grpc.CallOption) (*StatusResponse, error)
+	CancelAdmission(ctx context.Context, in *CancelAdmissionRequest, opts ...grpc.CallOption) (*CancelAdmissionResponse, error)
 }
 
 type environmentServiceClient struct {
@@ -513,6 +591,16 @@ func (c *environmentServiceClient) Status(ctx context.Context, in *StatusRequest
 	return out, nil
 }
 
+func (c *environmentServiceClient) CancelAdmission(ctx context.Context, in *CancelAdmissionRequest, opts ...grpc.CallOption) (*CancelAdmissionResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CancelAdmissionResponse)
+	err := c.cc.Invoke(ctx, EnvironmentService_CancelAdmission_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // EnvironmentServiceServer is the server API for EnvironmentService service.
 // All implementations must embed UnimplementedEnvironmentServiceServer
 // for forward compatibility.
@@ -523,6 +611,7 @@ type EnvironmentServiceServer interface {
 	Recreate(context.Context, *RecreateRequest) (*RecreateResponse, error)
 	Delete(context.Context, *DeleteRequest) (*DeleteResponse, error)
 	Status(context.Context, *StatusRequest) (*StatusResponse, error)
+	CancelAdmission(context.Context, *CancelAdmissionRequest) (*CancelAdmissionResponse, error)
 	mustEmbedUnimplementedEnvironmentServiceServer()
 }
 
@@ -550,6 +639,9 @@ func (UnimplementedEnvironmentServiceServer) Delete(context.Context, *DeleteRequ
 }
 func (UnimplementedEnvironmentServiceServer) Status(context.Context, *StatusRequest) (*StatusResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Status not implemented")
+}
+func (UnimplementedEnvironmentServiceServer) CancelAdmission(context.Context, *CancelAdmissionRequest) (*CancelAdmissionResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CancelAdmission not implemented")
 }
 func (UnimplementedEnvironmentServiceServer) mustEmbedUnimplementedEnvironmentServiceServer() {}
 func (UnimplementedEnvironmentServiceServer) testEmbeddedByValue()                            {}
@@ -680,6 +772,24 @@ func _EnvironmentService_Status_Handler(srv interface{}, ctx context.Context, de
 	return interceptor(ctx, in, info, handler)
 }
 
+func _EnvironmentService_CancelAdmission_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CancelAdmissionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(EnvironmentServiceServer).CancelAdmission(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: EnvironmentService_CancelAdmission_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(EnvironmentServiceServer).CancelAdmission(ctx, req.(*CancelAdmissionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // EnvironmentService_ServiceDesc is the grpc.ServiceDesc for EnvironmentService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -710,6 +820,10 @@ var EnvironmentService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Status",
 			Handler:    _EnvironmentService_Status_Handler,
+		},
+		{
+			MethodName: "CancelAdmission",
+			Handler:    _EnvironmentService_CancelAdmission_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

@@ -25,6 +25,9 @@ echo "demo: build"
 CGO_ENABLED=1 go build -o "$tmp/aicd" ./cmd/aicd
 CGO_ENABLED=0 go build -o "$tmp/aic" ./cmd/aic
 
+# shellcheck disable=SC1091
+source "$root/lab/pool-args.sh"
+
 echo "demo: start aicd"
 "$tmp/aicd" \
   --socket "$socket" --db "$db" --migrations "$root/migrations" \
@@ -35,7 +38,8 @@ echo "demo: start aicd"
   --sidecar-cpu-millis 100 --sidecar-memory-bytes 67108864 --sidecar-pids 64 \
   --sidecar-redial 1s --sidecar-cert-lifetime 24h --control-port 7443 --ca-dir "$tmp/ca" \
   --storage-root "$tmp/storage" --import-root "$tmp/import" --git-clone-timeout 60s \
-  --remap-user none --project-uid-base 1 --project-gid-base 1 --project-id-count 65534 &
+  --remap-user none --project-uid-base 1 --project-gid-base 1 --project-id-count 65534 \
+  "${AIC_POOL_ARGS[@]}" &
 pid="$!"
 for _ in $(seq 1 50); do
   [[ -S "$socket" ]] && break
@@ -52,14 +56,14 @@ proj="$(aic project create demo --workspace "$ws" --idempotency-key demo-proj | 
 env_id="$(aic env create web --project "$proj" --idempotency-key demo-env | awk '{print $1}')"
 
 echo "demo: empty data resource"
-data="$(aic storage create --project "$proj" --kind DATA --idempotency-key demo-data)"
+data="$(aic storage create --project "$proj" --kind DATA --bytes 1073741824 --inodes 100000 --idempotency-key demo-data)"
 echo "$data"
 data_id="$(echo "$data" | awk '{print $1}')"
 data_gen="$(echo "$data" | awk '{print $4}')"
 
 echo "demo: import"
 cp -a "$tmp/src/." "$tmp/import/src"
-imported="$(aic storage create --project "$proj" --kind SOURCE_TREE --import "$tmp/import/src" --idempotency-key demo-import)"
+imported="$(aic storage create --project "$proj" --kind SOURCE_TREE --import "$tmp/import/src" --bytes 1073741824 --inodes 100000 --idempotency-key demo-import)"
 echo "$imported"
 import_id="$(echo "$imported" | awk '{print $1}')"
 import_gen="$(echo "$imported" | awk '{print $4}')"

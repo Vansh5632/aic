@@ -42,7 +42,29 @@ type RuntimeSpec struct {
 	CPUMillis     int64
 	MemoryBytes   int64
 	Pids          int64
+	CgroupParent  string
 	Mounts        []MountSpec
+}
+
+// Slices names the cgroup parent for a workload or a sidecar.
+// WorkloadParent ensures the project slice before it returns the name.
+type Slices interface {
+	WorkloadParent(ctx context.Context, projectID string) (string, error)
+	ControlParent() string
+}
+
+// Capacity is the durable runtime charge. Reserve commits the row.
+// Advance applies one allocation event and does not call Docker.
+// Admitted is true only for an ACTIVE allocation with a current passing verdict.
+// Scheduler admits one waiting head per transaction. The loop does not open the queue.
+type Scheduler interface {
+	Schedule(ctx context.Context) error
+}
+
+type Capacity interface {
+	ReserveRuntime(ctx context.Context, projectID, environmentID string, generation, cpu, memory, pids, swap int64) error
+	Advance(ctx context.Context, environmentID string, generation int64, event lifecycle.AllocEvent) error
+	Admitted(ctx context.Context, environmentID string, generation int64) (bool, error)
 }
 
 // MountView is one mount read back from the runtime.
@@ -168,16 +190,20 @@ type Policy struct {
 
 // Loop reconciles desired environment state with Docker and the launcher.
 type Loop struct {
-	DB       *store.DB
-	Runtime  Runtime
-	Sidecars SidecarRuntime
-	Issuer   CertIssuer
-	Dial     Dial
-	Now      func() time.Time
-	NewID    func() string
-	Policy   Policy
-	Mounts   Mounts
-	wait     map[string]time.Time
+	DB        *store.DB
+	Runtime   Runtime
+	Sidecars  SidecarRuntime
+	Issuer    CertIssuer
+	Dial      Dial
+	Now       func() time.Time
+	NewID     func() string
+	Policy    Policy
+	Mounts    Mounts
+	Slices    Slices
+	Capacity  Capacity
+	Cgroups   Cgroups
+	Scheduler Scheduler
+	wait      map[string]time.Time
 }
 
 // Pass runs one reconciliation of every environment.
@@ -193,6 +219,11 @@ func (l *Loop) Pass(ctx context.Context) error {
 			return err
 		}
 		if err := l.Mounts.FinishRevokes(ctx); err != nil {
+			return err
+		}
+	}
+	if l.Scheduler != nil {
+		if err := l.Scheduler.Schedule(ctx); err != nil {
 			return err
 		}
 	}
@@ -302,7 +333,7 @@ func (l *Loop) observe(ctx context.Context, env sqlcgen.Environment, runtime sql
 		return err
 	}
 	defer closeSession()
-	if err := l.hello(ctx, runtime, launcher); err != nil {
+	if err := l.hello(ctx, ctx, runtime, launcher); err != nil {
 		return err
 	}
 	if runtime.LauncherInstanceID != nil && *runtime.LauncherInstanceID != "" && launcher.InstanceID() != *runtime.LauncherInstanceID {
@@ -341,17 +372,42 @@ func (l *Loop) create(ctx context.Context, env sqlcgen.Environment, runtime sqlc
 		return err
 	}
 	if len(workloads) > 0 && l.sidecarSatisfied(enabled, runtime) {
+		if err := l.verifyCgroup(ctx, env, runtime); err != nil && !errors.Is(err, ErrCgroupAbsent) {
+			return err
+		}
 		return l.confirmCreated(ctx, env.ID)
 	}
 	if env.DesiredImage == nil || env.DesiredCpuMillis == nil || env.DesiredMemoryBytes == nil || env.DesiredPids == nil {
 		return nil
 	}
 	if len(workloads) == 0 {
+		queued, err := l.runtimeQueued(ctx, env.ID)
+		if err != nil {
+			return err
+		}
+		if queued {
+			return nil
+		}
 		imageID, err := l.Runtime.ImageID(ctx, *env.DesiredImage)
 		if err != nil {
 			return err
 		}
-		if !hasRuntime || (runtime.ContainerID != nil && *runtime.ContainerID != "") {
+		// Reuse this instance only when Docker create has not run and the generation
+		// is still uncharged or charged. A RELEASED row is terminal, so create
+		// allocates the next generation and chargeRuntime charges that one.
+		allocateNext := !hasRuntime || (runtime.ContainerID != nil && *runtime.ContainerID != "")
+		if !allocateNext {
+			row, rowErr := l.DB.Queries().GetRuntimeAllocation(ctx, sqlcgen.GetRuntimeAllocationParams{
+				EnvironmentID: env.ID, RuntimeGeneration: runtime.Generation,
+			})
+			if rowErr != nil && !errors.Is(rowErr, sql.ErrNoRows) {
+				return rowErr
+			}
+			if rowErr == nil && row.State == string(lifecycle.AllocReleased) {
+				allocateNext = true
+			}
+		}
+		if allocateNext {
 			runtime, err = l.allocate(ctx, env)
 			if err != nil {
 				return err
@@ -370,11 +426,18 @@ func (l *Loop) create(ctx context.Context, env sqlcgen.Environment, runtime sqlc
 		if err := l.applyEnv(ctx, env.ID, lifecycle.EnvCreateAuthorized); err != nil {
 			return err
 		}
+		if err := l.chargeRuntime(ctx, env, runtime); err != nil {
+			return err
+		}
+		parent, err := l.workloadParent(ctx, env.ProjectID)
+		if err != nil {
+			return err
+		}
 		containerID, err := l.Runtime.Create(ctx, RuntimeSpec{
 			Name: "aic-" + runtime.ID, Image: *env.DesiredImage, LauncherPath: l.Policy.LauncherPath,
 			EnvironmentID: env.ID, ProjectID: env.ProjectID, Generation: runtime.Generation, RuntimeID: runtime.ID,
 			CPUMillis: *env.DesiredCpuMillis, MemoryBytes: *env.DesiredMemoryBytes, Pids: *env.DesiredPids,
-			Mounts: mounts,
+			CgroupParent: parent, Mounts: mounts,
 		})
 		if err != nil {
 			return err
@@ -397,10 +460,107 @@ func (l *Loop) create(ctx context.Context, env sqlcgen.Environment, runtime sqlc
 	if err := l.verifyMounts(ctx, env, runtime); err != nil {
 		return err
 	}
+	if err := l.verifyCgroup(ctx, env, runtime); err != nil && !errors.Is(err, ErrCgroupAbsent) {
+		return err
+	}
 	if err := l.ensureSidecar(ctx, env, &runtime); err != nil {
 		return err
 	}
 	return l.confirmCreated(ctx, env.ID)
+}
+
+func (l *Loop) reserveSuccessor(ctx context.Context, env sqlcgen.Environment, runtime sqlcgen.RuntimeInstance) error {
+	open, err := l.recreateOpen(ctx, env.ID)
+	if err != nil || !open {
+		return err
+	}
+	latest, ok, err := l.latest(ctx, env.ID)
+	if err != nil {
+		return err
+	}
+	if !ok || latest.Generation <= runtime.Generation {
+		latest, err = l.allocate(ctx, env)
+		if err != nil {
+			return err
+		}
+	}
+	return l.chargeRuntime(ctx, env, latest)
+}
+
+// ReconcileAllocations compares charged rows with Docker before new work is admitted.
+func (l *Loop) ReconcileAllocations(ctx context.Context) error {
+	if l.Capacity == nil || l.DB == nil {
+		return nil
+	}
+	rows, err := l.DB.Queries().ListChargedRuntimeAllocations(ctx)
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		seen := lifecycle.Observation{}
+		if l.Runtime != nil {
+			found, err := l.Runtime.FindByLabels(ctx, map[string]string{
+				labelEnvironment: row.EnvironmentID,
+				labelGeneration:  strconv.FormatInt(row.RuntimeGeneration, 10),
+			})
+			if err != nil {
+				seen.Failed = true
+			} else {
+				for _, item := range found {
+					if item.Role == "" || item.Role == "workload" {
+						seen.Matches++
+					}
+				}
+			}
+		}
+		event, ok := lifecycle.ClassifyObservation(lifecycle.AllocState(row.State), seen)
+		if !ok {
+			continue
+		}
+		if err := l.Capacity.Advance(ctx, row.EnvironmentID, row.RuntimeGeneration, event); err != nil {
+			return err
+		}
+		if seen.Matches > 1 && event == lifecycle.AllocAmbiguous {
+			if err := l.Capacity.Advance(ctx, row.EnvironmentID, row.RuntimeGeneration, lifecycle.AllocMismatch); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (l *Loop) chargeRuntime(ctx context.Context, env sqlcgen.Environment, runtime sqlcgen.RuntimeInstance) error {
+	if l.Capacity == nil || env.DesiredCpuMillis == nil || env.DesiredMemoryBytes == nil || env.DesiredPids == nil {
+		return nil
+	}
+	if err := l.Capacity.ReserveRuntime(ctx, env.ProjectID, env.ID, runtime.Generation, *env.DesiredCpuMillis, *env.DesiredMemoryBytes, *env.DesiredPids, 0); err != nil {
+		return err
+	}
+	if err := hit("after_allocation_commit"); err != nil {
+		return err
+	}
+	return l.Capacity.Advance(ctx, env.ID, runtime.Generation, lifecycle.AllocExecute)
+}
+
+func (l *Loop) workloadParent(ctx context.Context, projectID string) (string, error) {
+	if l.Slices == nil {
+		return "", nil
+	}
+	parent, err := l.Slices.WorkloadParent(ctx, projectID)
+	if err != nil {
+		return "", err
+	}
+	if err := hit("after_slice_ensure"); err != nil {
+		return "", err
+	}
+	return parent, nil
+}
+
+func (l *Loop) controlParent() string {
+	if l.Slices == nil {
+		return ""
+	}
+	return l.Slices.ControlParent()
 }
 
 func (l *Loop) commitMounts(ctx context.Context, env sqlcgen.Environment, runtime sqlcgen.RuntimeInstance) ([]MountSpec, error) {
@@ -531,7 +691,7 @@ func (l *Loop) start(ctx context.Context, env sqlcgen.Environment, runtime sqlcg
 		return err
 	}
 	defer closeSession()
-	if err := l.hello(ctx, runtime, launcher); err != nil {
+	if err := l.hello(ctx, ctx, runtime, launcher); err != nil {
 		return err
 	}
 	seen, err = l.Runtime.Inspect(ctx, *runtime.ContainerID)
@@ -540,6 +700,9 @@ func (l *Loop) start(ctx context.Context, env sqlcgen.Environment, runtime sqlcg
 	}
 	if !seen.Running {
 		return nil
+	}
+	if err := l.verifyCgroup(ctx, env, runtime); err != nil {
+		return err
 	}
 	return l.applyEnv(ctx, env.ID, lifecycle.EnvReadinessConfirmed)
 }
@@ -557,6 +720,23 @@ func (l *Loop) launch(ctx context.Context, env sqlcgen.Environment, runtime sqlc
 	}
 	if l.Mounts != nil {
 		ok, err := l.Mounts.MountsVerified(ctx, runtime.ID)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
+		}
+	}
+	if l.Capacity != nil {
+		if l.Cgroups != nil {
+			if err := l.verifyCgroup(ctx, env, runtime); err != nil {
+				if errors.Is(err, ErrCgroupAbsent) {
+					return nil
+				}
+				return err
+			}
+		}
+		ok, err := l.Capacity.Admitted(ctx, env.ID, runtime.Generation)
 		if err != nil {
 			return err
 		}
@@ -588,7 +768,7 @@ func (l *Loop) launch(ctx context.Context, env sqlcgen.Environment, runtime sqlc
 		return err
 	}
 	defer closeSession()
-	if err := l.hello(ctx, runtime, launcher); err != nil {
+	if err := l.hello(ctx, ctx, runtime, launcher); err != nil {
 		return err
 	}
 	// A different launcher instance is not this runtime's session. Do not
@@ -665,13 +845,18 @@ func (l *Loop) resolve(ctx context.Context, env sqlcgen.Environment, runtime sql
 	if runtime.ContainerID == nil || l.Dial == nil {
 		return nil
 	}
-	launcher, closeSession, err := l.Dial(ctx, *runtime.ContainerID)
+	// The launcher call is bounded by the job-cancel deadline already stored
+	// for this termination. A paused or silent launcher must not sit in Dial
+	// or Cancel forever, or the container-stop fallback never runs.
+	callCtx, cancelCall := l.cancelCallContext(ctx, term, termErr == nil)
+	defer cancelCall()
+	launcher, closeSession, err := l.Dial(callCtx, *runtime.ContainerID)
 	if err != nil {
-		return err
+		return l.cancelByContainerStop(ctx, env, runtime, job)
 	}
 	defer closeSession()
-	if err := l.hello(ctx, runtime, launcher); err != nil {
-		return err
+	if err := l.hello(ctx, callCtx, runtime, launcher); err != nil {
+		return l.cancelByContainerStop(ctx, env, runtime, job)
 	}
 	if runtime.LauncherInstanceID != nil && launcher.InstanceID() != *runtime.LauncherInstanceID {
 		return l.noteDeadline(ctx, job, attempt.ID, term, termErr == nil)
@@ -680,14 +865,79 @@ func (l *Loop) resolve(ctx context.Context, env sqlcgen.Environment, runtime sql
 	if grace < 0 {
 		grace = 0
 	}
-	view, err := launcher.Cancel(ctx, l.NewID(), attempt.ID, uint64(grace))
+	view, err := launcher.Cancel(callCtx, l.NewID(), attempt.ID, uint64(grace))
 	if err != nil {
-		return err
+		return l.cancelByContainerStop(ctx, env, runtime, job)
 	}
 	if err := l.applyLauncher(ctx, job, reason, view); err != nil {
 		return err
 	}
+	if !view.GroupEmpty && l.cancelGraceElapsed(term, termErr == nil) {
+		if err := l.cancelByContainerStop(ctx, env, runtime, job); err != nil {
+			return err
+		}
+	}
 	return l.noteDeadline(ctx, job, attempt.ID, term, termErr == nil)
+}
+
+// cancelByContainerStop is the workload-only fallback when the launcher cannot
+// show an empty process group. It does not stop the sidecar and it does not
+// change the environment's desired state. An inspection that still shows the
+// container running leaves the job CANCELING and the allocation charged.
+func (l *Loop) cancelByContainerStop(ctx context.Context, env sqlcgen.Environment, runtime sqlcgen.RuntimeInstance, job sqlcgen.Job) error {
+	if runtime.ContainerID == nil || *runtime.ContainerID == "" {
+		return nil
+	}
+	found, err := l.Runtime.FindByLabels(ctx, identityLabels(env, runtime))
+	if err != nil {
+		return nil
+	}
+	matched := false
+	for _, container := range found {
+		if container.Role == roleSidecar {
+			continue
+		}
+		if container.ID == *runtime.ContainerID {
+			matched = true
+			break
+		}
+	}
+	if !matched {
+		return nil
+	}
+	seconds := int(l.Policy.RuntimeStop / time.Second)
+	if err := l.Runtime.Stop(ctx, *runtime.ContainerID, seconds); err != nil {
+		return nil
+	}
+	seen, err := l.Runtime.Inspect(ctx, *runtime.ContainerID)
+	if err != nil || seen.Running {
+		return nil
+	}
+	return l.applyJob(ctx, job, lifecycle.JobCancelTermination, nil)
+}
+
+// cancelCallContext bounds the launcher dial and Cancel by the termination
+// deadline. The deadline is the configured job-cancel grace, not a new duration.
+func (l *Loop) cancelCallContext(ctx context.Context, term sqlcgen.Termination, haveTerm bool) (context.Context, context.CancelFunc) {
+	if !haveTerm || l.Now == nil {
+		return ctx, func() {}
+	}
+	deadline, err := time.Parse(time.RFC3339Nano, term.JobCancelDeadline)
+	if err != nil {
+		return ctx, func() {}
+	}
+	return context.WithDeadline(ctx, deadline)
+}
+
+func (l *Loop) cancelGraceElapsed(term sqlcgen.Termination, haveTerm bool) bool {
+	if !haveTerm || l.Now == nil {
+		return false
+	}
+	deadline, err := time.Parse(time.RFC3339Nano, term.JobCancelDeadline)
+	if err != nil {
+		return false
+	}
+	return !l.Now().Before(deadline)
 }
 
 func (l *Loop) stop(ctx context.Context, env sqlcgen.Environment, runtime sqlcgen.RuntimeInstance) error {
@@ -715,6 +965,17 @@ func (l *Loop) stop(ctx context.Context, env sqlcgen.Environment, runtime sqlcge
 }
 
 func (l *Loop) remove(ctx context.Context, env sqlcgen.Environment, runtime sqlcgen.RuntimeInstance) error {
+	if l.Capacity != nil {
+		if err := l.reserveSuccessor(ctx, env, runtime); err != nil {
+			return err
+		}
+		if err := l.Capacity.Advance(ctx, env.ID, runtime.Generation, lifecycle.AllocRetire); err != nil {
+			return err
+		}
+		if err := hit("after_release_intent_before_remove"); err != nil {
+			return err
+		}
+	}
 	if runtime.SidecarContainerID != nil && *runtime.SidecarContainerID != "" && l.Sidecars != nil {
 		if err := l.Sidecars.Remove(ctx, *runtime.SidecarContainerID); err != nil {
 			return err
@@ -727,6 +988,17 @@ func (l *Loop) remove(ctx context.Context, env sqlcgen.Environment, runtime sqlc
 	}
 	if runtime.ContainerID != nil && *runtime.ContainerID != "" {
 		if err := l.Runtime.Remove(ctx, *runtime.ContainerID); err != nil {
+			return err
+		}
+	}
+	if l.Capacity != nil {
+		if err := l.absent(ctx, env, runtime); err != nil {
+			return err
+		}
+		if err := hit("after_absence_verify_before_released"); err != nil {
+			return err
+		}
+		if err := l.Capacity.Advance(ctx, env.ID, runtime.Generation, lifecycle.AllocReleasedEv); err != nil {
 			return err
 		}
 	}
@@ -764,7 +1036,7 @@ func (l *Loop) inspect(ctx context.Context, env sqlcgen.Environment, runtime sql
 	return l.forceObserved(ctx, env.ID, lifecycle.EnvState(env.ObservedState), next)
 }
 
-func (l *Loop) hello(ctx context.Context, runtime sqlcgen.RuntimeInstance, launcher Launcher) error {
+func (l *Loop) hello(ctx, callCtx context.Context, runtime sqlcgen.RuntimeInstance, launcher Launcher) error {
 	session, err := l.DB.Queries().GetSession(ctx, runtime.ID)
 	epoch := int64(1)
 	if err == nil {
@@ -772,7 +1044,7 @@ func (l *Loop) hello(ctx context.Context, runtime sqlcgen.RuntimeInstance, launc
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	instanceID, err := launcher.Hello(ctx, uint64(epoch))
+	instanceID, err := launcher.Hello(callCtx, uint64(epoch))
 	if err != nil {
 		return err
 	}

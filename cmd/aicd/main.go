@@ -6,10 +6,12 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"math"
 	"net"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"syscall"
 	"time"
 
@@ -22,6 +24,7 @@ import (
 	"github.com/vansh5632/aic/internal/storage"
 	"github.com/vansh5632/aic/internal/store"
 	"github.com/vansh5632/aic/internal/supervisor"
+	"github.com/vansh5632/aic/internal/systemd"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 )
@@ -52,6 +55,30 @@ func main() {
 	uidBase := flag.Uint("project-uid-base", 0, "First container user id allocated to a project")
 	gidBase := flag.Uint("project-gid-base", 0, "First container group id allocated to a project")
 	idCount := flag.Uint("project-id-count", 0, "How many container user and group ids may be allocated")
+	workloadCPU := flag.Uint64("workload-cpu-millis", 0, "Workload CPU pool in milli-CPU")
+	workloadMemory := flag.Uint64("workload-memory-bytes", 0, "Workload memory pool in bytes")
+	workloadPids := flag.Uint64("workload-pids", 0, "Workload process pool")
+	workloadSwap := flag.Uint64("workload-swap-bytes", 0, "Workload swap pool in bytes")
+	controlCPU := flag.Uint64("control-cpu-millis", 0, "Control CPU pool in milli-CPU")
+	controlMemory := flag.Uint64("control-memory-bytes", 0, "Control memory pool in bytes")
+	controlPids := flag.Uint64("control-pids", 0, "Control process pool")
+	controlSwap := flag.Uint64("control-swap-bytes", 0, "Control swap pool in bytes")
+	headroomMemory := flag.Uint64("headroom-memory-bytes", 0, "Memory left outside platform.slice")
+	memoryLow := flag.Uint64("control-memory-low-bytes", 0, "memory.low on the control slice")
+	cpuWeight := flag.Uint64("cpu-weight", 0, "cpu.weight on the control and workload slices")
+	overNum := flag.Uint64("cpu-overcommit-numerator", 0, "CPU admission overcommit numerator")
+	overDen := flag.Uint64("cpu-overcommit-denominator", 0, "CPU admission overcommit denominator")
+	storageBytes := flag.Uint64("storage-byte-pool", 0, "Storage byte pool")
+	storageInodes := flag.Uint64("storage-inode-pool", 0, "Storage inode pool")
+	psiCPUHigh := flag.Uint64("psi-cpu-high", 0, "PSI cpu some-avg10 high threshold, millionths of a full sample")
+	psiCPULow := flag.Uint64("psi-cpu-low", 0, "PSI cpu some-avg10 low threshold, millionths of a full sample")
+	psiMemoryHigh := flag.Uint64("psi-memory-high", 0, "PSI memory some-avg10 high threshold, millionths of a full sample")
+	psiMemoryLow := flag.Uint64("psi-memory-low", 0, "PSI memory some-avg10 low threshold, millionths of a full sample")
+	psiIOHigh := flag.Uint64("psi-io-high", 0, "PSI io some-avg10 high threshold, millionths of a full sample")
+	psiIOLow := flag.Uint64("psi-io-low", 0, "PSI io some-avg10 low threshold, millionths of a full sample")
+	psiSample := flag.Duration("psi-sample", 0, "How often PSI is read")
+	psiSustain := flag.Duration("psi-sustain", 0, "How long a high PSI threshold must hold")
+	psiRecovery := flag.Duration("psi-recovery", 0, "How long PSI must stay under the low threshold")
 	flag.Parse()
 	if err := requireFlags(
 		"launcher", "job-cancel-grace", "runtime-stop-grace", "termination-verify", "job-uid", "job-gid",
@@ -59,7 +86,25 @@ func main() {
 		"sidecar-redial", "sidecar-cert-lifetime", "control-port", "ca-dir",
 		"storage-root", "import-root", "git-clone-timeout", "remap-user",
 		"project-uid-base", "project-gid-base", "project-id-count",
+		"workload-cpu-millis", "workload-memory-bytes", "workload-pids", "workload-swap-bytes",
+		"control-cpu-millis", "control-memory-bytes", "control-pids", "control-swap-bytes",
+		"headroom-memory-bytes", "control-memory-low-bytes", "cpu-weight",
+		"cpu-overcommit-numerator", "cpu-overcommit-denominator",
+		"storage-byte-pool", "storage-inode-pool",
+		"psi-cpu-high", "psi-cpu-low", "psi-memory-high", "psi-memory-low", "psi-io-high", "psi-io-low",
+		"psi-sample", "psi-sustain", "psi-recovery",
 	); err != nil {
+		log.Fatal(err)
+	}
+	policy, err := policyInput(policyNumbers{
+		workloadCPU: *workloadCPU, workloadMemory: *workloadMemory, workloadPids: *workloadPids, workloadSwap: *workloadSwap,
+		controlCPU: *controlCPU, controlMemory: *controlMemory, controlPids: *controlPids, controlSwap: *controlSwap,
+		headroom: *headroomMemory, memoryLow: *memoryLow, cpuWeight: *cpuWeight, overNum: *overNum, overDen: *overDen,
+		storageBytes: *storageBytes, storageInodes: *storageInodes,
+		psiCPUHigh: *psiCPUHigh, psiCPULow: *psiCPULow, psiMemoryHigh: *psiMemoryHigh, psiMemoryLow: *psiMemoryLow,
+		psiIOHigh: *psiIOHigh, psiIOLow: *psiIOLow, psiSample: *psiSample, psiSustain: *psiSustain, psiRecovery: *psiRecovery,
+	})
+	if err != nil {
 		log.Fatal(err)
 	}
 	if err := run(daemonConfig{
@@ -67,6 +112,19 @@ func main() {
 		CertLifetime: *certLifetime, ControlPort: *controlPort,
 		StorageRoot: *storageRoot, ImportRoot: *importRoot, GitTimeout: *gitTimeout,
 		RemapUser: *remapUser, UIDBase: uint32(*uidBase), GIDBase: uint32(*gidBase), IDCount: uint32(*idCount),
+		Pools: systemd.Pools{
+			HeadroomMemory: *headroomMemory,
+			Control: systemd.Limits{
+				CPUMillis: *controlCPU, MemoryBytes: *controlMemory, SwapBytes: *controlSwap,
+				Pids: *controlPids, MemoryLow: *memoryLow, CPUWeight: *cpuWeight,
+			},
+			Workload: systemd.Limits{
+				CPUMillis: *workloadCPU, MemoryBytes: *workloadMemory, SwapBytes: *workloadSwap,
+				Pids: *workloadPids, CPUWeight: *cpuWeight,
+			},
+			OvercommitNum: *overNum, OvercommitDen: *overDen,
+		},
+		Host: policy,
 		Policy: journal.Policy{
 			JobCancel: *jobCancel, RuntimeStop: *runtimeStop, Verify: *verify,
 			UID: uint32(*jobUID), GID: uint32(*jobGID), LauncherPath: *launcherPath,
@@ -94,6 +152,8 @@ type daemonConfig struct {
 	UIDBase      uint32
 	GIDBase      uint32
 	IDCount      uint32
+	Pools        systemd.Pools
+	Host         admission.PolicyInput
 }
 
 func requireFlags(names ...string) error {
@@ -149,6 +209,10 @@ func run(cfg daemonConfig) error {
 	}
 	defer db.Close()
 	catalog := admission.New(db)
+	if err := catalog.EnsurePolicy(context.Background(), cfg.Host); err != nil {
+		_ = lis.Close()
+		return err
+	}
 	catalog.Durations = admission.Durations{JobCancel: cfg.Policy.JobCancel, RuntimeStop: cfg.Policy.RuntimeStop, Verify: cfg.Policy.Verify}
 	catalog.Identities = &admission.ProjectIdentities{Remap: remap.Enabled, UIDBase: cfg.UIDBase, GIDBase: cfg.GIDBase, Count: cfg.IDCount}
 	files := storage.New(db, storage.Config{
@@ -156,11 +220,26 @@ func run(cfg daemonConfig) error {
 		JobUID: cfg.Policy.UID, JobGID: cfg.Policy.GID, Remap: remap,
 		UIDBase: cfg.UIDBase, GIDBase: cfg.GIDBase, IDCount: cfg.IDCount,
 	})
+	files.Quotas = storage.XFSQuota{}
+	files.Admission = catalog
 	if err := catalog.ReconcileIncomplete(context.Background()); err != nil {
 		_ = lis.Close()
 		return err
 	}
 	if err := catalog.DisconnectAllSupervisors(context.Background()); err != nil {
+		_ = lis.Close()
+		return err
+	}
+	if err := cfg.Pools.Validate(); err != nil {
+		_ = lis.Close()
+		return err
+	}
+	hostMemory, err := systemd.HostMemoryBytes("/proc/meminfo")
+	if err != nil {
+		_ = lis.Close()
+		return err
+	}
+	if err := cfg.Pools.Fits(hostMemory, uint64(runtime.NumCPU())*1000); err != nil {
 		_ = lis.Close()
 		return err
 	}
@@ -170,6 +249,40 @@ func run(cfg daemonConfig) error {
 		return err
 	}
 	defer docker.Close()
+	driverName, driverVersion, err := docker.CgroupDriver(context.Background())
+	if err != nil {
+		_ = lis.Close()
+		return err
+	}
+	if err := systemd.Check("/sys/fs/cgroup", systemd.Driver{Name: driverName, Version: driverVersion}); err != nil {
+		_ = lis.Close()
+		return err
+	}
+	slices, err := systemd.Dial(context.Background())
+	if err != nil {
+		_ = lis.Close()
+		return err
+	}
+	defer slices.Close()
+	if err := slices.EnsureParents(context.Background(), cfg.Pools); err != nil {
+		_ = lis.Close()
+		return err
+	}
+	for _, rel := range []string{
+		systemd.PlatformSlice,
+		systemd.PlatformSlice + "/" + systemd.ControlSlice,
+		systemd.PlatformSlice + "/" + systemd.WorkloadSlice,
+	} {
+		dir := "/sys/fs/cgroup/" + rel
+		if err := systemd.EnableDelegation(dir); err != nil {
+			_ = lis.Close()
+			return err
+		}
+		if err := systemd.RequireDelegation(dir); err != nil {
+			_ = lis.Close()
+			return err
+		}
+	}
 	networkName, gateway, err := docker.EnsureControlNetwork(context.Background())
 	if err != nil {
 		_ = lis.Close()
@@ -198,10 +311,19 @@ func run(cfg daemonConfig) error {
 		DB: db, Runtime: dockerRuntime{client: docker}, Sidecars: dockerSidecar{client: docker},
 		Issuer: certIssuer{auth: authority}, Dial: dialLauncher(docker),
 		Now: time.Now, NewID: catalog.NewID, Policy: cfg.Policy, Mounts: files,
+		Slices:    projectSlices{client: slices, workload: cfg.Pools.Workload},
+		Capacity:  catalog,
+		Cgroups:   cgroupBridge{client: docker},
+		Scheduler: catalog,
+	}
+	if err := loop.ReconcileAllocations(context.Background()); err != nil {
+		_ = lis.Close()
+		return err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go reconcile(ctx, loop)
+	go watchPressure(ctx, catalog, cfg.Host)
 	srv := api.NewGRPCServer(api.BuildInfo{Version: buildinfo.Version, Commit: buildinfo.Commit}, catalog, loop, files)
 	log.Printf("listening on %s and %s", socketPath, cfg.Policy.ControlEndpoint)
 	errCh := make(chan error, 2)
@@ -231,6 +353,46 @@ func run(cfg daemonConfig) error {
 		srv.GracefulStop()
 		return nil
 	}
+}
+
+type policyNumbers struct {
+	workloadCPU, workloadMemory, workloadPids, workloadSwap uint64
+	controlCPU, controlMemory, controlPids, controlSwap     uint64
+	headroom, memoryLow, cpuWeight, overNum, overDen        uint64
+	storageBytes, storageInodes                             uint64
+	psiCPUHigh, psiCPULow, psiMemoryHigh, psiMemoryLow      uint64
+	psiIOHigh, psiIOLow                                     uint64
+	psiSample, psiSustain, psiRecovery                      time.Duration
+}
+
+func policyInput(n policyNumbers) (admission.PolicyInput, error) {
+	values := []struct {
+		name string
+		raw  uint64
+	}{
+		{"workload cpu", n.workloadCPU}, {"workload memory", n.workloadMemory}, {"workload pids", n.workloadPids},
+		{"workload swap", n.workloadSwap}, {"control cpu", n.controlCPU}, {"control memory", n.controlMemory},
+		{"control pids", n.controlPids}, {"control swap", n.controlSwap}, {"headroom", n.headroom},
+		{"memory.low", n.memoryLow}, {"cpu.weight", n.cpuWeight}, {"overcommit numerator", n.overNum},
+		{"overcommit denominator", n.overDen}, {"storage bytes", n.storageBytes}, {"storage inodes", n.storageInodes},
+		{"psi cpu high", n.psiCPUHigh}, {"psi cpu low", n.psiCPULow}, {"psi memory high", n.psiMemoryHigh},
+		{"psi memory low", n.psiMemoryLow}, {"psi io high", n.psiIOHigh}, {"psi io low", n.psiIOLow},
+	}
+	out := make([]int64, len(values))
+	for i, value := range values {
+		if value.raw > uint64(math.MaxInt64) {
+			return admission.PolicyInput{}, fmt.Errorf("%s does not fit in an integer", value.name)
+		}
+		out[i] = int64(value.raw)
+	}
+	return admission.PolicyInput{
+		WorkloadCPU: out[0], WorkloadMemory: out[1], WorkloadPids: out[2], WorkloadSwap: out[3],
+		ControlCPU: out[4], ControlMemory: out[5], ControlPids: out[6], ControlSwap: out[7],
+		HeadroomMemory: out[8], ControlMemoryLow: out[9], CPUWeight: out[10], OvercommitNum: out[11], OvercommitDen: out[12],
+		StorageBytes: out[13], StorageInodes: out[14],
+		PSICpuHigh: out[15], PSICpuLow: out[16], PSIMemoryHigh: out[17], PSIMemoryLow: out[18], PSIIOHigh: out[19], PSIIOLow: out[20],
+		PSISample: n.psiSample, PSISustain: n.psiSustain, PSIRecovery: n.psiRecovery,
+	}, nil
 }
 
 func loadRemap(user string) (storage.Remap, error) {

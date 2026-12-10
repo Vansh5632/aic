@@ -17,6 +17,31 @@ func TestRuntimeLabelsCarryIdentity(t *testing.T) {
 	}
 }
 
+func TestCgroupParentIsTheSystemdSliceName(t *testing.T) {
+	parent := "platform-workload-0123456789abcdef0123456789abcdef.slice"
+	host := runtimeHostConfig(RuntimeSpec{
+		LauncherPath: "/usr/local/bin/aic-launcher", CPUMillis: 100, MemoryBytes: 1024, Pids: 16,
+		CgroupParent: parent,
+	})
+	if host.CgroupParent != parent {
+		t.Fatalf("parent %q", host.Resources.CgroupParent)
+	}
+	side := sidecarHostConfig(SidecarSpec{
+		BinaryPath: "/usr/local/bin/aic-sidecar", CertDir: "/var/lib/aic/ca/runtimes/rt",
+		Network: ControlNetworkName, CPUMillis: 100, MemoryBytes: 1024, Pids: 16,
+		CgroupParent: "platform-control.slice",
+	}, false)
+	if side.CgroupParent != "platform-control.slice" {
+		t.Fatalf("sidecar parent %q", side.Resources.CgroupParent)
+	}
+	if err := requireCgroupParent(""); err == nil {
+		t.Fatal("empty parent accepted")
+	}
+	if err := requireCgroupParent("platform.slice/platform-control.slice"); err == nil {
+		t.Fatal("path parent accepted")
+	}
+}
+
 func TestFR88RuntimeDropsNetworkAdminCapabilities(t *testing.T) {
 	host := runtimeHostConfig(RuntimeSpec{
 		LauncherPath: "/usr/local/bin/aic-launcher", CPUMillis: 100, MemoryBytes: 1024, Pids: 16,
