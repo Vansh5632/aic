@@ -48,6 +48,10 @@ type Service struct {
 	NewID  func() string
 	// Clone overrides the git command in tests.
 	Clone func(ctx context.Context, raw, dest string) error
+	// Quotas applies the XFS project quota. Nil skips the quota step when the request has no quota.
+	Quotas QuotaControl
+	// Admission is the storage queue. Nil skips the queue.
+	Admission QuotaAdmission
 
 	mu    sync.Mutex
 	locks map[string]*sync.Mutex
@@ -98,9 +102,12 @@ func (s *Service) host() Host {
 }
 
 // CreateResource provisions a SOURCE_TREE or DATA resource.
-func (s *Service) CreateResource(ctx context.Context, key, projectID, kind, importPath, gitURL string) (sqlcgen.StorageResource, error) {
+func (s *Service) CreateResource(ctx context.Context, key, projectID, kind, importPath, gitURL string, bytes, inodes int64) (sqlcgen.StorageResource, error) {
 	if err := s.validateCreate(kind, importPath, gitURL); err != nil {
 		return sqlcgen.StorageResource{}, err
+	}
+	if (bytes != 0 || inodes != 0) && (bytes <= 0 || inodes <= 0) {
+		return sqlcgen.StorageResource{}, fmt.Errorf("byte and inode quotas are set together: %w", ErrRejected)
 	}
 	if _, err := s.DB.Queries().GetProject(ctx, projectID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -112,6 +119,7 @@ func (s *Service) CreateResource(ctx context.Context, key, projectID, kind, impo
 	req := &apiv1.OperationRequest{
 		OperationType: opCreate, ProjectId: projectID, TargetId: id,
 		ResourceKind: kind, ImportPath: importPath, GitUrl: gitURL,
+		StorageBytes: bytes, StorageInodes: inodes,
 	}
 	op, created, err := s.begin(ctx, "PROJECT", projectID, key, id, req)
 	if err != nil {

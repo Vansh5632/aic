@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"os/exec"
@@ -12,8 +13,23 @@ import (
 	"time"
 )
 
-// AllowedCloneURL accepts an https or git URL with a host and no credentials.
+// metadataAddress is the cloud instance metadata address. It is rejected on
+// its own so a later Go release that stopped treating 169.254.0.0/16 as
+// link-local would still refuse it.
+var metadataAddress = net.IPv4(169, 254, 169, 254).To4()
+
+// AllowedCloneURL accepts an https or git URL with a host and no credentials
+// whose addresses are global unicast. A literal is classified directly. A name
+// is resolved with net.LookupIP, and a lookup failure is rejected. The check
+// runs before git and does not cover a DNS answer that changes afterward.
 func AllowedCloneURL(raw string) error {
+	return allowedCloneURL(raw, net.LookupIP)
+}
+
+// allowedCloneURL is AllowedCloneURL with a substitutable lookup so tests can
+// fail closed without network access. A nil lookup uses net.LookupIP. It does
+// not skip the address check.
+func allowedCloneURL(raw string, lookup func(host string) ([]net.IP, error)) error {
 	parsed, err := url.Parse(raw)
 	if err != nil {
 		return fmt.Errorf("%w: %s", ErrDefinitive, err)
@@ -29,7 +45,52 @@ func AllowedCloneURL(raw string) error {
 	if parsed.Host == "" {
 		return fmt.Errorf("%w: clone URL has no host", ErrDefinitive)
 	}
+	host := parsed.Hostname()
+	if host == "" {
+		return fmt.Errorf("%w: clone URL has no host", ErrDefinitive)
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		if cloneIPRejected(ip) {
+			return fmt.Errorf("%w: clone URL host is not a global unicast address", ErrDefinitive)
+		}
+		return nil
+	}
+	if lookup == nil {
+		lookup = net.LookupIP
+	}
+	addrs, err := lookup(host)
+	if err != nil {
+		return fmt.Errorf("%w: clone URL host lookup failed: %s", ErrDefinitive, err)
+	}
+	if len(addrs) == 0 {
+		return fmt.Errorf("%w: clone URL host resolved to no addresses", ErrDefinitive)
+	}
+	for _, ip := range addrs {
+		if cloneIPRejected(ip) {
+			return fmt.Errorf("%w: clone URL host is not a global unicast address", ErrDefinitive)
+		}
+	}
 	return nil
+}
+
+// cloneIPRejected reports addresses that are not global unicast. IPv4-mapped
+// IPv6 is classified as the 4-byte address.
+func cloneIPRejected(ip net.IP) bool {
+	if ip == nil {
+		return true
+	}
+	if v4 := ip.To4(); v4 != nil {
+		ip = v4
+	}
+	if ip.Equal(metadataAddress) {
+		return true
+	}
+	return ip.IsLoopback() ||
+		ip.IsPrivate() ||
+		ip.IsLinkLocalUnicast() ||
+		ip.IsLinkLocalMulticast() ||
+		ip.IsUnspecified() ||
+		ip.IsMulticast()
 }
 
 // CloneConfig is the anonymous clone command.

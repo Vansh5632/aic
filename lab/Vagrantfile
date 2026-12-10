@@ -21,11 +21,13 @@ Vagrant.configure("2") do |config|
   config.vm.synced_folder ".", "/vagrant/lab", type: "rsync",
     rsync__exclude: [".vagrant/"]
   config.vm.synced_folder "../bin", "/vagrant/bin", type: "rsync"
+  config.vm.synced_folder "../migrations", "/vagrant/migrations", type: "rsync"
   config.vm.synced_folder "../test/qualification", "/vagrant/test/qualification", type: "rsync"
 
   config.vm.provider :libvirt do |libvirt|
     libvirt.cpus = 2
-    libvirt.memory = 4096
+    # 8 GiB so the VG-11 fixture (1 GiB headroom, 1 GiB control, 4 GiB workload) fits the host.
+    libvirt.memory = 8192
     libvirt.storage :file, :size => "20G", :type => "qcow2", :bus => "virtio"
   end
 

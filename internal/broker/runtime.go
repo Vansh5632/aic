@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 
 	cerrdefs "github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/container"
@@ -14,6 +15,13 @@ import (
 
 // ErrNotFound is returned when Docker has no container with the given id.
 var ErrNotFound = errors.New("container not found")
+
+func requireCgroupParent(parent string) error {
+	if parent == "" || !strings.HasSuffix(parent, ".slice") || strings.Contains(parent, "/") {
+		return fmt.Errorf("cgroup parent must be a systemd slice name")
+	}
+	return nil
+}
 
 // MountSpec is one host bind published into the runtime.
 type MountSpec struct {
@@ -50,6 +58,7 @@ type RuntimeSpec struct {
 	CPUMillis     int64
 	MemoryBytes   int64
 	Pids          int64
+	CgroupParent  string
 	Mounts        []MountSpec
 }
 
@@ -87,9 +96,11 @@ func runtimeHostConfig(spec RuntimeSpec) *container.HostConfig {
 		NetworkMode:   "none",
 		RestartPolicy: container.RestartPolicy{Name: container.RestartPolicyDisabled},
 		Resources: container.Resources{
-			NanoCPUs:  spec.CPUMillis * 1_000_000,
-			Memory:    spec.MemoryBytes,
-			PidsLimit: &pids,
+			NanoCPUs:     spec.CPUMillis * 1_000_000,
+			Memory:       spec.MemoryBytes,
+			MemorySwap:   spec.MemoryBytes,
+			PidsLimit:    &pids,
+			CgroupParent: spec.CgroupParent,
 		},
 	}
 }
@@ -98,6 +109,9 @@ func runtimeHostConfig(spec RuntimeSpec) *container.HostConfig {
 func (c *Client) Create(ctx context.Context, spec RuntimeSpec) (string, error) {
 	if spec.CPUMillis <= 0 || spec.MemoryBytes <= 0 || spec.Pids <= 0 {
 		return "", fmt.Errorf("cpu, memory, and pid limits are required")
+	}
+	if err := requireCgroupParent(spec.CgroupParent); err != nil {
+		return "", err
 	}
 	created, err := c.cli.ContainerCreate(ctx, client.ContainerCreateOptions{
 		Name: spec.Name,

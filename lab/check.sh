@@ -42,9 +42,22 @@ distroless_out="$(docker run --rm --entrypoint /aic-launcher \
 [[ "$alpine_out" == "$distroless_out" ]] || fail "distroless launcher output: ${distroless_out}"
 
 [[ -x "$bin/aicd" && -x "$bin/aic" ]] || fail "missing aicd or aic"
-install -d -m 0750 /run/aic
+# shellcheck disable=SC1091
+source /vagrant/lab/pool-args.sh
+install -d -m 0750 /run/aic /var/lib/aic/check-storage /var/lib/aic/check-import /var/lib/aic/check-ca
 socket=/run/aic/aicd.sock
-"$bin/aicd" --socket "$socket" >/tmp/aicd.log 2>&1 &
+"$bin/aicd" \
+  --socket "$socket" --db /var/lib/aic/check.db --migrations /vagrant/migrations \
+  --launcher "$bin/aic-launcher" \
+  --job-cancel-grace 10s --runtime-stop-grace 15s --termination-verify 5s \
+  --job-uid 1 --job-gid 1 \
+  --sidecar "$bin/aic-sidecar" --sidecar-image alpine \
+  --sidecar-cpu-millis 100 --sidecar-memory-bytes 67108864 --sidecar-pids 64 \
+  --sidecar-redial 1s --sidecar-cert-lifetime 24h --control-port 7443 --ca-dir /var/lib/aic/check-ca \
+  --storage-root /var/lib/aic/check-storage --import-root /var/lib/aic/check-import --git-clone-timeout 60s \
+  --remap-user none --project-uid-base 1 --project-gid-base 1 --project-id-count 65534 \
+  "${AIC_POOL_ARGS[@]}" \
+  >/tmp/aicd.log 2>&1 &
 pid=$!
 cleanup() {
   if kill -0 "$pid" 2>/dev/null; then

@@ -286,6 +286,9 @@ func printEnv(row *apiv1.Environment) {
 		state = "connected"
 	}
 	fmt.Printf("supervisor\t%s\tepoch\t%d\n", state, row.GetSupervisorEpoch())
+	if row.GetAdmissionClass() != "" {
+		fmt.Printf("admission\t%s\n", row.GetAdmissionClass())
+	}
 }
 
 func withEnv(socketPath string, fn func(context.Context, apiv1.EnvironmentServiceClient) error) error {

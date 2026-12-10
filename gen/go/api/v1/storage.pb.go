@@ -236,6 +236,8 @@ type CreateResourceRequest struct {
 	Kind           string                 `protobuf:"bytes,3,opt,name=kind,proto3" json:"kind,omitempty"`
 	ImportPath     string                 `protobuf:"bytes,4,opt,name=import_path,json=importPath,proto3" json:"import_path,omitempty"`
 	GitUrl         string                 `protobuf:"bytes,5,opt,name=git_url,json=gitUrl,proto3" json:"git_url,omitempty"`
+	ByteQuota      int64                  `protobuf:"varint,6,opt,name=byte_quota,json=byteQuota,proto3" json:"byte_quota,omitempty"`
+	InodeQuota     int64                  `protobuf:"varint,7,opt,name=inode_quota,json=inodeQuota,proto3" json:"inode_quota,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -303,6 +305,20 @@ func (x *CreateResourceRequest) GetGitUrl() string {
 		return x.GitUrl
 	}
 	return ""
+}
+
+func (x *CreateResourceRequest) GetByteQuota() int64 {
+	if x != nil {
+		return x.ByteQuota
+	}
+	return 0
+}
+
+func (x *CreateResourceRequest) GetInodeQuota() int64 {
+	if x != nil {
+		return x.InodeQuota
+	}
+	return 0
 }
 
 type CreateResourceResponse struct {
@@ -1134,7 +1150,7 @@ const file_api_v1_storage_proto_rawDesc = "" +
 	"generation\x18\b \x01(\x03R\n" +
 	"generation\x12\x1d\n" +
 	"\n" +
-	"created_at\x18\t \x01(\tR\tcreatedAt\"\xad\x01\n" +
+	"created_at\x18\t \x01(\tR\tcreatedAt\"\xed\x01\n" +
 	"\x15CreateResourceRequest\x12'\n" +
 	"\x0fidempotency_key\x18\x01 \x01(\tR\x0eidempotencyKey\x12\x1d\n" +
 	"\n" +
@@ -1142,7 +1158,11 @@ const file_api_v1_storage_proto_rawDesc = "" +
 	"\x04kind\x18\x03 \x01(\tR\x04kind\x12\x1f\n" +
 	"\vimport_path\x18\x04 \x01(\tR\n" +
 	"importPath\x12\x17\n" +
-	"\agit_url\x18\x05 \x01(\tR\x06gitUrl\"M\n" +
+	"\agit_url\x18\x05 \x01(\tR\x06gitUrl\x12\x1d\n" +
+	"\n" +
+	"byte_quota\x18\x06 \x01(\x03R\tbyteQuota\x12\x1f\n" +
+	"\vinode_quota\x18\a \x01(\x03R\n" +
+	"inodeQuota\"M\n" +
 	"\x16CreateResourceResponse\x123\n" +
 	"\bresource\x18\x01 \x01(\v2\x17.api.v1.StorageResourceR\bresource\"$\n" +
 	"\x12GetResourceRequest\x12\x0e\n" +

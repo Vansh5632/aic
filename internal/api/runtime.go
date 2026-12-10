@@ -89,6 +89,13 @@ func (r *RuntimeAPI) Delete(ctx context.Context, req *apiv1.DeleteRequest) (*api
 	return &apiv1.DeleteResponse{Environment: msg}, nil
 }
 
+func (r *RuntimeAPI) CancelAdmission(ctx context.Context, req *apiv1.CancelAdmissionRequest) (*apiv1.CancelAdmissionResponse, error) {
+	if err := r.Admission.CancelWaiting(ctx, req.GetProjectId(), req.GetEnvironmentId(), req.GetResourceId()); err != nil {
+		return nil, statusFrom(err)
+	}
+	return &apiv1.CancelAdmissionResponse{}, nil
+}
+
 func (r *RuntimeAPI) Status(ctx context.Context, req *apiv1.StatusRequest) (*apiv1.StatusResponse, error) {
 	env, err := r.Admission.EnvironmentByName(ctx, req.GetProjectId(), req.GetName())
 	if err != nil {

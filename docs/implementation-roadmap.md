@@ -75,6 +75,7 @@ internal/
   journal/      operation intent, observation, reconciliation helpers
   lifecycle/    environment and job state machines (pure functions)
   broker/       Docker authority, runtime creation and inspection
+  systemd/      parent slices and read-only cgroup and PSI inspection
   launcherclient/  Attach session, frame codec, launcher session epochs
   supervisor/   reverse gRPC endpoint, session registry, certificate authority
   storage/      backends, bindings, mount plans, quarantine
@@ -305,7 +306,7 @@ M6 is in V1. The contract is ADR-0014. M7 through M9 are not started until the M
 
 | Stage | Work |
 | --- | --- |
-| M6.1 | systemd slices through the D-Bus API, Docker `CgroupParent` from the internal project id, control and workload budgets, fail closed when cgroup v2 or the systemd cgroup driver is missing. |
+| M6.1 | `internal/systemd` slices through `github.com/coreos/go-systemd/v22/dbus`, Docker `CgroupParent` from the internal project id, control and workload budgets, fail closed when cgroup v2 or the systemd cgroup driver is missing. |
 | M6.2 | Capacity ledger, the allocation allow-list, idempotent reserve and release, startup reconciliation. |
 | M6.3 | Read-only kernel verification before job admission, bound to the runtime generation. |
 | M6.4 | Weighted dominant-resource fairness and strict per-project FIFO. No bypass and no aging. |
@@ -376,8 +377,7 @@ M6 is in V1. The contract is ADR-0014. M7 through M9 are not started until the M
 | Terminal session model and reconnect | After M4 | `ARCHITECTURE.MD` |
 | Firewall backend qualification | M7 | FR-89 |
 | Subnet prefix, port pool, and exposure drain deadline | M7 to M8 | FR-72, FR-85, FR-91 |
-| Go package for the systemd D-Bus client | First M6 code that would add a package | ADR-0014 |
-| M6 numeric configuration (pool sizes, `memory.low`, `cpu.weight`, PSI thresholds) | Compiling a default | FR-101, FR-105. The policy is decided. The numbers stay daemon configuration. |
+| M6 numeric configuration (pool sizes, `memory.low`, `cpu.weight`, PSI thresholds) | Compiling a default | FR-101, FR-105. The policy is decided. The numbers stay daemon configuration. `internal/systemd` and `github.com/coreos/go-systemd/v22/dbus` are the resolved D-Bus placement. |
 | Heartbeat timing and reconnect backoff | Launcher channel work beyond the M3 log read | ADR-0010 |
 | Log retention, and retrieval from a stopped container | Any work that keeps logs after the launcher exits | ADR-0010 |
 

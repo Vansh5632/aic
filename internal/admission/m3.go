@@ -62,30 +62,51 @@ func (s *Service) SetConfig(ctx context.Context, key, projectID, name, image str
 }
 
 // Start records desired RUNNING. It does not replace the current generation.
+// A non-released runtime allocation is reused, so a later start does not
+// enqueue a second charge. SetConfig still does not resize a live generation.
 func (s *Service) Start(ctx context.Context, key, projectID, name string) (sqlcgen.Environment, error) {
 	env, err := s.envByName(ctx, projectID, name)
 	if err != nil {
 		return sqlcgen.Environment{}, err
 	}
 	req := &apiv1.OperationRequest{OperationType: opStart, ProjectId: projectID, Name: name, TargetId: env.ID, DesiredState: lifecycle.DesiredRunning}
-	if err := s.record(ctx, env.ProjectID, key, env.ID, req, func(q *sqlcgen.Queries, _ string) error {
-		if env.DesiredState == lifecycle.DesiredRunning {
-			return nil
-		}
-		rows, err := q.UpdateEnvironmentDesired(ctx, sqlcgen.UpdateEnvironmentDesiredParams{
-			DesiredState: lifecycle.DesiredRunning, ID: env.ID, DesiredRevision: env.DesiredRevision,
-		})
+	if err := s.record(ctx, env.ProjectID, key, env.ID, req, func(q *sqlcgen.Queries, operationID string) error {
+		charged, err := chargedRuntimeAllocations(ctx, q, env.ID)
 		if err != nil {
 			return err
 		}
-		if rows != 1 {
-			return journal.ErrStale
+		if env.DesiredState != lifecycle.DesiredRunning {
+			rows, err := q.UpdateEnvironmentDesired(ctx, sqlcgen.UpdateEnvironmentDesiredParams{
+				DesiredState: lifecycle.DesiredRunning, ID: env.ID, DesiredRevision: env.DesiredRevision,
+			})
+			if err != nil {
+				return err
+			}
+			if rows != 1 {
+				return journal.ErrStale
+			}
 		}
-		return nil
+		if len(charged) > 0 {
+			return nil
+		}
+		return s.enqueueRuntime(ctx, q, env, operationID, key)
 	}); err != nil {
 		return sqlcgen.Environment{}, err
 	}
+	if err := s.Schedule(ctx); err != nil {
+		return sqlcgen.Environment{}, err
+	}
 	return s.DB.Queries().GetEnvironment(ctx, env.ID)
+}
+
+func (s *Service) enqueueRuntime(ctx context.Context, q *sqlcgen.Queries, env sqlcgen.Environment, operationID, key string) error {
+	if env.DesiredCpuMillis == nil || env.DesiredMemoryBytes == nil || env.DesiredPids == nil {
+		return nil
+	}
+	id := env.ID
+	return s.enqueue(ctx, q, QueueRuntime, env.ProjectID, &id, nil, operationID, key, Demand{
+		CPU: *env.DesiredCpuMillis, Memory: *env.DesiredMemoryBytes, Pids: *env.DesiredPids,
+	})
 }
 
 // Stop records desired STOPPED, authorizes stopping when that transition is legal,
@@ -112,7 +133,7 @@ func (s *Service) Recreate(ctx context.Context, key, projectID, name, image stri
 		OperationType: opRecreate, ProjectId: projectID, Name: name, TargetId: env.ID,
 		Image: image, CpuMillis: cpu, MemoryBytes: memory, Pids: pids, DesiredState: lifecycle.DesiredRunning,
 	}
-	if err := s.record(ctx, env.ProjectID, key, env.ID, req, func(q *sqlcgen.Queries, _ string) error {
+	if err := s.record(ctx, env.ProjectID, key, env.ID, req, func(q *sqlcgen.Queries, operationID string) error {
 		rows, err := q.UpdateEnvironmentConfig(ctx, sqlcgen.UpdateEnvironmentConfigParams{
 			DesiredImage: &image, DesiredCpuMillis: &cpu, DesiredMemoryBytes: &memory, DesiredPids: &pids,
 			ID: env.ID, DesiredRevision: env.DesiredRevision,
@@ -127,20 +148,26 @@ func (s *Service) Recreate(ctx context.Context, key, projectID, name, image stri
 		if err != nil {
 			return err
 		}
-		if fresh.DesiredState == lifecycle.DesiredRunning {
-			return nil
+		if fresh.DesiredState != lifecycle.DesiredRunning {
+			rows, err = q.UpdateEnvironmentDesired(ctx, sqlcgen.UpdateEnvironmentDesiredParams{
+				DesiredState: lifecycle.DesiredRunning, ID: env.ID, DesiredRevision: fresh.DesiredRevision,
+			})
+			if err != nil {
+				return err
+			}
+			if rows != 1 {
+				return journal.ErrStale
+			}
+			fresh, err = q.GetEnvironment(ctx, env.ID)
+			if err != nil {
+				return err
+			}
 		}
-		rows, err = q.UpdateEnvironmentDesired(ctx, sqlcgen.UpdateEnvironmentDesiredParams{
-			DesiredState: lifecycle.DesiredRunning, ID: env.ID, DesiredRevision: fresh.DesiredRevision,
-		})
-		if err != nil {
-			return err
-		}
-		if rows != 1 {
-			return journal.ErrStale
-		}
-		return nil
+		return s.enqueueRuntime(ctx, q, fresh, operationID, key)
 	}); err != nil {
+		return sqlcgen.Environment{}, err
+	}
+	if err := s.Schedule(ctx); err != nil {
 		return sqlcgen.Environment{}, err
 	}
 	return s.DB.Queries().GetEnvironment(ctx, env.ID)
@@ -229,6 +256,11 @@ func (s *Service) stopOrDelete(ctx context.Context, key, projectID, name, desire
 		return sqlcgen.Environment{}, err
 	}
 	if err := journal.Hit("after_termination_intent"); err != nil {
+		return sqlcgen.Environment{}, err
+	}
+	// A waiting start is not a charge yet. Cancel it before the next schedule
+	// pass, or freeing another environment admits this one after it was deleted.
+	if err := s.CancelWaiting(ctx, env.ProjectID, env.ID, ""); err != nil {
 		return sqlcgen.Environment{}, err
 	}
 	return s.DB.Queries().GetEnvironment(ctx, env.ID)

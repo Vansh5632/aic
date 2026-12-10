@@ -124,6 +124,36 @@ func projectToProto(row sqlcgen.Project) *apiv1.Project {
 	return &apiv1.Project{Id: row.ID, WorkspaceId: row.WorkspaceID, Name: row.Name, CreatedAt: row.CreatedAt}
 }
 
+func (c *Catalog) SetProjectBudget(ctx context.Context, req *apiv1.SetProjectBudgetRequest) (*apiv1.SetProjectBudgetResponse, error) {
+	row, err := c.Admission.SetProjectBudget(ctx, req.GetProjectId(), admission.BudgetInput{
+		Weight: req.GetWeight(), CPU: req.CpuMillis, Memory: req.MemoryBytes, Pids: req.Pids,
+		Swap: req.SwapBytes, Bytes: req.StorageBytes, Inodes: req.StorageInodes,
+	})
+	if err != nil {
+		return nil, statusFrom(err)
+	}
+	return &apiv1.SetProjectBudgetResponse{Budget: budgetToProto(row)}, nil
+}
+
+func (c *Catalog) GetProjectBudget(ctx context.Context, req *apiv1.GetProjectBudgetRequest) (*apiv1.GetProjectBudgetResponse, error) {
+	row, err := c.Admission.DB.Queries().GetProjectBudget(ctx, req.GetProjectId())
+	if errors.Is(err, sql.ErrNoRows) {
+		return &apiv1.GetProjectBudgetResponse{Budget: &apiv1.ProjectBudget{ProjectId: req.GetProjectId(), Weight: 1, BudgetGeneration: 1}}, nil
+	}
+	if err != nil {
+		return nil, statusFrom(err)
+	}
+	return &apiv1.GetProjectBudgetResponse{Budget: budgetToProto(row)}, nil
+}
+
+func budgetToProto(row sqlcgen.ProjectBudget) *apiv1.ProjectBudget {
+	return &apiv1.ProjectBudget{
+		ProjectId: row.ProjectID, Weight: row.Weight, BudgetGeneration: row.BudgetGeneration,
+		CpuMillis: row.CpuMillis, MemoryBytes: row.MemoryBytes, Pids: row.Pids, SwapBytes: row.SwapBytes,
+		StorageBytes: row.StorageBytes, StorageInodes: row.StorageInodes,
+	}
+}
+
 func withSupervisor(ctx context.Context, svc *admission.Service, row sqlcgen.Environment) (*apiv1.Environment, error) {
 	msg := environmentToProto(row)
 	connected, epoch, err := svc.SupervisorStatus(ctx, row.ID)
@@ -132,6 +162,11 @@ func withSupervisor(ctx context.Context, svc *admission.Service, row sqlcgen.Env
 	}
 	msg.SupervisorConnected = connected
 	msg.SupervisorEpoch = epoch
+	class, err := svc.AdmissionClass(ctx, row.ID)
+	if err != nil {
+		return nil, err
+	}
+	msg.AdmissionClass = class
 	return msg, nil
 }
 

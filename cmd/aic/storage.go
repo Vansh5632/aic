@@ -28,6 +28,7 @@ func addStorage(root *cobra.Command, socketPath *string) {
 
 func storageCreate(socketPath, projectID *string) *cobra.Command {
 	var kind, importPath, gitURL string
+	var bytes, inodes int64
 	cmd := &cobra.Command{
 		Use:  "create",
 		Args: cobra.NoArgs,
@@ -36,6 +37,7 @@ func storageCreate(socketPath, projectID *string) *cobra.Command {
 			return withStorage(*socketPath, func(ctx context.Context, client apiv1.StorageServiceClient) error {
 				resp, err := client.CreateResource(ctx, &apiv1.CreateResourceRequest{
 					IdempotencyKey: key, ProjectId: *projectID, Kind: kind, ImportPath: importPath, GitUrl: gitURL,
+					ByteQuota: bytes, InodeQuota: inodes,
 				})
 				if err != nil {
 					return err
@@ -48,6 +50,10 @@ func storageCreate(socketPath, projectID *string) *cobra.Command {
 	cmd.Flags().StringVar(&kind, "kind", "", "SOURCE_TREE or DATA")
 	cmd.Flags().StringVar(&importPath, "import", "", "Directory under the daemon import root")
 	cmd.Flags().StringVar(&gitURL, "git", "", "Anonymous git URL")
+	cmd.Flags().Int64Var(&bytes, "bytes", 0, "Byte quota, a positive multiple of 512")
+	cmd.Flags().Int64Var(&inodes, "inodes", 0, "Inode quota")
+	_ = cmd.MarkFlagRequired("bytes")
+	_ = cmd.MarkFlagRequired("inodes")
 	return cmd
 }
 

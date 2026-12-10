@@ -40,6 +40,7 @@ internal/
   journal/        operation intent, observation, reconciliation
   lifecycle/      environment and job state machines (pure functions)
   broker/         Docker authority, runtime creation and inspection
+  systemd/       parent slices and read-only cgroup and PSI inspection
   launcherclient/ Attach session, frame codec, launcher session epochs
   supervisor/     reverse gRPC endpoint, session registry, certificate authority
   storage/        backends, bindings, mount plans, quarantine
@@ -63,6 +64,7 @@ docs/qualification/
 - `cmd/aicd` is the composition root. It owns the Unix socket, constructs the concrete types, and runs the process lifetime. It does not decide whether a job may start.
 - `internal/lifecycle` is pure state transitions. It does not import Docker, SQLite, systemd, or nftables.
 - `internal/broker` is the only package that opens the Docker client. The sidecar, launcher, gateway, and CLI do not.
+- `internal/systemd` is the only package that opens the systemd D-Bus connection. It uses `github.com/coreos/go-systemd/v22/dbus`. The journal describes the slice effect and does not open D-Bus.
 - `internal/store` owns the SQLite connection, migrations, and sqlc output. Callers do not open their own database.
 - `proto/` is the only schema source. Go and Rust generate from it. Hand-copied message structs are rejected.
 - A new top-level directory needs a reason that matches an ADR. Do not add `pkg/`, a second RPC stack, or an ORM.
@@ -111,7 +113,6 @@ The full list is "Open, and not part of a closed decision" in `ARCHITECTURE.MD` 
 | Certificate issuance and rotation, and sidecar responsibilities relative to the launcher | M4 |
 | Firewall backend qualification | M7 |
 | Subnet prefix, port pool, and exposure drain deadline | M7 through M8 |
-| Go package for the systemd D-Bus client | The first M6 change that would add a package |
 | Compiling an M6 pool size, `memory.low`, `cpu.weight`, or PSI threshold | Any M6 change that needs a number the operator did not set |
 | Heartbeat timing and reconnect backoff | Launcher channel work beyond the M3 log read |
 | Log retention, and retrieval from a stopped container | Any work that keeps logs after the launcher exits |
@@ -154,6 +155,7 @@ Each package changes for one reason:
 | `internal/journal` | Operation lifecycle, idempotency policy, attempt records, and reconciliation |
 | `internal/store` | SQLite connection, migrations, constraints, and sqlc queries |
 | `internal/broker` | Docker create, inspect, attach, and remove |
+| `internal/systemd` | Parent slices, and read-only cgroup and PSI inspection |
 | `internal/storage` | Backends, bindings, and mount plans |
 | `internal/network` | Networks, addresses, aliases, and firewall policy text |
 | `internal/admission` | The capacity ledger and queues |
@@ -171,7 +173,7 @@ Import direction:
 
 ```text
 cmd/aicd
-  -> api, admission, supervisor
+  -> api, admission, supervisor, systemd
       -> lifecycle, journal
           -> store, broker, storage, network
 ```

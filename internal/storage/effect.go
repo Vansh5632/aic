@@ -42,6 +42,9 @@ func (e createEffect) Do(ctx context.Context, op sqlcgen.Operation) error {
 		}
 		return err
 	}
+	if err := e.s.applyQuota(ctx, op, row, &req); err != nil {
+		return err
+	}
 	dev, ino := ident.MarkerDev, ident.MarkerIno
 	pdev, pino := ident.PayloadDev, ident.PayloadIno
 	rows, err := e.s.DB.Queries().MarkStorageResourceReady(ctx, sqlcgen.MarkStorageResourceReadyParams{
@@ -104,6 +107,9 @@ func (s *Service) purge(ctx context.Context, op sqlcgen.Operation) error {
 		fallthrough
 	case ResQuarantined:
 		if err := host.Purge(opID); err != nil {
+			return err
+		}
+		if err := s.releaseQuota(ctx, row); err != nil {
 			return err
 		}
 		stamp := s.stamp()
@@ -206,6 +212,26 @@ func (s *Service) inspectCreate(ctx context.Context, op sqlcgen.Operation) (jour
 		return journal.Inspection{Unavailable: true}, nil
 	}
 	if ok {
+		var req apiv1.OperationRequest
+		if err := proto.Unmarshal(op.Payload, &req); err != nil {
+			return journal.Inspection{Unavailable: true}, nil
+		}
+		if req.GetStorageBytes() > 0 || req.GetStorageInodes() > 0 {
+			open, err := s.DB.Queries().GetOpenStorageReservation(ctx, row.ID)
+			if errors.Is(err, sql.ErrNoRows) {
+				return journal.Inspection{SafeToRepeat: true}, nil
+			}
+			if err != nil {
+				return journal.Inspection{Unavailable: true}, nil
+			}
+			switch open.State {
+			case string(lifecycle.AllocActive):
+			case string(lifecycle.AllocReconciling), string(lifecycle.AllocBlocked):
+				return journal.Inspection{Unavailable: true}, nil
+			default:
+				return journal.Inspection{SafeToRepeat: true}, nil
+			}
+		}
 		dev, ino := ident.MarkerDev, ident.MarkerIno
 		pdev, pino := ident.PayloadDev, ident.PayloadIno
 		if row.State == string(ResProvisioning) {
@@ -280,6 +306,9 @@ func (s *Service) inspectOwner(ctx context.Context, op sqlcgen.Operation) (journ
 
 // Reconcile resumes storage operations left EXECUTING or UNCERTAIN.
 func (s *Service) Reconcile(ctx context.Context) error {
+	if err := s.ReconcileQuotas(ctx); err != nil {
+		return err
+	}
 	now := func() (string, string) { return s.NewID(), s.stamp() }
 	for _, state := range []string{string(lifecycle.OpExecuting), string(lifecycle.OpUncertain)} {
 		err := journal.Reconcile(ctx, s.tx(), func(ctx context.Context) ([]sqlcgen.Operation, error) {

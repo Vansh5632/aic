@@ -108,6 +108,8 @@ flowchart TB
 
 The boxes inside the trusted boundary are responsibilities. This document does not require them to be separate operating-system processes. On a single host the control plane, admission controller, storage manager, network control, and worker may share a process. The exposure gateway is a separate unprivileged host process. The firewall installer is a narrow privileged helper under the broker's authority. Those choices are separate from the sidecar stream and from the Docker Attach session.
 
+The control socket is the operator boundary. `aicd` creates it and sets mode 0660 in `cmd/aicd/main.go`. Membership in the socket's group is full control of environments, jobs, and storage.
+
 Only the worker opens the privileged runtime edge, resolves a backend object to a host location, creates mounts, and creates or attaches managed networks. The sidecar's arrow is the management connection it initiates on the platform control network. The launcher arrow is the broker-owned Docker Attach session from ADR-0006. The gateway arrow is authorized TCP forwarding for a current route. It is not a management channel. That launch path and the Phase 1.5 network path are direction. Their verification gates have not been passed. Attach is not authorization, replay protection, or a durability guarantee. A route grant is not application authentication.
 
 ```mermaid
@@ -670,7 +672,7 @@ None of the Docker Attach, `userns-remap`, mount-isolation, sync, crash, backup,
 - Docker embedded DNS with reserved aliases, explicit `ServiceDefinition` records, and generation-bound `ServiceEndpoint` observations. No custom DNS server.
 - An independent unprivileged IPv4 loopback TCP gateway, dynamic listener reservations, broker-verified routes, and coordinated draining before endpoint reuse.
 - Default-deny policy for managed paths, covering host input, output, and forward, plus the bridge, with Docker left in charge of its own NAT and filtering.
-- Hybrid cgroups v2: systemd-managed parent slices, Docker-managed runtime limits, mandatory finite CPU, memory, and PID ceilings, and separate bounded infrastructure pools.
+- Hybrid cgroups v2: systemd-managed parent slices, Docker-managed runtime limits, mandatory finite CPU, memory, and PID ceilings, and separate bounded infrastructure pools. `internal/systemd` opens the D-Bus connection with `github.com/coreos/go-systemd/v22/dbus`. `cmd/aicd` wires it. The journal and the broker do not.
 - Single-host transactional admission with full memory and PID reservations, a configured static CPU-limit factor, weighted dominant-resource fairness, and PSI pressure gating, as recorded in ADR-0014. The gates have not been run.
 - Go for orchestration and infrastructure programs, and Rust for `aic-launcher`. This is proposed in ADR-0009. M0 already used that selection.
 - Launcher protocol v1: the frame layout, `HELLO`, `LAUNCH`, `INSPECT`, `CANCEL`, shutdown, session epochs, and error codes. The M3 log read is recorded in ADR-0010 and is not yet in the proto file. This protocol is proposed in ADR-0010. ADR-0006 gates 1 through 9 passed on the lab VM; the record is `docs/qualification/m1-2026-11-27.md`. The two gate 5 windows that need the execution journal were not run.
@@ -685,7 +687,6 @@ None of the Docker Attach, `userns-remap`, mount-isolation, sync, crash, backup,
 - The execution journal's location and intent-before-effect order are ADR-0011. Crash durability of that store is not a passed test. Sidecar startup order and the liveness policy after sidecar failure are recorded in ADR-0012.
 - Terminal session reconnect behavior.
 - Docker Engine, `userns-remap`, bind-mount, firewall-backend, cgroup, and Attach compatibility on the supported host. Failure of a critical gate reopens the affected mechanism. It does not silently drop the ownership, isolation, or admission invariants.
-- The Go package that owns the systemd D-Bus client. ADR-0014 leaves the placement unresolved. `cmd/aicd` wires the client. The journal does not open D-Bus.
 - Whether ADR-0008's exposure and fencing steps are recorded as an approved addition to the ADR-0002 procedure. They are documented as a proposed refinement. The ADR-0002 procedure remains. Its three termination durations are daemon configuration. The exposure drain deadline remains unaccepted.
 - Backup archive format, encryption details, and recovery-time or recovery-point objectives.
 - A selective restore protocol that would replace an existing resource identity. Selective import currently assigns new IDs.

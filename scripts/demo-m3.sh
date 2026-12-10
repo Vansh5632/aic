@@ -29,6 +29,9 @@ make -s target/x86_64-unknown-linux-musl/release/aic-launcher
 cp target/x86_64-unknown-linux-musl/release/aic-launcher "$tmp/aic-launcher"
 CGO_ENABLED=0 go build -o "$tmp/aic-sidecar" ./cmd/aic-sidecar
 
+# shellcheck disable=SC1091
+source "$root/lab/pool-args.sh"
+
 echo "demo: start aicd"
 "$tmp/aicd" \
   --socket "$socket" --db "$db" --migrations "$root/migrations" \
@@ -39,7 +42,8 @@ echo "demo: start aicd"
   --sidecar-cpu-millis 100 --sidecar-memory-bytes 67108864 --sidecar-pids 64 \
   --sidecar-redial 1s --sidecar-cert-lifetime 24h --control-port 7443 --ca-dir "$tmp/ca" \
   --storage-root "$tmp/storage" --import-root "$tmp/import" --git-clone-timeout 60s \
-  --remap-user none --project-uid-base 1 --project-gid-base 1 --project-id-count 65534 &
+  --remap-user none --project-uid-base 1 --project-gid-base 1 --project-id-count 65534 \
+  "${AIC_POOL_ARGS[@]}" &
 pid="$!"
 for _ in $(seq 1 50); do
   [[ -S "$socket" ]] && break

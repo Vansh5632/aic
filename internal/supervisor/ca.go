@@ -118,9 +118,21 @@ func (a *Authority) EnsureServer(ip net.IP) (*tls.Config, error) {
 	}, nil
 }
 
+// requireRuntimeID rejects an empty id and any id that is not one path
+// element under the runtime directory.
+func requireRuntimeID(runtimeID string) error {
+	if runtimeID == "" || runtimeID == "." || runtimeID == ".." || strings.Contains(runtimeID, "/") || strings.Contains(runtimeID, "\\") {
+		return fmt.Errorf("runtime identity is required")
+	}
+	return nil
+}
+
 // Issue writes a generation certificate for runtimeID and returns its serial.
 func (a *Authority) Issue(runtimeID string, generation int64) (Issued, error) {
-	if runtimeID == "" || generation < 1 {
+	if err := requireRuntimeID(runtimeID); err != nil {
+		return Issued{}, err
+	}
+	if generation < 1 {
 		return Issued{}, fmt.Errorf("runtime identity is required")
 	}
 	dir := filepath.Join(a.dir, runtimeDirName, runtimeID)
@@ -153,14 +165,19 @@ func (a *Authority) Issue(runtimeID string, generation int64) (Issued, error) {
 }
 
 // Dir is the certificate directory Issue writes for runtimeID.
+// An id requireRuntimeID rejects yields the runtime directory itself.
 func (a *Authority) Dir(runtimeID string) string {
-	return filepath.Join(a.dir, runtimeDirName, runtimeID)
+	base := filepath.Join(a.dir, runtimeDirName)
+	if requireRuntimeID(runtimeID) != nil {
+		return base
+	}
+	return filepath.Join(base, runtimeID)
 }
 
 // Remove deletes the generation certificate directory for runtimeID.
 func (a *Authority) Remove(runtimeID string) error {
-	if runtimeID == "" || strings.Contains(runtimeID, "/") || runtimeID == "." || runtimeID == ".." {
-		return fmt.Errorf("runtime identity is required")
+	if err := requireRuntimeID(runtimeID); err != nil {
+		return err
 	}
 	return os.RemoveAll(filepath.Join(a.dir, runtimeDirName, runtimeID))
 }

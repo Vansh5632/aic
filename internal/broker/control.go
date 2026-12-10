@@ -30,6 +30,7 @@ type SidecarSpec struct {
 	CPUMillis     int64
 	MemoryBytes   int64
 	Pids          int64
+	CgroupParent  string
 }
 
 // EnsureControlNetwork returns the labeled control network and its gateway.
@@ -77,6 +78,9 @@ func (c *Client) CreateSidecar(ctx context.Context, spec SidecarSpec) (string, e
 	if spec.CPUMillis <= 0 || spec.MemoryBytes <= 0 || spec.Pids <= 0 || spec.Image == "" || spec.Network == "" || spec.Endpoint == "" || spec.Redial == "" || spec.CertDir == "" || spec.BinaryPath == "" {
 		return "", fmt.Errorf("sidecar image, network, endpoint, certificate, and limits are required")
 	}
+	if err := requireCgroupParent(spec.CgroupParent); err != nil {
+		return "", err
+	}
 	user, err := sidecarUser(spec.CertDir)
 	if err != nil {
 		return "", err
@@ -123,9 +127,10 @@ func sidecarHostConfig(spec SidecarSpec, hostUserNS bool) *container.HostConfig 
 		NetworkMode:    container.NetworkMode(spec.Network),
 		RestartPolicy:  container.RestartPolicy{Name: container.RestartPolicyDisabled},
 		Resources: container.Resources{
-			NanoCPUs:  spec.CPUMillis * 1_000_000,
-			Memory:    spec.MemoryBytes,
-			PidsLimit: &pids,
+			NanoCPUs:     spec.CPUMillis * 1_000_000,
+			Memory:       spec.MemoryBytes,
+			PidsLimit:    &pids,
+			CgroupParent: spec.CgroupParent,
 		},
 	}
 	// A remapped sidecar uid is not the host uid that owns the mode 0600 key.
@@ -135,6 +140,15 @@ func sidecarHostConfig(spec SidecarSpec, hostUserNS bool) *container.HostConfig 
 		cfg.UsernsMode = "host"
 	}
 	return cfg
+}
+
+// CgroupDriver reports the daemon's cgroup driver and version.
+func (c *Client) CgroupDriver(ctx context.Context) (string, string, error) {
+	info, err := c.cli.Info(ctx, client.InfoOptions{})
+	if err != nil {
+		return "", "", err
+	}
+	return info.Info.CgroupDriver, info.Info.CgroupVersion, nil
 }
 
 func (c *Client) daemonRemapsUsers(ctx context.Context) (bool, error) {

@@ -48,6 +48,41 @@ func TestRemoveRefusesParentPath(t *testing.T) {
 	}
 }
 
+func TestIssueRejectsRuntimeIDPathEscape(t *testing.T) {
+	parent := t.TempDir()
+	root := filepath.Join(parent, "authority")
+	ca, err := Open(root, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issued, err := ca.Issue("../x", 1)
+	if err == nil || err.Error() != "runtime identity is required" {
+		t.Fatalf("Issue: %v", err)
+	}
+	if issued.Dir != "" {
+		t.Fatalf("Issue wrote %s", issued.Dir)
+	}
+	if _, err := os.Stat(filepath.Join(root, "x")); !os.IsNotExist(err) {
+		t.Fatalf("runtime id escaped the runtime directory: %v", err)
+	}
+	entries, err := os.ReadDir(parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "authority" {
+		t.Fatalf("directory created outside the authority directory")
+	}
+	if err := ca.Remove("../x"); err == nil || err.Error() != "runtime identity is required" {
+		t.Fatalf("Remove: %v", err)
+	}
+	if got, want := ca.Dir("../x"), filepath.Join(root, runtimeDirName); got != want {
+		t.Fatalf("Dir = %s, want %s", got, want)
+	}
+	if got, want := ca.Dir("abc"), filepath.Join(root, runtimeDirName, "abc"); got != want {
+		t.Fatalf("Dir = %s, want %s", got, want)
+	}
+}
+
 func readCert(t *testing.T, path string) *x509.Certificate {
 	t.Helper()
 	raw, err := os.ReadFile(path)

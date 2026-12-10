@@ -29,7 +29,7 @@ func (d dockerRuntime) Create(ctx context.Context, spec journal.RuntimeSpec) (st
 		EnvironmentID: spec.EnvironmentID, ProjectID: spec.ProjectID,
 		Generation: spec.Generation, RuntimeID: spec.RuntimeID,
 		CPUMillis: spec.CPUMillis, MemoryBytes: spec.MemoryBytes, Pids: spec.Pids,
-		Mounts: mounts,
+		CgroupParent: spec.CgroupParent, Mounts: mounts,
 	})
 }
 
@@ -219,6 +219,7 @@ func (d dockerSidecar) Create(ctx context.Context, spec journal.SidecarSpec) (st
 		Endpoint: spec.Endpoint, Redial: spec.Redial, Network: spec.Network,
 		EnvironmentID: spec.EnvironmentID, ProjectID: spec.ProjectID, Generation: spec.Generation, RuntimeID: spec.RuntimeID,
 		CPUMillis: spec.CPUMillis, MemoryBytes: spec.MemoryBytes, Pids: spec.Pids,
+		CgroupParent: spec.CgroupParent,
 	})
 }
 

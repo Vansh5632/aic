@@ -43,6 +43,7 @@ type SidecarSpec struct {
 	CPUMillis     int64
 	MemoryBytes   int64
 	Pids          int64
+	CgroupParent  string
 }
 
 // SidecarRuntime is the Docker effect for the sidecar container.
@@ -115,6 +116,7 @@ func (l *Loop) ensureSidecar(ctx context.Context, env sqlcgen.Environment, runti
 		Network: l.Policy.ControlNetwork, EnvironmentID: env.ID, ProjectID: env.ProjectID,
 		Generation: runtime.Generation, RuntimeID: runtime.ID,
 		CPUMillis: l.Policy.SidecarCPU, MemoryBytes: l.Policy.SidecarMemory, Pids: l.Policy.SidecarPids,
+		CgroupParent: l.controlParent(),
 	})
 	if err != nil {
 		return err

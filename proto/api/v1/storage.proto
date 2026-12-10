@@ -44,6 +44,8 @@ message CreateResourceRequest {
   string kind = 3;
   string import_path = 4;
   string git_url = 5;
+  int64 byte_quota = 6;
+  int64 inode_quota = 7;
 }
 
 message CreateResourceResponse {
