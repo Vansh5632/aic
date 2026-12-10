@@ -1,6 +1,6 @@
 # ADR-0014: Resource Enforcement, Host Capacity, and Scheduling
 
-- **Status:** Accepted for the M6 decisions it records. Not a qualification result. No M6 gate has been run.
+- **Status:** Accepted for the M6 decisions it records. The lab qualification is `docs/qualification/m6-2026-12-10.md`.
 - **Date:** 2026-12-03
 - **Scope:** Single-host resource enforcement, capacity accounting, and scheduling for V1. M6 is in V1. M7 through M9 wait until M6 is validated.
 - **Related:** ADR-0005, ADR-0006, ADR-0007, ADR-0008, ADR-0011, ADR-0012, ADR-0013, FR-17, FR-30, FR-93 through FR-107, FR-111
