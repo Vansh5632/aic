@@ -1,6 +1,6 @@
 # ADR-0008 — Networking, Service Exposure, and Resource Management
 
-- **Status:** Proposed for acceptance as V1 architectural direction for networking, exposure, and firewall. Resource hierarchy, capacity accounting, scheduling, and pressure admission are superseded where ADR-0014 says so. Section 17 records the 2026-12-10 M7 direction. Section 18 records the 2026-12-11 decisions and supersedes the sentences it names. Gate A is `docs/qualification/m7-gate-a-2026-12-10.md`. Gate A2 is `docs/qualification/m7-gate-a2-2026-12-11.md`. The later run is `docs/qualification/m7-2026-12-11.md`. None of those records accepts VG-01 through VG-04 or VG-06. VG-05 has not been run. VG-07 through VG-14 stay the M6 record.
+- **Status:** Proposed for acceptance as V1 architectural direction for networking, exposure, and firewall. Resource hierarchy, capacity accounting, scheduling, and pressure admission are superseded where ADR-0014 says so. Section 17 records the 2026-12-10 M7 direction. Section 18 records the 2026-12-11 decisions and supersedes the sentences it names. The clean lab run is `docs/qualification/m7-2026-12-12.md` at commit `90c6116203a2a5d6079a4f72145375a8f2d53a95`. That run accepts the guest checks it lists. It does not accept VG-05, the VG-06 drift window, host reboot, or unplanned interface reuse. Gate A, Gate A2, and `docs/qualification/m7-2026-12-11.md` do not accept the gates. VG-07 through VG-14 stay the M6 record. M8 is not started.
 - **Date:** 2026-11-26
 - **Scope:** Single-host Linux/Docker; Phase 1.5.1–1.5.7.
 - **Related:** [ADR-0001](0001-environments-and-jobs.md), [ADR-0002](0002-graceful-environment-shutdown.md), [ADR-0003](0003-job-execution-and-process-supervision.md), [ADR-0004](0004-supervisor-communication.md), [ADR-0005](0005-protected-sidecar-supervision.md), [ADR-0006](0006-secure-job-launching-and-process-control.md), [ADR-0007](0007-storage-persistence-and-consistency.md).
@@ -577,11 +577,11 @@ Gate A2 narrows the blockers. It does not accept the gates.
 - A per-port allow that matches the legitimate MAC was not demonstrated. An unknown veth with a foreign MAC was counted by a bridge spoof rule.
 - Docker created a subnet that overlaps the guest LAN, so the platform rejects that overlap before the Docker call.
 
-No hook priority, prefix, probe period, or resolver address from this record is a compiled default. VG-01 through VG-04 and VG-06 stay unaccepted. VG-05 has not been run.
+No hook priority, prefix, probe period, or resolver address from this record is a compiled default. The clean run is `docs/qualification/m7-2026-12-12.md`. Section 18.5 records which checks that run accepted. VG-05 has not been run.
 
 ## 18. Consolidated M7 decisions (2026-12-11)
 
-This section is the M7 behavior contract adopted for implementation. It does not accept a firewall backend, compile a numerical default, accept VG-01 through VG-06, or start M8. Lab evidence remains the Gate A, Gate A2, and `docs/qualification/m7-2026-12-11.md` records. Where this section names an earlier sentence, that sentence stays as history and this section wins for new behavior.
+This section is the M7 behavior contract. It does not compile a numerical default, accept the VG-06 drift window, or start M8. The clean lab run is `docs/qualification/m7-2026-12-12.md`. Where this section names an earlier sentence, that sentence stays as history and this section wins for new behavior.
 
 ### 18.1 Supersessions
 
@@ -662,17 +662,17 @@ One service definition per environment. An alias change is refused while a reser
 
 VG-01 through VG-06 keep the definitions in section 14. They are not renumbered.
 
-| Gate | M7 scope | Verdict until a clean lab run |
+| Gate | M7 scope | Verdict |
 | --- | --- | --- |
-| VG-01 | Network identity, IPAM, overlap, exhaustion, same-project bindings, lost create, deletion under unknown state | NOT_RUN |
-| VG-02 | Pinned Docker and firewall integration, positive and negative path tests, unrelated host traffic | NOT_RUN |
-| VG-03 | Alias ownership, embedded DNS, readiness distinct from reachability, internal DNS boundary | NOT_RUN |
-| VG-04 | Bridge identity, ARP, unknown veth, interface reuse, IPv6 deny, capabilities, sidecar isolation | NOT_RUN |
+| VG-01 | Network identity, IPAM, overlap, exhaustion, same-project bindings, lost create, deletion under unknown state | PASS for the checks named in `docs/qualification/m7-2026-12-12.md` |
+| VG-02 | Pinned Docker and firewall integration, positive and negative path tests, unrelated host traffic | PASS for the checks named there |
+| VG-03 | Alias ownership, embedded DNS, readiness distinct from reachability, internal DNS boundary | PASS for the checks named there |
+| VG-04 | Bridge identity, ARP, unknown veth, interface reuse, IPv6 deny, capabilities, sidecar isolation | PASS for unknown veth, injected link-local IPv6, and the capability checks named there. Unplanned interface reuse was not run. |
 | VG-05 | Exposure routing. This is M8. It is not implemented here | NOT_RUN |
-| VG-06 | No unauthorized packet on supported bootstrap and policy transitions. Drift detection is a separate measurement | NOT_RUN |
+| VG-06 | No unauthorized packet on supported bootstrap and policy transitions. Drift detection is a separate measurement | PASS for boot-guard install, boot-guard removal after verification, and daemon restart, as named there. Host reboot was not run. The drift window is not accepted. |
 
 No numerical detection, containment, or recovery limit is recorded in this ADR. VG-06's drift window cannot be accepted until a limit and a measurement procedure are added here. A limit is not chosen from a lab observation after the fact.
 
-These also stay open: which firewall backend passes, whether Docker's embedded resolver on `INTERNET_ENABLED` can be confined to the approved resolver, unplanned interface reuse on the pinned kernel, cgroupv2 match behavior of the pinned nftables, and boot ordering across a Docker socket activation. A failed check blocks the affected admission. It does not widen the policy.
+These also stay open: `DOCKER-USER` alone and Docker's native nftables backend, whether Docker's embedded resolver on `INTERNET_ENABLED` can be confined to the approved resolver, unplanned interface reuse on the pinned kernel, cgroupv2 match behavior of the pinned nftables, and boot ordering across a Docker socket activation. The recorded checks used iptables-nft plus platform nftables. An internal-network lookup did not leave the host. A failed check blocks the affected admission. It does not widen the policy.
 
-M7 is not closed by this section. M8 is not started.
+The clean run is the M7 record. This section does not close the drift window. M8 is not started.

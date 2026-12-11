@@ -1,6 +1,6 @@
 # M7 implementation contract
 
-Status: ADR-0008 section 18 is the M7 decision record as of 2026-12-11. This file keeps the Gate A and Gate A2 observations. It does not accept a firewall backend, and it does not accept VG-01 through VG-04 or VG-06. Where this file says a TCP probe writes `REACHABLE`, or that external ICMP has a bounded allow-list, section 18 supersedes that sentence. External ICMP is denied. A current endpoint's probe result is `UNKNOWN`, `READY`, or `UNHEALTHY`.
+Status: ADR-0008 section 18 is the M7 decision record as of 2026-12-11. This file keeps the Gate A and Gate A2 observations. It is not the acceptance record. The clean run is `docs/qualification/m7-2026-12-12.md`. Where this file says a TCP probe writes `REACHABLE`, or that external ICMP has a bounded allow-list, section 18 supersedes that sentence. External ICMP is denied. A current endpoint's probe result is `UNKNOWN`, `READY`, or `UNHEALTHY`.
 
 The evidence is [`docs/qualification/m7-gate-a-2026-12-10.md`](qualification/m7-gate-a-2026-12-10.md) and [`docs/qualification/m7-gate-a2-2026-12-11.md`](qualification/m7-gate-a2-2026-12-11.md). ADR-0008 section 17 is the decision record. ADR-0014 is unchanged.
 

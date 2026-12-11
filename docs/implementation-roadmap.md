@@ -300,7 +300,7 @@ M5 is two stages. M5a runs on the current Docker daemon. M5b enables `userns-rem
 
 ### M6 — Resource enforcement, host capacity, and scheduling
 
-M6 is in V1. The contract is ADR-0014. M7 through M9 are not started until the M6 gates have a recorded pass. No pool size, PSI threshold, or overcommit factor is compiled in. The first CPU overcommit experiment uses 1.0. A 4 GB workload pool is a lab fixture for one check, not a platform default.
+M6 is in V1. The contract is ADR-0014. M7 is in V1 for the checks in `docs/qualification/m7-2026-12-12.md`. M8 and M9 stay unstarted. No pool size, PSI threshold, or overcommit factor is compiled in. The first CPU overcommit experiment uses 1.0. A 4 GB workload pool is a lab fixture for one check, not a platform default.
 
 **Build, in order:**
 
@@ -328,7 +328,7 @@ M6 is in V1. The contract is ADR-0014. M7 through M9 are not started until the M
 
 ### M7 — Networks, discovery, and firewall
 
-M7 is not implemented. The approved direction is ADR-0008 section 17. The pre-implementation lab record is `docs/qualification/m7-gate-a-2026-12-10.md`. That record does not accept the gates below, and it does not authorize production network code or M8. The contracts that are still open are listed in `docs/m7-implementation-contract.md`.
+M7 is in V1 for the guest checks in `docs/qualification/m7-2026-12-12.md`. The contract is ADR-0008 section 18. VG-05 was not run. The VG-06 drift window is not accepted. Host reboot, unplanned interface reuse, and a cgroupv2 match were not shown. M8 is not started. Earlier records `docs/qualification/m7-gate-a-2026-12-10.md`, `docs/qualification/m7-gate-a2-2026-12-11.md`, and `docs/qualification/m7-2026-12-11.md` do not accept the gates.
 
 **Build, after those gaps are accepted as resolved:**
 - `NetworkResource`, `NetworkBinding`, `NetworkInstance`, and `NetworkAttachment` records. Subnet allocation from configured IPv4 pools with overlap checks. The prefix is operator configuration per pool. A `/26` is a lab illustration, not a compiled size.
@@ -343,7 +343,7 @@ M7 is not implemented. The approved direction is ADR-0008 section 17. The pre-im
 - `nft list ruleset` shows the platform tables. The policy file matches what is applied.
 - An external DNS query from an `INTERNAL` network does not leave the host, including a query that dockerd or the host resolver forwards.
 
-**Requirements covered:** FR-67 through FR-80, FR-87 through FR-92, gates VG-01 through VG-04 and VG-06.
+**Requirements covered:** FR-67 through FR-80, FR-87 through FR-92, and the VG-01, VG-02, VG-03, VG-04, and VG-06 checks named in `docs/qualification/m7-2026-12-12.md`. VG-05 is M8. The VG-06 drift window is not accepted.
 
 ### M8 — Exposure gateway
 
@@ -377,13 +377,13 @@ M7 is not implemented. The approved direction is ADR-0008 section 17. The pre-im
 | --- | --- | --- |
 | Certificate renewal within a generation, and authority rotation | After the M4 issuance recorded in ADR-0012 | ADR-0004, ADR-0012 |
 | Terminal session model and reconnect | After M4 | `ARCHITECTURE.MD` |
-| Firewall backend qualification, including hook priority, IPv6 deny, and fail-closed boot order | M7 | FR-89. Gate A did not accept the candidate. |
-| DNS path for `INTERNAL`, live profile restriction, ICMP types, conntrack identity, and probe timing | M7 | FR-90, FR-91, ADR-0008 section 17. These stay unqualified. |
-| Subnet prefix, port pool, and exposure drain deadline | M7 to M8 | FR-72, FR-85, FR-91. The prefix is per-pool operator configuration. `/26` is a lab illustration. |
+| Host reboot across Docker socket activation, unplanned interface reuse, and a cgroupv2 nft match | A claim that those passed | The M7 record ran iptables-nft plus platform nftables. It did not reboot the guest. |
+| Live profile restriction, an ICMP type list, and probe timing | Still unqualified | The internal-network DNS check is in the M7 record. `INTERNET_ENABLED` resolver confinement, live restriction, and an ICMP allow-list were not accepted. |
+| Subnet prefix, port pool, and exposure drain deadline | Compiling a prefix, and M8 | FR-72, FR-85, FR-91. The prefix is per-pool operator configuration. `/26` is a lab illustration. |
 | M6 numeric configuration (pool sizes, `memory.low`, `cpu.weight`, PSI thresholds) | Compiling a default | FR-101, FR-105. The policy is decided. The numbers stay daemon configuration. `internal/systemd` and `github.com/coreos/go-systemd/v22/dbus` are the resolved D-Bus placement. |
 | Heartbeat timing and reconnect backoff | Launcher channel work beyond the M3 log read | ADR-0010 |
 | Log retention, and retrieval from a stopped container | Any work that keeps logs after the launcher exits | ADR-0010 |
 
 ## Scope note
 
-The requirements contain 111 functional requirements. M3 is the first slice that is usable day to day. M6 is in V1 and its gates are recorded in `docs/qualification/m6-2026-12-10.md`. M7 may be planned. Its production code does not start until the Gate A gaps are accepted as resolved or explicitly narrowed. M8 and M9 stay unstarted. M6 is not complete when ADR-0014 is accepted, and M7 is not complete when ADR-0008 section 17 is written.
+The requirements contain 111 functional requirements. M3 is the first slice that is usable day to day. M6 is in V1 and its gates are recorded in `docs/qualification/m6-2026-12-10.md`. M7 is in V1 for the checks in `docs/qualification/m7-2026-12-12.md`. VG-05 was not run. The VG-06 drift window is not accepted. M8 and M9 stay unstarted. M6 is not complete when ADR-0014 is accepted, and M7 is not complete when ADR-0008 section 17 is written.

@@ -9,7 +9,7 @@ The repository has an M0 skeleton that builds: `aicd` and `aic` exchange a versi
 ## Which document wins
 
 - **Behavior.** `REQUIREMENTS.MD`. A **V1 invariant** means the platform must enforce it. **V1 direction** means the mechanism is selected and still unproven. **Deferred** means out of scope. A requirement that names a pending mechanism is not a test that has already passed.
-- **Decision and status.** The ADR named by `ARCHITECTURE.MD`. The status line on that ADR is the status. ADR-0008 is proposed for acceptance. Its verification gates have not been passed.
+- **Decision and status.** The ADR named by `ARCHITECTURE.MD`. The status line on that ADR is the status. ADR-0008 is proposed for acceptance. The M7 guest checks are recorded in `docs/qualification/m7-2026-12-12.md`. VG-05 was not run. The VG-06 drift window is not accepted.
 - **Picture and open list.** `ARCHITECTURE.MD`, section "Accepted direction and open decisions".
 - **Build order, languages, and directories.** `docs/implementation-roadmap.md`, as a working plan.
 - **Purpose and non-goals.** `PROJECT_VISION.MD`.
@@ -100,7 +100,7 @@ Reject a change that breaks any of these. The requirement text in `REQUIREMENTS.
 
 - **FR-32.** V1 is owner-operated isolation. It is not a sandbox for deliberately hostile code, and it is not multi-tenant or kernel-level isolation.
 - **FR-18, FR-31.** Live process memory and undeclared container writable-layer data are outside the durability guarantee.
-- A verification gate in ADR-0006, ADR-0007, or ADR-0008 is unrun until a file under `docs/qualification/` records that run. ADR-0006 gates 1 through 9 are recorded in `docs/qualification/m1-2026-11-27.md`. `userns-remap`, iptables-nft, the cgroup hierarchy, backup, and restore stay unrun. The two gate 5 windows that need the execution journal were not run.
+- A verification gate in ADR-0006, ADR-0007, or ADR-0008 is unrun until a file under `docs/qualification/` records that run. ADR-0006 gates 1 through 9 are recorded in `docs/qualification/m1-2026-11-27.md`. The M6 cgroup and admission gates are recorded in `docs/qualification/m6-2026-12-10.md`. The M7 guest checks are recorded in `docs/qualification/m7-2026-12-12.md`. VG-05 was not run. The VG-06 drift window is not accepted. `userns-remap`, backup, and restore stay unrun. The two gate 5 windows that need the execution journal were not run.
 - Subnet prefix length, the port pool, and the exposure drain deadline stay experimental hypotheses. M6 pool sizes, `memory.low`, `cpu.weight`, and PSI thresholds are required daemon configuration and are not compiled defaults. The first CPU overcommit experiment is 1.0. Scheduler bypass and aging are deferred.
 - The three ADR-0002 termination durations are daemon configuration. The lab values of 10 seconds, 15 seconds, and 5 seconds are experimental and are not compiled in as platform defaults. A deadline or a delivered signal is not proof of termination.
 
@@ -111,8 +111,8 @@ The full list is "Open, and not part of a closed decision" in `ARCHITECTURE.MD` 
 | Item | Blocks |
 | --- | --- |
 | Certificate issuance and rotation, and sidecar responsibilities relative to the launcher | M4 |
-| Firewall backend qualification | M7 |
-| Subnet prefix, port pool, and exposure drain deadline | M7 through M8 |
+| Host reboot ordering, unplanned interface reuse, and a cgroupv2 nft match | A claim that those passed. The M7 record used iptables-nft plus platform nftables. |
+| Subnet prefix, port pool, and exposure drain deadline | Compiling a prefix, and M8 |
 | Compiling an M6 pool size, `memory.low`, `cpu.weight`, or PSI threshold | Any M6 change that needs a number the operator did not set |
 | Heartbeat timing and reconnect backoff | Launcher channel work beyond the M3 log read |
 | Log retention, and retrieval from a stopped container | Any work that keeps logs after the launcher exits |
@@ -185,7 +185,7 @@ Extension points that already exist in the ADRs:
 - A new storage backend is a new adapter behind the backend boundary. Mount verification, generation checks, and the journal sequence stay as they are.
 - A new protocol version is a new `proto/.../vN` package.
 
-A second firewall backend or a second container runtime becomes an extension point when a qualification gate rejects the current one and an ADR says so. iptables-nft plus platform nftables is the candidate firewall backend. It is not a passed result.
+A second firewall backend or a second container runtime becomes an extension point when a qualification gate rejects the current one and an ADR says so. The M7 record ran iptables-nft plus platform nftables. `DOCKER-USER` alone and Docker's native nftables backend were not that run.
 
 Callers declare interfaces of one to three methods, at a trust boundary or where a test must substitute a failure outcome. A single concrete type with no substitute stays a concrete type. The three protobuf trees are the process edges: `proto/api/v1` for the CLI, `proto/supervisor/v1` for the sidecar, and `proto/launcher/v1` for the launcher. A launcher message does not go in the public API. The sidecar service does not gain a method that creates containers.
 
