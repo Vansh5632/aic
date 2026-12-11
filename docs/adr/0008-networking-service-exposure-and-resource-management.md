@@ -1,6 +1,6 @@
 # ADR-0008 — Networking, Service Exposure, and Resource Management
 
-- **Status:** Proposed for acceptance as V1 architectural direction for networking, exposure, and firewall. Resource hierarchy, capacity accounting, scheduling, and pressure admission are superseded where ADR-0014 says so. Implementation qualification is pending for every gate.
+- **Status:** Proposed for acceptance as V1 architectural direction for networking, exposure, and firewall. Resource hierarchy, capacity accounting, scheduling, and pressure admission are superseded where ADR-0014 says so. Section 17 records the 2026-12-10 M7 direction. Section 18 records the 2026-12-11 decisions and supersedes the sentences it names. Gate A is `docs/qualification/m7-gate-a-2026-12-10.md`. Gate A2 is `docs/qualification/m7-gate-a2-2026-12-11.md`. The later run is `docs/qualification/m7-2026-12-11.md`. None of those records accepts VG-01 through VG-04 or VG-06. VG-05 has not been run. VG-07 through VG-14 stay the M6 record.
 - **Date:** 2026-11-26
 - **Scope:** Single-host Linux/Docker; Phase 1.5.1–1.5.7.
 - **Related:** [ADR-0001](0001-environments-and-jobs.md), [ADR-0002](0002-graceful-environment-shutdown.md), [ADR-0003](0003-job-execution-and-process-supervision.md), [ADR-0004](0004-supervisor-communication.md), [ADR-0005](0005-protected-sidecar-supervision.md), [ADR-0006](0006-secure-job-launching-and-process-control.md), [ADR-0007](0007-storage-persistence-and-consistency.md).
@@ -101,7 +101,7 @@ Before allocation, normalize ranges; inspect platform reservations, Docker IPAM,
 - Persist stable operation and physical-instance identity, subnet reservation and specification hash before Docker create. Configure bridge name, subnet/gateway, internal flag and IPv4-only baseline using broker-approved values. Inspect actual driver/options, labels, daemon identity, subnet and guard before accepting. A lost create response is reconciled by inspecting exact candidate identity and configuration; duplicate or mismatched candidates block, not blindly create/adopt.
 - Commit attachment intent carrying current binding, physical-network and runtime generations before container creation. Configure membership at create, never start arbitrary code on a default network and attach later. A bootstrap guard denies unknown endpoints even during initial launcher startup. Inspect effective membership, IP/MAC and host endpoint, install verified policy, then open workload admission.
 - Attachment state: `PREPARING -> CREATING_RUNTIME -> VERIFYING -> ATTACHED -> DETACHING -> DETACHED_VERIFIED`; `UNKNOWN` blocks conflicting reuse. Binding revocation increments generation, rejects new effects and retains reservation until old runtime, established access and outstanding actions are fenced.
-- Network binding/profile changes require controlled runtime or network replacement in V1; immediate restrictive quarantine precedes slow cleanup. No arbitrary live attach/detach. A stopped container that could restart with old access must be retired or permanently fenced before releasing membership.
+- Network binding/profile changes require controlled runtime or network replacement in V1; immediate restrictive quarantine precedes slow cleanup. No arbitrary live attach/detach. A stopped container that could restart with old access must be retired or permanently fenced before releasing membership. Section 17 narrows the §7.4 sentence that allows a live restrictive profile change: `INTERNET_ENABLED` to `INTERNAL` is live only after a qualification proves that existing connections and DNS forwarding are revoked. Until that proof exists, the behavior is quarantine and recreation.
 - Deletion first rejects new bindings; require no retained bindings, potential attachments or conflicting operations. Revoke gateway routes, verify physical network identity, remove it, verify absence and policy cleanup, then release subnet. Missing network may be recreated only after old realization is fenced, with a new instance generation and endpoint/route invalidation. Unlike missing durable storage, a missing bridge is not itself loss of user data.
 
 ## 5. Internal service discovery (1.5.3)
@@ -184,7 +184,7 @@ Netfilter is the enforcement substrate. Docker remains responsible for bridge me
 | Explicit gateway-originated exposure and replies | Deny | Allow | Allow |
 | Unsolicited routed ingress | Deny | Deny | Deny |
 
-`INTERNAL` uses Docker's internal network setting plus platform restrictions. It is not absolute information-flow isolation when explicit inbound exposure or peer relaying exists. `INTERNET_ENABLED` is the practical connected development profile, not unrestricted host access. Proposed initial egress defaults: TCP 80/443 to permitted public destinations, optional explicitly authorized TCP 22, approved DNS path, necessary bounded ICMP/error handling; other ports and QUIC denied unless later authorized. These are tunable defaults, not guaranteed package compatibility.
+`INTERNAL` uses Docker's internal network setting plus platform restrictions. It is not absolute information-flow isolation when explicit inbound exposure or peer relaying exists. `INTERNET_ENABLED` is the practical connected development profile, not unrestricted host access. The historical proposal in this paragraph allowed optional explicit TCP 22. Section 17 replaces that hypothesis for M7: the initial `INTERNET_ENABLED` egress is public IPv4 TCP 80 and 443, an approved DNS path, and bounded ICMP whose exact types are still unqualified. TCP 22, TCP 25, and UDP 443 are denied. Other ports and QUIC stay denied unless a later authorization says otherwise. These remain tunable hypotheses, not a package-compatibility guarantee. Same-bridge peer traffic is not limited to the external port list.
 
 ### 7.2 Packet paths and policy ordering
 
@@ -216,7 +216,7 @@ Use a deterministic compiler over a consistent desired-state snapshot, normalize
 
 Install a bootstrap deny guard before managed Docker runtimes can start or restore. Reserved bridge naming aids classification but is not identity; unknown managed bridge/endpoint traffic must be denied. During startup allow only the trusted launcher until endpoint membership and required policies are verified. Test both Layer-3 and Layer-2 paths. Prefer no autonomous container restart or Docker live-restore in the qualified V1 profile. Do not equate daemon absence with runtime absence.
 
-Live updates: destination grants, emergency quarantine and restrictive host policy changes. Material profile changes use generation-fenced replacement; tightening takes effect before lengthy recreation. Quarantine must override established conntrack flows. Resolve stale flow state before address/subnet reuse; targeted cleanup requires validated tuple/zone identification, never indiscriminate host-wide conntrack flushing. Gateway route admission begins only after kernel grant installation; revoke/drain route and remove grant before reuse (emergency denial first).
+Live updates: destination grants, emergency quarantine and restrictive host policy changes. Material profile changes use generation-fenced replacement; tightening takes effect before lengthy recreation. Section 17 is the M7 rule for a profile change: live `INTERNET_ENABLED` to `INTERNAL` waits on proof that existing connections and DNS forwarding are revoked, and the unproven case is quarantine plus recreation. Quarantine must override established conntrack flows. Resolve stale flow state before address/subnet reuse; targeted cleanup requires validated tuple/zone identification, never indiscriminate host-wide conntrack flushing. Gateway route admission begins only after kernel grant installation; revoke/drain route and remove grant before reuse (emergency denial first).
 
 On boot, daemon restart, route change, observed policy drift or stale observation: close affected admission, revoke routes, quarantine under surviving guard, reconcile actual network and rule state, and resume only after verification. If guard cannot be established, terminate/fence affected runtime(s) through trusted external authority. A failed atomic policy update must retain the previous safe state or quarantine. Arbitrary privileged external firewall removal can create a gap before detection; no claim of continuous protection against hostile host administration. Measure drift detection and containment separately from controlled-transition safety.
 
@@ -509,3 +509,170 @@ This ADR does not close implementation qualification. Architecture and requireme
 ADR-0007 remains the storage-ownership contract. Stop-time physical retirement is a proposed V1 refinement of runtime lifecycle, not a rewrite of logical environment semantics.
 
 Do not mark validation gates as passed without reproducible evidence. If a mandatory gate fails, block the unsupported configuration and revisit the mechanism. Keep optional I/O/network shaping, native HTTP previews, public exposure, multi-network/IPv6/multi-host support, strict per-workload conntrack isolation, per-job cgroups, automatic preemption and distributed scheduling out of the initial contract.
+
+## 17. M7 decision record (2026-12-10)
+
+This section records the design direction for M7. It does not accept a firewall backend, compile a numerical default, or mark a validation gate passed. The lab evidence is [`docs/qualification/m7-gate-a-2026-12-10.md`](../qualification/m7-gate-a-2026-12-10.md) and [`docs/qualification/m7-gate-a2-2026-12-11.md`](../qualification/m7-gate-a2-2026-12-11.md). The implementation contract is [`docs/m7-implementation-contract.md`](../m7-implementation-contract.md). ADR-0014 and the M6 qualification record are unchanged. M8 stays out of this decision.
+
+The labels D1 through D10 are local names for this section. They are not ADR numbers and they do not replace VG-01 through VG-14.
+
+### 17.1 Firewall candidate, still unqualified
+
+The candidate stays Docker's iptables backend through iptables-nft, plus platform-owned nftables that the platform does not use to flush Docker's tables. `DOCKER-USER` alone, and Docker's native nftables backend, remain alternatives rather than the implementation target. `cmd/aic-fw` remains the restricted helper: apply, inspect, quarantine, and remove, using one `nft -f` transaction for a platform-owned update. A failed transaction keeps the previous table or the affected workloads stay quarantined.
+
+On the pinned guest, nftables 1.0.9 accepted `inet aic_filter` and `bridge aic_guard` at hook priority `filter - 10`. A drop in that earlier inet forward hook was terminal: Docker's `ip filter` FORWARD chain, which jumps through `DOCKER-CT` established-accept, did not count the dropped packets. An invalid second `nft -f` left the installed table unchanged. `br_netfilter` was not loaded, so same-bridge frames were visible to the bridge family and were not a substitute for it. The guest's `ip6tables` FORWARD policy was ACCEPT. Gate A2 counted inter-bridge and control-network SYNs on a bridge-family prerouting hook and dropped them on bridge input. `inet` filter forward did not count those SYNs. A chain named `fwd` is rejected by nftables 1.0.9 because `fwd` is a keyword. Those observations are evidence about one kernel and one Docker build. The table names, the priority, and the chain order are not compiled platform defaults, and IPv6 denial is not qualified. The bridge-family placement is the hook the compiler must be configured with for that traffic. It is still operator configuration.
+
+### 17.2 Address pools
+
+Section 4.1 stays the allocation rule. The platform reserves a subnet with a real interval check before Docker creates the bridge. Docker allocates the endpoint address inside that subnet. The prefix is operator configuration on each pool. A `/26` and the lab range `10.200.0.0/16` illustrate a fixture. They are not allocator constants. The ordinary default route is not a pool conflict. The control-network subnet is the one Docker assigned on that daemon, read at allocation time, and is not taken from the project pool.
+
+Docker on this guest created a bridge inside the guest LAN. The platform has to reject that overlap before the Docker call. A missing bridge is still not proof that the reservation can be reused. There is no automatic pool expansion and no in-place subnet resize.
+
+### 17.3 Connectivity
+
+The profile belongs to `NetworkResource` because peers on one bridge can relay for each other. `OFFLINE` is the environment mode that uses Docker's `none` network. It is not a bridge profile, and an existing offline environment is not converted by silence.
+
+The initial `INTERNET_ENABLED` hypothesis is public IPv4 TCP 80 and 443 to destinations that are not in the protected set, plus DNS only through the approved path. TCP 22, TCP 25, and UDP 443 are denied. The optional TCP 22 sentence that this ADR used to state is historical and is not the M7 experiment. Same-bridge peer traffic is not restricted to those external ports. The network does not inspect application payloads, filter by domain, or prevent exfiltration. HTTPS may carry arbitrary bytes. Gate A2 counted ICMP echo-request and did not observe echo-reply, destination-unreachable, or time-exceeded. No rate limit was measured. That is not an allow-list. IPv6 paths stay blocked in V1. A container with IPv6 enabled in its sysctl sent no frame. A bridge-family drop counted an injected IPv6 frame. `ip6tables` FORWARD ACCEPT was not the path for that frame.
+
+A revoked permission has to win over connection tracking. One guest observation is that removing the authorized address stopped a later TCP/80 transfer while an ESTABLISHED entry for the previous flow was still present. The selected key is that early drop, before Docker's established accept. Gate A2 also set `ct zone 100` on one new flow. The zone is an additional observation, not the selected key.
+
+### 17.4 Lifecycle vocabulary
+
+The handoff words RESERVED, CREATING, ACTIVE, DELETING, DELETED, and LOST are not a second state machine. They map onto section 4.2 and onto the journal states in `internal/lifecycle` (`PENDING`, `EXECUTING`, `UNCERTAIN`, `SUCCEEDED`, `FAILED`, `ABORTED`):
+
+| Handoff word | Record that already exists |
+| --- | --- |
+| RESERVED | Network `ALLOCATING`, subnet allocation `RESERVED` |
+| CREATING | Network `PROVISIONING` while the journal operation is `EXECUTING` |
+| ACTIVE | Network `READY` after the policy check |
+| DELETING | `DELETE_REQUESTED`, then `DELETING` |
+| DELETED | `DELETED` |
+| LOST | Not a network state. A missing bridge is `RECOVERY_REQUIRED` or `DEGRADED`, and the journal operation is `UNCERTAIN` until inspection. Job `LOST` is a different machine. |
+
+Quarantine is a protective condition. It is not added to the network state list. Storage's `QUARANTINED` state is not reused here. Attachment states stay `PREPARING`, `CREATING_RUNTIME`, `VERIFYING`, `ATTACHED`, `DETACHING`, `DETACHED_VERIFIED`, and `UNKNOWN`. `UNKNOWN` blocks reuse.
+
+### 17.5 Names and probes
+
+Section 5 stays the alias grammar: a lowercase DNS label, 1–63 characters, starting with a letter and ending alphanumeric, rejecting `localhost`, `host`, `gateway`, `docker`, `broker`, `supervisor`, `control-plane`, and the prefix `platform-`. Docker container names, hostnames, and short IDs count toward uniqueness. On this guest Docker embedded DNS resolved one live alias and also returned two addresses when two live containers used the same alias. Uniqueness is a platform constraint enforced in SQLite. It is not delegated to Docker.
+
+Service observations stay `UNBOUND`, `STOPPED`, `STARTING`, `REACHABLE`, `READY`, `UNHEALTHY`, and `UNKNOWN`. A container or environment `RUNNING` observation is not one of those. Interval 10 seconds, timeout 2 seconds, and failure threshold 3 are a proposed lab configuration. They are not compiled defaults. Gate A2 measured an alias TTL of 600 with `dig` against Docker's embedded resolver. Busybox `nslookup` still does not print a TTL. A host TCP probe with socket mark `0x414943` reached a workload on this guest, and an unmarked host TCP to the same port did not. Host root can set that mark. The workload's effective capability set has neither `CAP_NET_ADMIN` nor `CAP_NET_RAW`, so the workload cannot set the mark. Gate A2 incremented a `socket cgroupv2` counter for a probe cgroup the workload does not own. The selected probe identity is `cgroupv2`. `OFFLINE` has no network probe. Probes do not restart a process, withdraw DNS, or balance load.
+
+### 17.6 Changes that are live and changes that retire a runtime
+
+Service declarations and readiness settings are live and versioned. `INTERNET_ENABLED` to `INTERNAL` is live only when qualification shows that existing external connections and external DNS forwarding are gone. This guest has no `docker network update --internal`; the internal flag is fixed at create. Until a live restriction is proven, the operation quarantines and recreates every affected runtime. `INTERNAL` to `INTERNET_ENABLED`, a binding change, and an alias change retire the runtime and wait until the old attachment and advertisement are gone. A subnet change is a new logical network. Project ownership does not change. Emergency quarantine is immediate. Shared-network policy applies to every member. Success is the inspected revision, not the request.
+
+### 17.7 What still blocks implementation
+
+Events are hints and are checked against Docker, nftables, and netlink state. A 30 second reconcile period is a hypothesis, not a compiled default. `aic network inspect` is an example of a command name, not an API commitment. Drift detection does not prove that no packet left during a gap. A privileged host administrator is outside the threat model, and a host-level ruleset flush is not claimed as continuously covered.
+
+Gate A2 narrows the blockers. It does not accept the gates.
+
+- Inter-bridge and control-network SYNs are enforced with a bridge-family rule. The lab observation is bridge prerouting. `inet` filter forward does not see those SYNs. The hook text is operator configuration.
+- `INTERNAL` still includes Docker's create-time `--internal` flag. Live profile restriction is still quarantine and recreate. `docker network update --internal` is not a flag.
+- IPv6 connectivity stays out of scope. A bridge-family drop counted an injected frame. A container sysctl did not emit one. `ip6tables` FORWARD ACCEPT is not a covered enforcement point.
+- Fail-closed boot is a unit ordered before Docker, with `Requires=` so Docker does not start when the unit fails, loading both an inet table and a bridge table. One reboot captured an empty eth0 file while the forward drop counter moved. The table names and the priority remain operator configuration.
+- `INTERNET_ENABLED` embedded DNS on this guest forwarded a cold unique name only to `192.168.121.1:53`. The approved resolver is operator configuration. The alias TTL observed for Docker embedded DNS was 600.
+- ICMP has no allow-list. Echo-request was the only type counted.
+- Probe identity is `cgroupv2`. Conntrack identity is the early drop. A zone mark was observed and is not the selected key.
+- A per-port allow that matches the legitimate MAC was not demonstrated. An unknown veth with a foreign MAC was counted by a bridge spoof rule.
+- Docker created a subnet that overlaps the guest LAN, so the platform rejects that overlap before the Docker call.
+
+No hook priority, prefix, probe period, or resolver address from this record is a compiled default. VG-01 through VG-04 and VG-06 stay unaccepted. VG-05 has not been run.
+
+## 18. Consolidated M7 decisions (2026-12-11)
+
+This section is the M7 behavior contract adopted for implementation. It does not accept a firewall backend, compile a numerical default, accept VG-01 through VG-06, or start M8. Lab evidence remains the Gate A, Gate A2, and `docs/qualification/m7-2026-12-11.md` records. Where this section names an earlier sentence, that sentence stays as history and this section wins for new behavior.
+
+### 18.1 Supersessions
+
+- Section 7.1 and section 17.3 allowed "bounded ICMP" whose types were unqualified. External ICMP is denied. No type, direction, or rate is added until a later amendment records a list qualified on the pinned lab.
+- Section 17.5 treated `REACHABLE` as the TCP probe result and `READY` as the HTTP result. A current endpoint's probe observation is only `UNKNOWN`, `READY`, or `UNHEALTHY`. A completed TCP handshake and a configured HTTP success are both valid successes. `UNBOUND` and `STOPPED` remain catalog states when no current endpoint exists. The probe worker does not write `STARTING` or `REACHABLE`. The existing SQL check keeps those names so stored rows remain readable.
+- A security hint is not delayed until the operator reconcile period. The hint starts inspection. The period remains the fallback when no hint arrives and when an event subscription is lost.
+- `ATTACHED` records a verified physical attachment. It does not authorize traffic and it does not admit a managed job. Authorization is a separate column.
+
+### 18.2 State transitions
+
+Network states stay `ALLOCATING`, `PROVISIONING`, `READY`, `DEGRADED`, `RECOVERY_REQUIRED`, `DELETE_REQUESTED`, `DELETING`, and `DELETED`. Quarantine is not a network state. Profile replacement does not add a state. It uses `READY` or `DEGRADED` to `RECOVERY_REQUIRED`, then `PROVISIONING`, then `READY` only after the new bridge and policy are verified. A failed replacement stays `RECOVERY_REQUIRED` and quarantined. The logical network id, subnet reservation, bindings, and service definitions stay.
+
+The accepted network transitions are the ones already enforced by `network_resource_transition` in `migrations/007_m7.sql`. An unlisted transition is rejected. `PROVISIONING` to `DELETE_REQUESTED` is unlisted. An unverified create is not deleted by inventing that edge. Its reservation stays occupied.
+
+Subnet states stay `RESERVED`, `ALLOCATED`, `RELEASING`, `RELEASED`, and `BLOCKED`. `BLOCKED` is the occupied uncertain reservation. Only `RELEASED` may overlap another allocation. Release is reached only from `RELEASING`, and only after the bridge, attachments, endpoint permissions, and policy references are verified gone. Timeout, a missing response, or a failed inspection does not release.
+
+Attachment lifecycle states stay `PREPARING`, `CREATING_RUNTIME`, `VERIFYING`, `ATTACHED`, `DETACHING`, `DETACHED_VERIFIED`, and `UNKNOWN`. Authorization is a second field:
+
+| From | Event | To |
+| --- | --- | --- |
+| `PENDING` | verified current identity and policy | `AUTHORIZED` |
+| `PENDING` | uncertain | `UNKNOWN` |
+| `AUTHORIZED` | revoke | `REVOKING` |
+| `AUTHORIZED` | uncertain | `UNKNOWN` |
+| `REVOKING` | verified absent | `REVOKED` |
+| `REVOKING` | uncertain | `UNKNOWN` |
+| `UNKNOWN` | verified current identity and policy | `AUTHORIZED` |
+| `UNKNOWN` | revoke | `REVOKING` |
+| `UNKNOWN` | verified absent | `REVOKED` |
+
+`REVOKED` has no outgoing transition. A later attachment is a new row. No accept rule is emitted unless the interface index, MAC, and IPv4 are all present. A name or address match without an interface index is not authorization.
+
+Quarantine records use their own states. A row is inserted as `REQUESTED`. `ENFORCED` is reached only from `ENFORCING` or `RECOVERING` after the kernel drop is verified. `RELEASED` is reached only from `RECOVERING` after release is verified. Restart does not delete a row and does not clear the admission flag while any row for that resource is not `RELEASED`.
+
+| From | Event | To |
+| --- | --- | --- |
+| `REQUESTED` | apply | `ENFORCING` |
+| `REQUESTED` | apply or verification failed | `ENFORCEMENT_FAILED` |
+| `REQUESTED` | release before apply | `RECOVERING` |
+| `ENFORCING` | verified drop | `ENFORCED` |
+| `ENFORCING` | verification failed | `ENFORCEMENT_FAILED` |
+| `ENFORCED` | re-apply | `ENFORCING` |
+| `ENFORCED` | verification failed | `ENFORCEMENT_FAILED` |
+| `ENFORCED` | release intent | `RECOVERING` |
+| `ENFORCEMENT_FAILED` | retry apply | `ENFORCING` |
+| `ENFORCEMENT_FAILED` | fallback or release | `RECOVERING` |
+| `RECOVERING` | isolation verified | `ENFORCED` |
+| `RECOVERING` | fallback failed | `ENFORCEMENT_FAILED` |
+| `RECOVERING` | release verified | `RELEASED` |
+
+Application health is not a quarantine reason. The `network_resources.quarantined` flag is derived from non-`RELEASED` rows. It is not a second reason list.
+
+Journal states stay `PENDING`, `EXECUTING`, `UNCERTAIN`, `SUCCEEDED`, `FAILED`, and `ABORTED`. `SUCCEEDED` for a network create means the bridge identity matched and the policy verification succeeded. Docker's acknowledgement alone is not that state.
+
+### 18.3 Firewall objects and identity
+
+Three platform-owned nftables object sets exist: boot, quarantine, and operational. An operational update must not flush the boot or quarantine set. No chain uses a host-wide `policy drop`. Unrelated host traffic stays on `policy accept` plus explicit drops for managed bridge names, managed prefixes, and verified endpoint identities.
+
+The boot set matches the operator bridge-name prefix, because an interface index does not exist before Docker creates the bridge. The operational set drops that same prefix and drops each managed source prefix. The boot set is removed only in a later transaction, after the operational rules have been listed and checked. Until that check passes, connected admission stays closed.
+
+An accept for a workload or sidecar is emitted only for a current interface index, source MAC, and IPv4. A later interface that reuses the name gets a new index, so the old accept does not match. That is the fail-closed reuse rule. It is not a passed VG-04 result until the pinned lab shows unplanned removal and reuse.
+
+Same-bridge workload peers may use any TCP or UDP port, including 22, 25, and UDP 443. Those ports stay denied for external traffic. Protected destinations are matched before external accepts and before any established-state accept. `INTERNAL` uses Docker's create-time internal flag. Live `docker network update --internal` is not available, so a profile change is the generation replacement in section 18.2.
+
+The probe path may be allowed only for the operator cgroup path, and only toward a verified endpoint address and port. The worker does not dial on a substring of `/proc/self/cgroup`. No cgroupv2 match level is compiled in. The compiler emits a probe accept only when the operator supplies that level. The lab fixture does not supply one, so the probe accept is absent and the worker does not dial.
+
+### 18.4 Requests, names, and probes
+
+Create idempotency is `(project_id, operation_type, idempotency_key)` stored before the bridge exists. The journal's `(scope_type, scope_id, idempotency_key)` unique key is not that tuple, because `scope_id` is the new network id. The same key and payload return the existing resource and do not reserve a second subnet. A different payload is rejected.
+
+Bridge device names use the operator prefix plus a stable suffix. The logical network name is not used as the device name. The prefix is required configuration. `aicbr` in the lab fixture is not a compiled default.
+
+Probe interval, timeout, success threshold, failure threshold, freshness, concurrency, body limit, cgroup path, and reconcile period are required operator configuration. A result becomes `READY` or `UNHEALTHY` only at its threshold. Below the threshold the previous state remains while it is fresh. An inconclusive probe, a missing worker identity, or an expired observation is `UNKNOWN` and clears both streaks. Health failure does not remove an alias or quarantine a network.
+
+One service definition per environment. An alias change is refused while a reservation is held. Replacing a stopped alias waits until a later, explicit operation can show the old advertisement is gone. This section does not implement that replacement by releasing the old name first.
+
+### 18.5 Validation gates and blockers
+
+VG-01 through VG-06 keep the definitions in section 14. They are not renumbered.
+
+| Gate | M7 scope | Verdict until a clean lab run |
+| --- | --- | --- |
+| VG-01 | Network identity, IPAM, overlap, exhaustion, same-project bindings, lost create, deletion under unknown state | NOT_RUN |
+| VG-02 | Pinned Docker and firewall integration, positive and negative path tests, unrelated host traffic | NOT_RUN |
+| VG-03 | Alias ownership, embedded DNS, readiness distinct from reachability, internal DNS boundary | NOT_RUN |
+| VG-04 | Bridge identity, ARP, unknown veth, interface reuse, IPv6 deny, capabilities, sidecar isolation | NOT_RUN |
+| VG-05 | Exposure routing. This is M8. It is not implemented here | NOT_RUN |
+| VG-06 | No unauthorized packet on supported bootstrap and policy transitions. Drift detection is a separate measurement | NOT_RUN |
+
+No numerical detection, containment, or recovery limit is recorded in this ADR. VG-06's drift window cannot be accepted until a limit and a measurement procedure are added here. A limit is not chosen from a lab observation after the fact.
+
+These also stay open: which firewall backend passes, whether Docker's embedded resolver on `INTERNET_ENABLED` can be confined to the approved resolver, unplanned interface reuse on the pinned kernel, cgroupv2 match behavior of the pinned nftables, and boot ordering across a Docker socket activation. A failed check blocks the affected admission. It does not widen the policy.
+
+M7 is not closed by this section. M8 is not started.

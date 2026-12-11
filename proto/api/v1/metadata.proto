@@ -33,6 +33,14 @@ message OperationRequest {
   int64 owner_gid = 23;
   int64 storage_bytes = 24;
   int64 storage_inodes = 25;
+  string network_profile = 26;
+  string subnet = 27;
+  string network_name = 28;
+  int64 service_port = 29;
+  string service_protocol = 30;
+  string service_path = 31;
+  string alias = 32;
+  string bridge_device = 33;
 }
 
 message EnvVar {

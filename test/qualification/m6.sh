@@ -19,7 +19,7 @@ cp target/x86_64-unknown-linux-musl/release/aic-launcher "$stage/aic-launcher"
 cp test/qualification/m6/gates.sh "$stage/gates.sh"
 chmod +x "$stage/gates.sh"
 cp -a migrations "$stage/migrations"
-cp lab/pool-args.sh lab/m6-pools.env "$stage/"
+cp lab/pool-args.sh lab/m6-pools.env lab/m7-network.env "$stage/"
 
 guest_log="$(mktemp)"
 guest_status=1

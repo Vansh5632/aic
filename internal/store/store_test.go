@@ -463,6 +463,107 @@ func TestFR27TerminationRecordImmutable(t *testing.T) {
 	}
 }
 
+func TestFR67_CrossProjectNetworkBindingRejected(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	q := db.Queries()
+	mustInsertWorkspace(t, ctx, q, "w1")
+	mustInsertWorkspace(t, ctx, q, "w2")
+	if err := q.InsertProject(ctx, sqlcgen.InsertProjectParams{ID: "p1", WorkspaceID: "w1", Name: "p", CreatedAt: "t"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.InsertProject(ctx, sqlcgen.InsertProjectParams{ID: "p2", WorkspaceID: "w2", Name: "p", CreatedAt: "t"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.InsertEnvironment(ctx, sqlcgen.InsertEnvironmentParams{
+		ID: "e2", ProjectID: "p2", WorkspaceID: "w2", Name: "e",
+		DesiredState: "STOPPED", DesiredRevision: 1, ObservedState: "ABSENT", CreatedAt: "t",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.InsertNetworkResource(ctx, sqlcgen.InsertNetworkResourceParams{
+		ID: "n", ProjectID: "p1", Name: "net", Profile: "INTERNAL", State: "ALLOCATING", Generation: 1, Quarantined: 0, CreatedAt: "t",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	err := q.InsertNetworkBinding(ctx, sqlcgen.InsertNetworkBindingParams{
+		ID: "b", ProjectID: "p2", EnvironmentID: "e2", NetworkID: "n", Role: "PRIVATE", State: "ACTIVE", Generation: 1, CreatedAt: "t",
+	})
+	if err == nil {
+		t.Fatal("cross-project network binding was accepted")
+	}
+}
+
+func TestFR68_SecondWorkloadBindingRejected(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	q := db.Queries()
+	seedEnv(t, ctx, q)
+	if err := q.InsertNetworkResource(ctx, sqlcgen.InsertNetworkResourceParams{
+		ID: "n", ProjectID: "p", Name: "net", Profile: "INTERNAL", State: "ALLOCATING", Generation: 1, Quarantined: 0, CreatedAt: "t",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	first := sqlcgen.InsertNetworkBindingParams{
+		ID: "b1", ProjectID: "p", EnvironmentID: "e", NetworkID: "n", Role: "PRIVATE", State: "ACTIVE", Generation: 1, CreatedAt: "t",
+	}
+	if err := q.InsertNetworkBinding(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	first.ID = "b2"
+	if err := q.InsertNetworkBinding(ctx, first); err == nil {
+		t.Fatal("second workload binding was accepted")
+	}
+	if _, err := db.SQL.Exec(`UPDATE network_resources SET state = 'DELETED' WHERE id = 'n'`); err == nil {
+		t.Fatal("unlisted network transition was accepted")
+	}
+}
+
+func TestFR70_OverlappingSubnetRejected(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	q := db.Queries()
+	seedEnv(t, ctx, q)
+	if err := q.InsertNetworkResource(ctx, sqlcgen.InsertNetworkResourceParams{
+		ID: "n", ProjectID: "p", Name: "net", Profile: "INTERNAL", State: "ALLOCATING", Generation: 1, Quarantined: 0, CreatedAt: "t",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.InsertSubnetAllocation(ctx, sqlcgen.InsertSubnetAllocationParams{
+		ID: "s1", ProjectID: "p", NetworkID: "n", StartAddr: 100, EndAddr: 200, Prefix: 26, State: "RESERVED", CreatedAt: "t",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	err := q.InsertSubnetAllocation(ctx, sqlcgen.InsertSubnetAllocationParams{
+		ID: "s2", ProjectID: "p", NetworkID: "n", StartAddr: 150, EndAddr: 250, Prefix: 26, State: "RESERVED", CreatedAt: "t",
+	})
+	if err == nil {
+		t.Fatal("overlapping subnet was accepted")
+	}
+}
+
+func TestFR77_DuplicateAliasRejected(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	q := db.Queries()
+	seedEnv(t, ctx, q)
+	if err := q.InsertNetworkResource(ctx, sqlcgen.InsertNetworkResourceParams{
+		ID: "n", ProjectID: "p", Name: "net", Profile: "INTERNAL", State: "ALLOCATING", Generation: 1, Quarantined: 0, CreatedAt: "t",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	row := sqlcgen.InsertAliasReservationParams{
+		ID: "a1", ProjectID: "p", NetworkID: "n", EnvironmentID: "e", NormalizedAlias: "api", State: "RESERVED", CreatedAt: "t",
+	}
+	if err := q.InsertAliasReservation(ctx, row); err != nil {
+		t.Fatal(err)
+	}
+	row.ID = "a2"
+	if err := q.InsertAliasReservation(ctx, row); err == nil {
+		t.Fatal("duplicate alias was accepted")
+	}
+}
+
 func insertJob(ctx context.Context, q *sqlcgen.Queries, id, status string) error {
 	return q.InsertJob(ctx, sqlcgen.InsertJobParams{
 		ID: id, EnvironmentID: "e", ProjectID: "p", Status: status, Revision: 1, CreatedAt: "t",

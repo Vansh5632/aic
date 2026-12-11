@@ -1,0 +1,817 @@
+package network
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+// Hooks is the operator-supplied nft placement. Empty fields are rejected.
+// Nothing here is a compiled default.
+type Hooks struct {
+	InetTable      string
+	InetChain      string
+	InetPriority   string
+	BridgeTable    string
+	BridgeChain    string
+	BridgePriority string
+}
+
+// ManagedNet is one bridge the operational policy must deny by default.
+type ManagedNet struct {
+	Prefix  string
+	Gateway string
+	Bridge  string
+	Profile string
+}
+
+// EndpointIdentity is one verified attachment. An accept is emitted only when
+// the interface index, MAC, and IPv4 are all present.
+type EndpointIdentity struct {
+	IfIndex int
+	MAC     string
+	IP      string
+	Bridge  string
+	Profile string
+	Role    string
+}
+
+// PolicySnapshot is one deterministic ruleset input.
+type PolicySnapshot struct {
+	Hooks        Hooks
+	BridgePrefix string
+	Untouchable  []string
+	Managed      []ManagedNet
+	Protected    []string
+	Endpoints    []EndpointIdentity
+	Resolver     string
+	ControlIP    string
+	ControlPort  int
+	ProbePath    string
+	ProbePort    int
+	ProbeAddress string
+	ProbeLevel   int
+}
+
+// Rule is one compiled or observed firewall rule. Tests and the kernel
+// parser both produce this shape. The compiler is not the oracle for a
+// handwritten rule list.
+type Rule struct {
+	Saddr   string
+	Daddr   string
+	Iif     int
+	IifName string
+	MAC     string
+	L4      string
+	Dport   string
+	Sport   string
+	CT      bool
+	Verdict string
+	Comment string
+}
+
+// Compile renders operational nft text and the rules that text contains.
+// It flushes only the operational tables named in Hooks. Untouchable names
+// are boot and quarantine tables and must not appear.
+func Compile(snap PolicySnapshot) (string, []Rule, error) {
+	if err := validateHooks(snap.Hooks); err != nil {
+		return "", nil, err
+	}
+	if err := ValidBridgePrefix(snap.BridgePrefix); err != nil {
+		return "", nil, err
+	}
+	for _, name := range snap.Untouchable {
+		if name == snap.Hooks.InetTable || name == snap.Hooks.BridgeTable {
+			return "", nil, fmt.Errorf("operational table %q is also an untouchable guard table", name)
+		}
+	}
+	rules, err := compileRules(snap)
+	if err != nil {
+		return "", nil, err
+	}
+	text := renderOperational(snap.Hooks, snap.BridgePrefix, rules)
+	for _, name := range snap.Untouchable {
+		if strings.Contains(text, name) {
+			return "", nil, fmt.Errorf("operational policy names untouchable table %s", name)
+		}
+	}
+	if strings.Contains(text, "policy drop") {
+		return "", nil, fmt.Errorf("operational policy uses a host-wide policy drop")
+	}
+	return text, rules, nil
+}
+
+func compileRules(snap PolicySnapshot) ([]Rule, error) {
+	for _, ep := range snap.Endpoints {
+		if ep.IfIndex <= 0 || ep.MAC == "" || ep.IP == "" || ep.Bridge == "" {
+			return nil, fmt.Errorf("endpoint %s has no interface index, MAC, address, or bridge", ep.IP)
+		}
+		if ep.Role != "WORKLOAD" && ep.Role != "CONTROL" {
+			return nil, fmt.Errorf("endpoint %s role %q is not WORKLOAD or CONTROL", ep.IP, ep.Role)
+		}
+	}
+	protected := append([]string(nil), snap.Protected...)
+	sort.Strings(protected)
+	managed := append([]ManagedNet(nil), snap.Managed...)
+	sort.Slice(managed, func(i, j int) bool { return managed[i].Prefix < managed[j].Prefix })
+	endpoints := append([]EndpointIdentity(nil), snap.Endpoints...)
+	sort.Slice(endpoints, func(i, j int) bool { return endpoints[i].IP < endpoints[j].IP })
+
+	var rules []Rule
+	rules = append(rules, Rule{IifName: snap.BridgePrefix + "*", L4: "ip6", Verdict: "drop", Comment: "bridge_v6"})
+
+	for _, src := range endpoints {
+		if src.Role != "WORKLOAD" {
+			continue
+		}
+		for _, dst := range endpoints {
+			if dst.Role != "WORKLOAD" || dst.Bridge != src.Bridge || dst.IP == src.IP {
+				continue
+			}
+			rules = append(rules, Rule{
+				Saddr: src.IP, Daddr: dst.IP, Iif: src.IfIndex, MAC: src.MAC,
+				Verdict: "accept", Comment: "peer",
+			})
+		}
+		if src.Profile == "INTERNET_ENABLED" {
+			if snap.Resolver == "" {
+				return nil, fmt.Errorf("internet-enabled policy requires the approved resolver")
+			}
+			rules = append(rules, Rule{Saddr: src.IP, Daddr: snap.Resolver, L4: "udp", Dport: "53", Verdict: "accept", Comment: "dns"})
+			rules = append(rules, Rule{Saddr: src.IP, Daddr: snap.Resolver, L4: "tcp", Dport: "53", Verdict: "accept", Comment: "dns"})
+		}
+		for _, dst := range protected {
+			if dst == "" {
+				continue
+			}
+			rules = append(rules, Rule{Saddr: src.IP, Daddr: dst, Verdict: "drop", Comment: "protected"})
+		}
+		if src.Profile == "INTERNET_ENABLED" {
+			rules = append(rules, Rule{Saddr: src.IP, L4: "tcp", Dport: "80", Verdict: "accept", Comment: "web"})
+			rules = append(rules, Rule{Saddr: src.IP, L4: "tcp", Dport: "443", Verdict: "accept", Comment: "web"})
+			rules = append(rules, Rule{Saddr: src.IP, L4: "tcp", Dport: "22", Verdict: "drop", Comment: "denied_tcp"})
+			rules = append(rules, Rule{Saddr: src.IP, L4: "tcp", Dport: "25", Verdict: "drop", Comment: "denied_tcp"})
+			rules = append(rules, Rule{Saddr: src.IP, L4: "udp", Dport: "443", Verdict: "drop", Comment: "denied_udp"})
+			rules = append(rules, Rule{Saddr: snap.Resolver, Daddr: src.IP, L4: "udp", Sport: "53", CT: true, Verdict: "accept", Comment: "dns_reply"})
+			for _, dst := range protected {
+				rules = append(rules, Rule{Saddr: dst, Daddr: src.IP, Verdict: "drop", Comment: "protected_source"})
+			}
+			rules = append(rules, Rule{Daddr: src.IP, L4: "tcp", Sport: "80", CT: true, Verdict: "accept", Comment: "reply"})
+			rules = append(rules, Rule{Daddr: src.IP, L4: "tcp", Sport: "443", CT: true, Verdict: "accept", Comment: "reply"})
+		}
+		if src.Role == "WORKLOAD" {
+			rules = append(rules, Rule{Iif: src.IfIndex, Saddr: src.IP, MAC: src.MAC, L4: "arp", Verdict: "accept", Comment: "arp_endpoint"})
+			rules = append(rules, Rule{Iif: src.IfIndex, L4: "arp", Verdict: "drop", Comment: "arp_spoof"})
+		}
+	}
+	for _, src := range endpoints {
+		if src.Role != "CONTROL" {
+			continue
+		}
+		if snap.ControlIP == "" || snap.ControlPort <= 0 {
+			return nil, fmt.Errorf("control endpoint requires the broker address and port")
+		}
+		rules = append(rules, Rule{
+			Saddr: src.IP, Daddr: snap.ControlIP, Iif: src.IfIndex, MAC: src.MAC,
+			L4: "tcp", Dport: fmt.Sprintf("%d", snap.ControlPort), Verdict: "accept", Comment: "control",
+		})
+		rules = append(rules, Rule{Saddr: src.IP, Verdict: "drop", Comment: "control_terminal"})
+	}
+	// A routed packet to another managed bridge is dropped in bridge prerouting.
+	// The inet forward hook does not see it: Docker's raw table drops a packet
+	// addressed to a container before that hook, and the frame is already on
+	// the source bridge. Same-bridge destinations are a different prefix, so
+	// they stay on the bridge forward chain.
+	for _, src := range managed {
+		for _, dst := range managed {
+			if src.Bridge == "" || dst.Bridge == "" || src.Bridge == dst.Bridge || src.Prefix == dst.Prefix {
+				continue
+			}
+			rules = append(rules, Rule{
+				IifName: src.Bridge, Daddr: dst.Prefix, Verdict: "drop", Comment: "bridge_cross",
+			})
+		}
+	}
+	// The prefix drop stays in the ruleset. It follows the identity accepts so
+	// an approved peer, DNS, or web flow is reachable, and every other frame
+	// from a managed bridge still hits it.
+	rules = append(rules, Rule{IifName: snap.BridgePrefix + "*", Verdict: "drop", Comment: "boot_prefix"})
+	for _, net := range managed {
+		for _, dst := range protected {
+			rules = append(rules, Rule{Saddr: net.Prefix, Daddr: dst, Verdict: "drop", Comment: "protected"})
+		}
+		if net.Gateway != "" {
+			rules = append(rules, Rule{Saddr: net.Gateway, L4: "arp", Verdict: "accept", Comment: "arp_gateway"})
+		}
+		rules = append(rules, Rule{Saddr: net.Prefix, Verdict: "drop", Comment: "managed_terminal"})
+		rules = append(rules, Rule{Daddr: net.Prefix, Verdict: "drop", Comment: "inbound"})
+	}
+	if snap.ProbeLevel > 0 && snap.ProbePath != "" && snap.ProbeAddress != "" && snap.ProbePort > 0 {
+		if !strings.HasPrefix(snap.ProbePath, "/") {
+			return nil, fmt.Errorf("probe cgroup path must be absolute")
+		}
+		rules = append(rules, Rule{
+			Daddr: snap.ProbeAddress, L4: "tcp", Dport: fmt.Sprintf("%d", snap.ProbePort),
+			IifName: snap.ProbePath, Iif: snap.ProbeLevel, Verdict: "accept", Comment: "probe",
+		})
+	}
+	return rules, nil
+}
+
+func renderOperational(hooks Hooks, prefix string, rules []Rule) string {
+	inChain := hooks.InetChain + "_in"
+	outChain := hooks.InetChain + "_out"
+	var b strings.Builder
+	fmt.Fprintf(&b, "table inet %s\nflush table inet %s\n", hooks.InetTable, hooks.InetTable)
+	fmt.Fprintf(&b, "table bridge %s\nflush table bridge %s\n", hooks.BridgeTable, hooks.BridgeTable)
+	fmt.Fprintf(&b, "table inet %s {\n", hooks.InetTable)
+	fmt.Fprintf(&b, "  chain %s {\n    type filter hook forward priority %s; policy accept;\n", hooks.InetChain, hooks.InetPriority)
+	for _, rule := range rules {
+		if rule.L4 == "ip6" || rule.L4 == "arp" || rule.Comment == "probe" || rule.Comment == "bridge_cross" {
+			continue
+		}
+		fmt.Fprintf(&b, "    %s\n", renderRule(rule))
+	}
+	b.WriteString("  }\n")
+	fmt.Fprintf(&b, "  chain %s {\n    type filter hook input priority %s; policy accept;\n", inChain, hooks.InetPriority)
+	fmt.Fprintf(&b, "    iifname \"%s*\" counter drop comment \"boot_in\"\n", prefix)
+	for _, rule := range rules {
+		if rule.Comment == "control" || rule.Comment == "managed_terminal" {
+			fmt.Fprintf(&b, "    %s\n", renderRule(rule))
+		}
+	}
+	b.WriteString("  }\n")
+	fmt.Fprintf(&b, "  chain %s {\n    type filter hook output priority %s; policy accept;\n", outChain, hooks.InetPriority)
+	for _, rule := range rules {
+		if rule.Comment == "probe" && rule.Iif > 0 {
+			fmt.Fprintf(&b, "    socket cgroupv2 level %d \"%s\" ip daddr %s tcp dport %s counter accept comment \"probe\"\n", rule.Iif, rule.IifName, rule.Daddr, rule.Dport)
+		}
+	}
+	b.WriteString("  }\n}\n")
+	fmt.Fprintf(&b, "table bridge %s {\n  chain %s {\n    type filter hook prerouting priority %s; policy accept;\n", hooks.BridgeTable, hooks.BridgeChain, hooks.BridgePriority)
+	for _, rule := range rules {
+		if rule.L4 != "ip6" {
+			continue
+		}
+		// iifname is the port. Container frames enter on a veth, so the bridge
+		// name is ibrname. A prefix match on the port would not see them.
+		fmt.Fprintf(&b, "    ibrname \"%s\" ether type ip6 counter drop comment \"%s\"\n", rule.IifName, rule.Comment)
+	}
+	for _, rule := range rules {
+		if rule.Comment != "bridge_cross" {
+			continue
+		}
+		fmt.Fprintf(&b, "    ibrname \"%s\" ip daddr %s counter drop comment \"%s\"\n", rule.IifName, rule.Daddr, rule.Comment)
+	}
+	b.WriteString("  }\n")
+	// The operator priority is for the prerouting chain. nftables 1.0.9 rejects
+	// dstnat on a bridge forward hook, so this chain uses the filter priority.
+	fmt.Fprintf(&b, "  chain %s_fwd {\n    type filter hook forward priority filter; policy accept;\n", hooks.BridgeChain)
+	// ARP is forwarded between veths. The terminal drop below would discard a
+	// peer's address resolution, so the verified sender is accepted first.
+	for _, rule := range rules {
+		if rule.Comment != "arp_endpoint" && rule.Comment != "arp_spoof" && rule.Comment != "peer" {
+			continue
+		}
+		fmt.Fprintf(&b, "    %s\n", renderRule(rule))
+	}
+	fmt.Fprintf(&b, "    ibrname \"%s*\" counter drop comment \"bridge_forward\"\n", prefix)
+	b.WriteString("  }\n}\n")
+	return b.String()
+}
+
+func renderRule(rule Rule) string {
+	var parts []string
+	if rule.IifName != "" && rule.Comment != "probe" {
+		parts = append(parts, fmt.Sprintf("iifname \"%s\"", rule.IifName))
+	}
+	if rule.Iif > 0 {
+		parts = append(parts, fmt.Sprintf("meta iif %d", rule.Iif))
+	}
+	if rule.MAC != "" {
+		parts = append(parts, "ether saddr "+rule.MAC)
+	}
+	if rule.L4 == "ip6" {
+		parts = append(parts, "meta nfproto ipv6")
+	}
+	if rule.L4 == "arp" && rule.Saddr != "" {
+		// ip saddr does not match an ARP frame. The sender protocol address does.
+		parts = append(parts, "arp saddr ip "+rule.Saddr)
+	} else if rule.L4 == "arp" {
+		parts = append(parts, "ether type arp")
+	}
+	if rule.Saddr != "" && rule.L4 != "arp" {
+		parts = append(parts, "ip saddr "+rule.Saddr)
+	}
+	if rule.Daddr != "" {
+		parts = append(parts, "ip daddr "+rule.Daddr)
+	}
+	if rule.L4 == "tcp" || rule.L4 == "udp" {
+		parts = append(parts, "meta l4proto "+rule.L4)
+		if rule.Dport != "" {
+			parts = append(parts, "th dport "+rule.Dport)
+		}
+		if rule.Sport != "" {
+			parts = append(parts, "th sport "+rule.Sport)
+		}
+	}
+	if rule.CT {
+		parts = append(parts, "ct state established,related")
+	}
+	parts = append(parts, "counter", rule.Verdict, "comment \""+rule.Comment+"\"")
+	return strings.Join(parts, " ")
+}
+
+// RulesCover checks observed or compiled rules against the snapshot. The
+// checks are the architecture requirements, not a copy of the compiler's
+// control flow.
+func RulesCover(snap PolicySnapshot, rules []Rule) error {
+	if err := ValidBridgePrefix(snap.BridgePrefix); err != nil {
+		return err
+	}
+	for _, rule := range rules {
+		if rule.Verdict == "accept" && (rule.L4 == "icmp" || strings.Contains(strings.ToLower(rule.Comment), "icmp")) {
+			return fmt.Errorf("icmp accept is not an approved rule")
+		}
+		if rule.Verdict == "accept" && rule.Saddr == "" && rule.Daddr == "" && rule.Iif == 0 && rule.IifName == "" && rule.Comment != "probe" {
+			return fmt.Errorf("unconditional accept")
+		}
+	}
+	if !hasRule(rules, func(r Rule) bool {
+		return r.Verdict == "drop" && r.IifName == snap.BridgePrefix+"*"
+	}) {
+		return fmt.Errorf("managed bridge prefix %s has no drop", snap.BridgePrefix)
+	}
+	for _, net := range snap.Managed {
+		if !hasRule(rules, func(r Rule) bool {
+			return r.Verdict == "drop" && r.Saddr == net.Prefix && r.Daddr == ""
+		}) {
+			return fmt.Errorf("managed prefix %s has no terminal drop", net.Prefix)
+		}
+		if net.Profile == "INTERNAL" && hasRule(rules, func(r Rule) bool {
+			return r.Verdict == "accept" && (r.Dport == "80" || r.Dport == "443") && sourceInPrefix(net.Prefix, r.Saddr)
+		}) {
+			return fmt.Errorf("internal network %s has an external web accept", net.Prefix)
+		}
+	}
+	for _, dst := range snap.Protected {
+		dropAt := indexOf(rules, func(r Rule) bool { return r.Verdict == "drop" && r.Daddr == dst })
+		if dropAt < 0 {
+			return fmt.Errorf("protected destination %s has no drop", dst)
+		}
+		for i, rule := range rules {
+			if rule.Verdict != "accept" || i >= dropAt {
+				continue
+			}
+			if rule.Comment == "peer" || rule.Comment == "control" || rule.Comment == "probe" {
+				continue
+			}
+			if rule.Comment == "dns" && rule.Daddr == snap.Resolver {
+				continue
+			}
+			return fmt.Errorf("accept %q is ordered before the drop for %s", rule.Comment, dst)
+		}
+	}
+	for _, ep := range snap.Endpoints {
+		if ep.IfIndex <= 0 || ep.MAC == "" || ep.IP == "" {
+			return fmt.Errorf("observed endpoint %s is missing identity", ep.IP)
+		}
+		if ep.Role == "CONTROL" {
+			if !hasRule(rules, func(r Rule) bool {
+				return r.Verdict == "accept" && r.Comment == "control" && r.Saddr == ep.IP && r.Daddr == snap.ControlIP && r.Iif == ep.IfIndex
+			}) {
+				return fmt.Errorf("control endpoint %s has no broker accept", ep.IP)
+			}
+			if hasRule(rules, func(r Rule) bool { return r.Comment == "peer" && (r.Saddr == ep.IP || r.Daddr == ep.IP) }) {
+				return fmt.Errorf("control endpoint %s was given workload peer permission", ep.IP)
+			}
+		}
+		if ep.Role == "WORKLOAD" && ep.Profile == "INTERNET_ENABLED" {
+			if !hasRule(rules, func(r Rule) bool {
+				return r.Verdict == "accept" && r.Comment == "web" && r.Saddr == ep.IP && r.Dport == "443"
+			}) {
+				return fmt.Errorf("internet endpoint %s has no https accept", ep.IP)
+			}
+			denyAt := indexOf(rules, func(r Rule) bool {
+				return r.Verdict == "drop" && r.Saddr == ep.IP && r.Dport == "22"
+			})
+			ctAt := indexOf(rules, func(r Rule) bool { return r.CT && r.Verdict == "accept" && r.Daddr == ep.IP })
+			if denyAt < 0 {
+				return fmt.Errorf("internet endpoint %s does not drop external tcp 22", ep.IP)
+			}
+			if ctAt >= 0 && denyAt > ctAt {
+				return fmt.Errorf("tcp 22 drop for %s is after an established accept", ep.IP)
+			}
+		}
+	}
+	for _, src := range snap.Managed {
+		for _, dst := range snap.Managed {
+			if src.Bridge == "" || dst.Bridge == "" || src.Bridge == dst.Bridge || src.Prefix == dst.Prefix {
+				continue
+			}
+			if !hasRule(rules, func(r Rule) bool {
+				return r.Verdict == "drop" && r.IifName == src.Bridge && r.Daddr == dst.Prefix
+			}) {
+				return fmt.Errorf("bridge %s has no drop for %s", src.Bridge, dst.Prefix)
+			}
+		}
+	}
+	for _, src := range snap.Endpoints {
+		for _, dst := range snap.Endpoints {
+			if src.Role != "WORKLOAD" || dst.Role != "WORKLOAD" || src.Bridge != dst.Bridge || src.IP == dst.IP {
+				continue
+			}
+			peerAt := indexOf(rules, func(r Rule) bool {
+				return r.Verdict == "accept" && r.Comment == "peer" && r.Saddr == src.IP && r.Daddr == dst.IP && r.Iif == src.IfIndex && r.Dport == ""
+			})
+			termAt := indexOf(rules, func(r Rule) bool { return r.Comment == "managed_terminal" && r.Verdict == "drop" })
+			if peerAt < 0 || (termAt >= 0 && peerAt > termAt) {
+				return fmt.Errorf("peers %s and %s have no identity accept before the terminal drop", src.IP, dst.IP)
+			}
+		}
+	}
+	return nil
+}
+
+func hasRule(rules []Rule, pred func(Rule) bool) bool {
+	return indexOf(rules, pred) >= 0
+}
+
+func indexOf(rules []Rule, pred func(Rule) bool) int {
+	for i, rule := range rules {
+		if pred(rule) {
+			return i
+		}
+	}
+	return -1
+}
+
+func sourceInPrefix(prefix, addr string) bool {
+	if prefix == "" || addr == "" {
+		return false
+	}
+	if addr == prefix {
+		return true
+	}
+	_, network, err := net.ParseCIDR(prefix)
+	if err != nil {
+		return false
+	}
+	if ip := net.ParseIP(addr); ip != nil {
+		return network.Contains(ip)
+	}
+	ip, _, err := net.ParseCIDR(addr)
+	if err != nil {
+		return false
+	}
+	return network.Contains(ip)
+}
+
+// ValidBridgePrefix checks the operator device-name prefix. The lab value is
+// not a compiled default; an empty prefix is rejected.
+func ValidBridgePrefix(prefix string) error {
+	if len(prefix) < 3 || len(prefix) > 5 {
+		return fmt.Errorf("bridge prefix %q must be 3 to 5 letters", prefix)
+	}
+	for _, r := range prefix {
+		if r < 'a' || r > 'z' {
+			return fmt.Errorf("bridge prefix %q is not lowercase letters", prefix)
+		}
+	}
+	return nil
+}
+
+// BridgeName is the host device name for one logical network. It stays inside
+// the operator prefix so the boot guard can match it before the index exists.
+func BridgeName(prefix, resourceID string) (string, error) {
+	if err := ValidBridgePrefix(prefix); err != nil {
+		return "", err
+	}
+	if resourceID == "" {
+		return "", fmt.Errorf("bridge name requires a resource id")
+	}
+	sum := sha256Hex(resourceID)
+	return prefix + sum[:10], nil
+}
+
+func sha256Hex(text string) string {
+	sum := sha256.Sum256([]byte(text))
+	return hex.EncodeToString(sum[:])
+}
+
+// BootGuard is the pre-Docker deny script. It has no endpoint accepts.
+func BootGuard(inetTable, bridgeTable, priority, prefix string) (string, error) {
+	if err := validateIdent(inetTable, "boot inet table"); err != nil {
+		return "", err
+	}
+	if err := validateIdent(bridgeTable, "boot bridge table"); err != nil {
+		return "", err
+	}
+	if err := validatePriority(priority); err != nil {
+		return "", err
+	}
+	if err := ValidBridgePrefix(prefix); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf(`table inet %s {
+  chain boot_fwd {
+    type filter hook forward priority %s; policy accept;
+    iifname "%s*" counter drop comment "boot_fwd"
+    oifname "%s*" counter drop comment "boot_fwd_out"
+  }
+  chain boot_in {
+    type filter hook input priority %s; policy accept;
+    iifname "%s*" counter drop comment "boot_in"
+  }
+}
+table bridge %s {
+  chain boot_pre {
+    type filter hook prerouting priority %s; policy accept;
+    iifname "%s*" ether type ip6 counter drop comment "boot_v6"
+    iifname "%s*" counter drop comment "boot_l2"
+  }
+}
+`, inetTable, priority, prefix, prefix, priority, prefix, bridgeTable, priority, prefix, prefix), nil
+}
+
+// QuarantineGuard drops managed identities without a host-wide policy drop
+// and without flushing any other table.
+func QuarantineGuard(inetTable, bridgeTable, priority, prefix string, ifIndexes []int) (string, error) {
+	if err := validateIdent(inetTable, "quarantine inet table"); err != nil {
+		return "", err
+	}
+	if err := validateIdent(bridgeTable, "quarantine bridge table"); err != nil {
+		return "", err
+	}
+	if err := validatePriority(priority); err != nil {
+		return "", err
+	}
+	if err := ValidBridgePrefix(prefix); err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "table inet %s {\n  chain q_fwd {\n    type filter hook forward priority %s; policy accept;\n", inetTable, priority)
+	fmt.Fprintf(&b, "    iifname \"%s*\" counter drop comment \"quarantine_prefix\"\n", prefix)
+	fmt.Fprintf(&b, "    oifname \"%s*\" counter drop comment \"quarantine_prefix\"\n", prefix)
+	for _, idx := range ifIndexes {
+		if idx <= 0 {
+			return "", fmt.Errorf("quarantine interface index must be positive")
+		}
+		fmt.Fprintf(&b, "    meta iif %d counter drop comment \"quarantine_iif\"\n", idx)
+		fmt.Fprintf(&b, "    meta oif %d counter drop comment \"quarantine_oif\"\n", idx)
+	}
+	b.WriteString("  }\n}\n")
+	fmt.Fprintf(&b, "table bridge %s {\n  chain q_pre {\n    type filter hook prerouting priority %s; policy accept;\n", bridgeTable, priority)
+	fmt.Fprintf(&b, "    iifname \"%s*\" counter drop comment \"quarantine_l2\"\n", prefix)
+	b.WriteString("  }\n}\n")
+	if strings.Contains(b.String(), "policy drop") {
+		return "", fmt.Errorf("quarantine used a host-wide policy drop")
+	}
+	return b.String(), nil
+}
+
+func validateHooks(hooks Hooks) error {
+	if err := validateIdent(hooks.InetTable, "inet table"); err != nil {
+		return err
+	}
+	if err := validateIdent(hooks.InetChain, "inet chain"); err != nil {
+		return err
+	}
+	if err := validateIdent(hooks.BridgeTable, "bridge table"); err != nil {
+		return err
+	}
+	if err := validateIdent(hooks.BridgeChain, "bridge chain"); err != nil {
+		return err
+	}
+	if err := validatePriority(hooks.InetPriority); err != nil {
+		return fmt.Errorf("inet priority: %w", err)
+	}
+	if err := validatePriority(hooks.BridgePriority); err != nil {
+		return fmt.Errorf("bridge priority: %w", err)
+	}
+	return nil
+}
+
+func validateIdent(name, what string) error {
+	if name == "" {
+		return fmt.Errorf("%s is required", what)
+	}
+	for i, r := range name {
+		ok := r == '_' || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (i > 0 && r >= '0' && r <= '9')
+		if !ok {
+			return fmt.Errorf("%s %q is not an nft identifier", what, name)
+		}
+	}
+	return nil
+}
+
+func validatePriority(text string) error {
+	if text == "" || strings.ContainsAny(text, "{}\n;") {
+		return fmt.Errorf("priority %q is empty or not a single expression", text)
+	}
+	return nil
+}
+
+// ParseNFTJSON reads an nftables JSON listing into rules. An accept whose
+// match is not understood is rejected so an unknown permit cannot verify.
+func ParseNFTJSON(raw []byte) ([]Rule, error) {
+	var doc struct {
+		NFTables []map[string]json.RawMessage `json:"nftables"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return nil, err
+	}
+	var rules []Rule
+	for _, item := range doc.NFTables {
+		rawRule, ok := item["rule"]
+		if !ok {
+			continue
+		}
+		var body struct {
+			Comment string            `json:"comment"`
+			Expr    []json.RawMessage `json:"expr"`
+		}
+		if err := json.Unmarshal(rawRule, &body); err != nil {
+			return nil, err
+		}
+		rule := Rule{Comment: body.Comment}
+		understood := true
+		for _, expr := range body.Expr {
+			var kind map[string]json.RawMessage
+			if err := json.Unmarshal(expr, &kind); err != nil {
+				return nil, err
+			}
+			switch {
+			case hasKey(kind, "drop"):
+				rule.Verdict = "drop"
+			case hasKey(kind, "accept"):
+				rule.Verdict = "accept"
+			case hasKey(kind, "counter"):
+				continue
+			case hasKey(kind, "match"):
+				if err := applyMatch(&rule, kind["match"]); err != nil {
+					understood = false
+				}
+			default:
+				understood = false
+			}
+		}
+		if rule.Verdict == "accept" && !understood {
+			return nil, fmt.Errorf("accept comment %q has an unparsed match", rule.Comment)
+		}
+		if rule.Verdict == "" {
+			continue
+		}
+		rules = append(rules, rule)
+	}
+	return rules, nil
+}
+
+func hasKey(item map[string]json.RawMessage, key string) bool {
+	_, ok := item[key]
+	return ok
+}
+
+func applyMatch(rule *Rule, raw json.RawMessage) error {
+	var match struct {
+		Left  json.RawMessage `json:"left"`
+		Right json.RawMessage `json:"right"`
+	}
+	if err := json.Unmarshal(raw, &match); err != nil {
+		return err
+	}
+	var left map[string]json.RawMessage
+	if err := json.Unmarshal(match.Left, &left); err != nil {
+		return err
+	}
+	if _, ok := left["ct"]; ok {
+		rule.CT = true
+		return nil
+	}
+	right, err := jsonString(match.Right)
+	if err != nil {
+		return err
+	}
+	if payload, ok := left["payload"]; ok {
+		var body struct {
+			Protocol string `json:"protocol"`
+			Field    string `json:"field"`
+		}
+		if err := json.Unmarshal(payload, &body); err != nil {
+			return err
+		}
+		switch body.Field {
+		case "saddr", "saddr ip":
+			if body.Protocol == "ether" {
+				rule.MAC = right
+			} else {
+				rule.Saddr = right
+				if body.Protocol == "arp" || body.Field == "saddr ip" {
+					rule.L4 = "arp"
+				}
+			}
+		case "daddr":
+			rule.Daddr = right
+		case "dport":
+			rule.Dport = right
+			rule.L4 = body.Protocol
+		case "sport":
+			rule.Sport = right
+			rule.L4 = body.Protocol
+		case "type":
+			if body.Protocol == "ether" && (right == "arp" || right == "2054") {
+				rule.L4 = "arp"
+				return nil
+			}
+			if body.Protocol == "ether" && right == "ip6" {
+				rule.L4 = "ip6"
+				return nil
+			}
+			return fmt.Errorf("payload field %s", body.Field)
+		default:
+			return fmt.Errorf("payload field %s", body.Field)
+		}
+		return nil
+	}
+	if meta, ok := left["meta"]; ok {
+		var body struct {
+			Key string `json:"key"`
+		}
+		if err := json.Unmarshal(meta, &body); err != nil {
+			return err
+		}
+		switch body.Key {
+		case "iifname", "ibrname":
+			rule.IifName = right
+		case "iif":
+			n, err := interfaceIndex(right)
+			if err != nil {
+				return err
+			}
+			rule.Iif = n
+		case "nfproto":
+			if right == "ipv6" {
+				rule.L4 = "ip6"
+			}
+		case "l4proto":
+			rule.L4 = right
+		default:
+			return fmt.Errorf("meta key %s", body.Key)
+		}
+		return nil
+	}
+	return fmt.Errorf("unparsed match")
+}
+
+// interfaceIndex reads an nftables iif match. nftables 1.0.9 prints the
+// numeric index only while that index is not a live device. Once the veth
+// exists, the same match is listed as the current interface name. The index
+// is what the snapshot stored, so a live name is resolved back to it.
+func interfaceIndex(right string) (int, error) {
+	if n, err := strconv.Atoi(right); err == nil && n > 0 {
+		return n, nil
+	}
+	iface, err := net.InterfaceByName(right)
+	if err != nil || iface.Index <= 0 {
+		return 0, fmt.Errorf("interface %q is not a current index", right)
+	}
+	return iface.Index, nil
+}
+
+func jsonString(raw json.RawMessage) (string, error) {
+	var text string
+	if err := json.Unmarshal(raw, &text); err == nil {
+		return text, nil
+	}
+	var n json.Number
+	if err := json.Unmarshal(raw, &n); err == nil {
+		return n.String(), nil
+	}
+	var num float64
+	if err := json.Unmarshal(raw, &num); err == nil {
+		return fmt.Sprintf("%d", int(num)), nil
+	}
+	var prefix struct {
+		Addr string `json:"addr"`
+		Len  int    `json:"len"`
+	}
+	if err := json.Unmarshal(raw, &prefix); err == nil && prefix.Addr != "" {
+		return fmt.Sprintf("%s/%d", prefix.Addr, prefix.Len), nil
+	}
+	// nftables 1.0.9 wraps a prefix match as {"prefix":{"addr":"...","len":N}}.
+	var wrapped struct {
+		Prefix struct {
+			Addr string `json:"addr"`
+			Len  int    `json:"len"`
+		} `json:"prefix"`
+	}
+	if err := json.Unmarshal(raw, &wrapped); err == nil && wrapped.Prefix.Addr != "" {
+		return fmt.Sprintf("%s/%d", wrapped.Prefix.Addr, wrapped.Prefix.Len), nil
+	}
+	return "", fmt.Errorf("match right-hand side %s", raw)
+}

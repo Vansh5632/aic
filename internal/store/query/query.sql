@@ -177,6 +177,10 @@ WHERE runtime_instance_id = ? AND epoch = ? AND connected = 1;
 -- name: DisconnectAllSupervisorSessions :exec
 UPDATE supervisor_sessions SET connected = 0, updated_at = ? WHERE connected = 1;
 
+-- name: GetOperation :one
+SELECT id, scope_type, scope_id, idempotency_key, fingerprint, payload, state, operation_type, target_id, revision, created_at
+FROM operations WHERE id = ?;
+
 -- name: GetOperationByKey :one
 SELECT id, scope_type, scope_id, idempotency_key, fingerprint, payload, state, operation_type, target_id, revision, created_at
 FROM operations

@@ -1,0 +1,94 @@
+syntax = "proto3";
+
+package api.v1;
+
+option go_package = "github.com/vansh5632/aic/gen/go/api/v1;apiv1";
+
+service NetworkService {
+  rpc CreateNetwork(CreateNetworkRequest) returns (CreateNetworkResponse);
+  rpc DeleteNetwork(DeleteNetworkRequest) returns (DeleteNetworkResponse);
+  rpc BindNetwork(BindNetworkRequest) returns (BindNetworkResponse);
+  rpc UnbindNetwork(UnbindNetworkRequest) returns (UnbindNetworkResponse);
+  rpc InspectNetwork(InspectNetworkRequest) returns (InspectNetworkResponse);
+  rpc DeclareService(DeclareServiceRequest) returns (DeclareServiceResponse);
+}
+
+message NetworkResource {
+  string id = 1;
+  string project_id = 2;
+  string name = 3;
+  string profile = 4;
+  string state = 5;
+  int64 generation = 6;
+  bool quarantined = 7;
+  string created_at = 8;
+}
+
+message CreateNetworkRequest {
+  string idempotency_key = 1;
+  string project_id = 2;
+  string name = 3;
+  string profile = 4;
+}
+
+message CreateNetworkResponse {
+  NetworkResource network = 1;
+}
+
+message BindNetworkRequest {
+  string idempotency_key = 1;
+  string project_id = 2;
+  string environment_id = 3;
+  string network_id = 4;
+  string role = 5;
+}
+
+message BindNetworkResponse {
+  string id = 1;
+  string state = 2;
+}
+
+message DeleteNetworkRequest {
+  string id = 1;
+  string idempotency_key = 2;
+}
+
+message DeleteNetworkResponse {
+  NetworkResource network = 1;
+}
+
+message UnbindNetworkRequest {
+  string project_id = 1;
+  string environment_id = 2;
+  string network_id = 3;
+}
+
+message UnbindNetworkResponse {
+  string id = 1;
+  string state = 2;
+}
+
+message InspectNetworkRequest {
+  string id = 1;
+}
+
+message InspectNetworkResponse {
+  NetworkResource network = 1;
+}
+
+message DeclareServiceRequest {
+  string idempotency_key = 1;
+  string project_id = 2;
+  string environment_id = 3;
+  string network_id = 4;
+  int64 port = 5;
+  string protocol = 6;
+  string path = 7;
+  string alias = 8;
+  int64 success_status = 9;
+}
+
+message DeclareServiceResponse {
+  string id = 1;
+  string alias = 2;
+}

@@ -11,6 +11,7 @@ build: generate $(BIN_DIR)/aic-sidecar
 	mkdir -p $(BIN_DIR)
 	CGO_ENABLED=1 go build -trimpath -ldflags '$(LDFLAGS)' -o $(BIN_DIR)/aicd ./cmd/aicd
 	CGO_ENABLED=0 go build -trimpath -ldflags '$(LDFLAGS)' -o $(BIN_DIR)/aic ./cmd/aic
+	CGO_ENABLED=0 go build -trimpath -ldflags '$(LDFLAGS)' -o $(BIN_DIR)/aic-fw ./cmd/aic-fw
 	cargo build --release --target x86_64-unknown-linux-musl
 	cp $(LAUNCHER) $(BIN_DIR)/aic-launcher
 
@@ -24,6 +25,8 @@ test: $(LAUNCHER) $(BIN_DIR)/aic-sidecar
 	cargo test
 	file $(LAUNCHER) | grep -E -q 'statically linked|static-pie linked'
 	file $(BIN_DIR)/aic-sidecar | grep -E -q 'statically linked|static-pie linked'
+	CGO_ENABLED=0 go build -trimpath -o $(BIN_DIR)/aic-fw ./cmd/aic-fw
+	file $(BIN_DIR)/aic-fw | grep -E -q 'statically linked|static-pie linked'
 
 $(BIN_DIR)/aic-sidecar: $(wildcard cmd/aic-sidecar/*.go)
 	mkdir -p $(BIN_DIR)

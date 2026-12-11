@@ -31,7 +31,7 @@ func (s *Server) Version(context.Context, *apiv1.VersionRequest) (*apiv1.Version
 }
 
 // NewGRPCServer returns a server with the control API registered.
-func NewGRPCServer(info BuildInfo, catalog *admission.Service, loop *journal.Loop, files *storage.Service) *grpc.Server {
+func NewGRPCServer(info BuildInfo, catalog *admission.Service, loop *journal.Loop, files *storage.Service, networks Networks) *grpc.Server {
 	srv := grpc.NewServer()
 	apiv1.RegisterAicServiceServer(srv, &Server{info: info})
 	if catalog != nil {
@@ -42,6 +42,9 @@ func NewGRPCServer(info BuildInfo, catalog *admission.Service, loop *journal.Loo
 	}
 	if files != nil {
 		apiv1.RegisterStorageServiceServer(srv, &StorageAPI{Storage: files})
+	}
+	if networks != nil {
+		apiv1.RegisterNetworkServiceServer(srv, &NetworkAPI{Networks: networks})
 	}
 	return srv
 }

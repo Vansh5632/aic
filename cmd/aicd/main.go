@@ -21,6 +21,7 @@ import (
 	"github.com/vansh5632/aic/internal/broker"
 	"github.com/vansh5632/aic/internal/buildinfo"
 	"github.com/vansh5632/aic/internal/journal"
+	"github.com/vansh5632/aic/internal/network"
 	"github.com/vansh5632/aic/internal/storage"
 	"github.com/vansh5632/aic/internal/store"
 	"github.com/vansh5632/aic/internal/supervisor"
@@ -79,6 +80,35 @@ func main() {
 	psiSample := flag.Duration("psi-sample", 0, "How often PSI is read")
 	psiSustain := flag.Duration("psi-sustain", 0, "How long a high PSI threshold must hold")
 	psiRecovery := flag.Duration("psi-recovery", 0, "How long PSI must stay under the low threshold")
+	networkPool := flag.String("network-pool", "", "IPv4 address pool")
+	networkPrefix := flag.Int("network-prefix", 0, "Prefix length inside the address pool")
+	probeInterval := flag.Duration("probe-interval", 0, "How often a probe may run")
+	probeTimeout := flag.Duration("probe-timeout", 0, "How long one probe may wait")
+	probeSuccess := flag.Int("probe-success-threshold", 0, "Consecutive probe successes before READY")
+	probeFailure := flag.Int("probe-failure-threshold", 0, "Consecutive probe failures before UNHEALTHY")
+	probeFreshness := flag.Duration("probe-freshness", 0, "How long a probe observation stays current")
+	probeConcurrency := flag.Int("probe-concurrency", 0, "How many probes may run at once")
+	probeBody := flag.Int("probe-body-limit", 0, "Readiness body bytes kept")
+	probeIdentity := flag.String("probe-identity", "", "Probe identity, cgroupv2")
+	probeCgroup := flag.String("probe-cgroup", "", "Absolute cgroup path the probe process must be in")
+	reconcilePeriod := flag.Duration("reconcile-period", 0, "How often a full network inspection runs")
+	resolver := flag.String("approved-resolver", "", "Approved DNS resolver address")
+	fwHelper := flag.String("firewall-helper", "", "Path of the aic-fw helper")
+	fwDir := flag.String("firewall-dir", "", "Directory for the root-owned policy file")
+	bridgePrefix := flag.String("fw-bridge-prefix", "", "Host bridge name prefix")
+	inetTable := flag.String("fw-inet-table", "", "Inet nft table name")
+	inetChain := flag.String("fw-inet-chain", "", "Inet nft chain name")
+	inetPriority := flag.String("fw-inet-priority", "", "Inet hook priority expression")
+	bridgeTable := flag.String("fw-bridge-table", "", "Bridge nft table name")
+	bridgeChain := flag.String("fw-bridge-chain", "", "Bridge nft chain name")
+	bridgePriority := flag.String("fw-bridge-priority", "", "Bridge hook priority expression")
+	bootInet := flag.String("fw-boot-inet-table", "", "Boot inet nft table name")
+	bootBridge := flag.String("fw-boot-bridge-table", "", "Boot bridge nft table name")
+	bootPriority := flag.String("fw-boot-priority", "", "Boot hook priority expression")
+	quarantineInet := flag.String("fw-quarantine-inet-table", "", "Quarantine inet nft table name")
+	quarantineBridge := flag.String("fw-quarantine-bridge-table", "", "Quarantine bridge nft table name")
+	quarantinePriority := flag.String("fw-quarantine-priority", "", "Quarantine hook priority expression")
+	removeTimeout := flag.Duration("network-remove-timeout", 0, "Bound on one network removal")
 	flag.Parse()
 	if err := requireFlags(
 		"launcher", "job-cancel-grace", "runtime-stop-grace", "termination-verify", "job-uid", "job-gid",
@@ -93,6 +123,16 @@ func main() {
 		"storage-byte-pool", "storage-inode-pool",
 		"psi-cpu-high", "psi-cpu-low", "psi-memory-high", "psi-memory-low", "psi-io-high", "psi-io-low",
 		"psi-sample", "psi-sustain", "psi-recovery",
+		"network-pool", "network-prefix", "fw-bridge-prefix",
+		"probe-interval", "probe-timeout", "probe-success-threshold", "probe-failure-threshold",
+		"probe-freshness", "probe-concurrency", "probe-body-limit",
+		"probe-identity", "probe-cgroup", "reconcile-period", "approved-resolver",
+		"firewall-helper", "firewall-dir",
+		"fw-inet-table", "fw-inet-chain", "fw-inet-priority",
+		"fw-bridge-table", "fw-bridge-chain", "fw-bridge-priority",
+		"fw-boot-inet-table", "fw-boot-bridge-table", "fw-boot-priority",
+		"fw-quarantine-inet-table", "fw-quarantine-bridge-table", "fw-quarantine-priority",
+		"network-remove-timeout",
 	); err != nil {
 		log.Fatal(err)
 	}
@@ -125,6 +165,23 @@ func main() {
 			OvercommitNum: *overNum, OvercommitDen: *overDen,
 		},
 		Host: policy,
+		Network: network.DaemonConfig{
+			Pool: *networkPool, Prefix: *networkPrefix, BridgePrefix: *bridgePrefix,
+			Probe: network.ProbeConfig{
+				Interval: *probeInterval, Timeout: *probeTimeout,
+				SuccessThreshold: *probeSuccess, FailureThreshold: *probeFailure,
+				Freshness: *probeFreshness, Concurrency: *probeConcurrency,
+				BodyLimit: *probeBody, Identity: *probeIdentity, Cgroup: *probeCgroup,
+			},
+			Reconcile: *reconcilePeriod, Resolver: *resolver, RemoveTimeout: *removeTimeout,
+			Helper: *fwHelper, Dir: *fwDir,
+			Hooks: network.Hooks{
+				InetTable: *inetTable, InetChain: *inetChain, InetPriority: *inetPriority,
+				BridgeTable: *bridgeTable, BridgeChain: *bridgeChain, BridgePriority: *bridgePriority,
+			},
+			BootInetTable: *bootInet, BootBridgeTable: *bootBridge, BootPriority: *bootPriority,
+			QuarantineInet: *quarantineInet, QuarantineBridge: *quarantineBridge, QuarantinePriority: *quarantinePriority,
+		},
 		Policy: journal.Policy{
 			JobCancel: *jobCancel, RuntimeStop: *runtimeStop, Verify: *verify,
 			UID: uint32(*jobUID), GID: uint32(*jobGID), LauncherPath: *launcherPath,
@@ -154,6 +211,7 @@ type daemonConfig struct {
 	IDCount      uint32
 	Pools        systemd.Pools
 	Host         admission.PolicyInput
+	Network      network.DaemonConfig
 }
 
 func requireFlags(names ...string) error {
@@ -234,6 +292,11 @@ func run(cfg daemonConfig) error {
 		_ = lis.Close()
 		return err
 	}
+	pool, err := cfg.Network.Validate()
+	if err != nil {
+		_ = lis.Close()
+		return err
+	}
 	hostMemory, err := systemd.HostMemoryBytes("/proc/meminfo")
 	if err != nil {
 		_ = lis.Close()
@@ -307,14 +370,39 @@ func run(cfg daemonConfig) error {
 	}
 	controlSrv := grpc.NewServer(grpc.Creds(credentials.NewTLS(tlsConfig)))
 	supervisorv1.RegisterSupervisorServer(controlSrv, supervisor.NewServer(supervisorRegistrar{svc: catalog}))
+	controlView, err := docker.InspectNetwork(context.Background(), networkName)
+	if err != nil {
+		_ = lis.Close()
+		return err
+	}
+	controlNet, err := network.ParseCIDR(controlView.Subnet)
+	if err != nil {
+		_ = lis.Close()
+		return err
+	}
+	bridges := bridgeAdapter{client: docker, timeout: cfg.Network.RemoveTimeout}
 	loop := &journal.Loop{
 		DB: db, Runtime: dockerRuntime{client: docker}, Sidecars: dockerSidecar{client: docker},
 		Issuer: certIssuer{auth: authority}, Dial: dialLauncher(docker),
 		Now: time.Now, NewID: catalog.NewID, Policy: cfg.Policy, Mounts: files,
-		Slices:    projectSlices{client: slices, workload: cfg.Pools.Workload},
-		Capacity:  catalog,
-		Cgroups:   cgroupBridge{client: docker},
-		Scheduler: catalog,
+		Slices:        projectSlices{client: slices, workload: cfg.Pools.Workload},
+		Capacity:      catalog,
+		Cgroups:       cgroupBridge{client: docker},
+		Scheduler:     catalog,
+		NetworkAdmit:  catalog.NetworkReady,
+		NetworkPolicy: catalog.NetworkPolicyReady,
+		NetworkOf:     catalog.NetworkName,
+		Endpoints:     bridges,
+	}
+	nets := &networkService{
+		DB: db, Bridges: bridges, Pool: pool, Prefix: cfg.Network.Prefix, BridgePrefix: cfg.Network.BridgePrefix,
+		Extra: []network.Interval{controlNet},
+		Hooks: cfg.Network.Hooks, Resolver: cfg.Network.Resolver, Timeout: cfg.Network.RemoveTimeout,
+		BootInet: cfg.Network.BootInetTable, BootBridge: cfg.Network.BootBridgeTable,
+		QuarantineInet: cfg.Network.QuarantineInet, QuarantineBridge: cfg.Network.QuarantineBridge,
+		Apply:      applyFirewall(cfg.Network.Helper, cfg.Network.Dir, cfg.Network.Hooks.InetTable, cfg.Network.Hooks.BridgeTable),
+		RetireBoot: retireBoot(cfg.Network.Helper, cfg.Network.BootInetTable, cfg.Network.BootBridgeTable),
+		Now:        time.Now, NewID: catalog.NewID,
 	}
 	if err := loop.ReconcileAllocations(context.Background()); err != nil {
 		_ = lis.Close()
@@ -324,7 +412,8 @@ func run(cfg daemonConfig) error {
 	defer cancel()
 	go reconcile(ctx, loop)
 	go watchPressure(ctx, catalog, cfg.Host)
-	srv := api.NewGRPCServer(api.BuildInfo{Version: buildinfo.Version, Commit: buildinfo.Commit}, catalog, loop, files)
+	go watchNetworks(ctx, nets, docker, cfg.Network)
+	srv := api.NewGRPCServer(api.BuildInfo{Version: buildinfo.Version, Commit: buildinfo.Commit}, catalog, loop, files, nets)
 	log.Printf("listening on %s and %s", socketPath, cfg.Policy.ControlEndpoint)
 	errCh := make(chan error, 2)
 	go func() {

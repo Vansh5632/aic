@@ -51,6 +51,14 @@ type OperationRequest struct {
 	OwnerGid            int64                  `protobuf:"varint,23,opt,name=owner_gid,json=ownerGid,proto3" json:"owner_gid,omitempty"`
 	StorageBytes        int64                  `protobuf:"varint,24,opt,name=storage_bytes,json=storageBytes,proto3" json:"storage_bytes,omitempty"`
 	StorageInodes       int64                  `protobuf:"varint,25,opt,name=storage_inodes,json=storageInodes,proto3" json:"storage_inodes,omitempty"`
+	NetworkProfile      string                 `protobuf:"bytes,26,opt,name=network_profile,json=networkProfile,proto3" json:"network_profile,omitempty"`
+	Subnet              string                 `protobuf:"bytes,27,opt,name=subnet,proto3" json:"subnet,omitempty"`
+	NetworkName         string                 `protobuf:"bytes,28,opt,name=network_name,json=networkName,proto3" json:"network_name,omitempty"`
+	ServicePort         int64                  `protobuf:"varint,29,opt,name=service_port,json=servicePort,proto3" json:"service_port,omitempty"`
+	ServiceProtocol     string                 `protobuf:"bytes,30,opt,name=service_protocol,json=serviceProtocol,proto3" json:"service_protocol,omitempty"`
+	ServicePath         string                 `protobuf:"bytes,31,opt,name=service_path,json=servicePath,proto3" json:"service_path,omitempty"`
+	Alias               string                 `protobuf:"bytes,32,opt,name=alias,proto3" json:"alias,omitempty"`
+	BridgeDevice        string                 `protobuf:"bytes,33,opt,name=bridge_device,json=bridgeDevice,proto3" json:"bridge_device,omitempty"`
 	unknownFields       protoimpl.UnknownFields
 	sizeCache           protoimpl.SizeCache
 }
@@ -258,6 +266,62 @@ func (x *OperationRequest) GetStorageInodes() int64 {
 		return x.StorageInodes
 	}
 	return 0
+}
+
+func (x *OperationRequest) GetNetworkProfile() string {
+	if x != nil {
+		return x.NetworkProfile
+	}
+	return ""
+}
+
+func (x *OperationRequest) GetSubnet() string {
+	if x != nil {
+		return x.Subnet
+	}
+	return ""
+}
+
+func (x *OperationRequest) GetNetworkName() string {
+	if x != nil {
+		return x.NetworkName
+	}
+	return ""
+}
+
+func (x *OperationRequest) GetServicePort() int64 {
+	if x != nil {
+		return x.ServicePort
+	}
+	return 0
+}
+
+func (x *OperationRequest) GetServiceProtocol() string {
+	if x != nil {
+		return x.ServiceProtocol
+	}
+	return ""
+}
+
+func (x *OperationRequest) GetServicePath() string {
+	if x != nil {
+		return x.ServicePath
+	}
+	return ""
+}
+
+func (x *OperationRequest) GetAlias() string {
+	if x != nil {
+		return x.Alias
+	}
+	return ""
+}
+
+func (x *OperationRequest) GetBridgeDevice() string {
+	if x != nil {
+		return x.BridgeDevice
+	}
+	return ""
 }
 
 type EnvVar struct {
@@ -3264,7 +3328,7 @@ var File_api_v1_metadata_proto protoreflect.FileDescriptor
 
 const file_api_v1_metadata_proto_rawDesc = "" +
 	"\n" +
-	"\x15api/v1/metadata.proto\x12\x06api.v1\"\xea\x06\n" +
+	"\x15api/v1/metadata.proto\x12\x06api.v1\"\xfa\b\n" +
 	"\x10OperationRequest\x12%\n" +
 	"\x0eoperation_type\x18\x01 \x01(\tR\roperationType\x12\x1b\n" +
 	"\ttarget_id\x18\x02 \x01(\tR\btargetId\x12\x12\n" +
@@ -3297,7 +3361,15 @@ const file_api_v1_metadata_proto_rawDesc = "" +
 	"\towner_uid\x18\x16 \x01(\x03R\bownerUid\x12\x1b\n" +
 	"\towner_gid\x18\x17 \x01(\x03R\bownerGid\x12#\n" +
 	"\rstorage_bytes\x18\x18 \x01(\x03R\fstorageBytes\x12%\n" +
-	"\x0estorage_inodes\x18\x19 \x01(\x03R\rstorageInodes\"0\n" +
+	"\x0estorage_inodes\x18\x19 \x01(\x03R\rstorageInodes\x12'\n" +
+	"\x0fnetwork_profile\x18\x1a \x01(\tR\x0enetworkProfile\x12\x16\n" +
+	"\x06subnet\x18\x1b \x01(\tR\x06subnet\x12!\n" +
+	"\fnetwork_name\x18\x1c \x01(\tR\vnetworkName\x12!\n" +
+	"\fservice_port\x18\x1d \x01(\x03R\vservicePort\x12)\n" +
+	"\x10service_protocol\x18\x1e \x01(\tR\x0fserviceProtocol\x12!\n" +
+	"\fservice_path\x18\x1f \x01(\tR\vservicePath\x12\x14\n" +
+	"\x05alias\x18  \x01(\tR\x05alias\x12#\n" +
+	"\rbridge_device\x18! \x01(\tR\fbridgeDevice\"0\n" +
 	"\x06EnvVar\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value\"o\n" +

@@ -60,6 +60,8 @@ type RuntimeSpec struct {
 	Pids          int64
 	CgroupParent  string
 	Mounts        []MountSpec
+	// Network is the Docker network name. Empty and "none" stay disconnected.
+	Network string
 }
 
 // Found is one container matched by identity labels.
@@ -105,6 +107,17 @@ func runtimeHostConfig(spec RuntimeSpec) *container.HostConfig {
 	}
 }
 
+func workloadNetwork(name string) (container.NetworkMode, error) {
+	switch name {
+	case "", "none":
+		return "none", nil
+	case "host", "bridge", ControlNetworkName:
+		return "", fmt.Errorf("unsupported network mode %q", name)
+	default:
+		return container.NetworkMode(name), nil
+	}
+}
+
 // Create creates one runtime container and does not start it.
 func (c *Client) Create(ctx context.Context, spec RuntimeSpec) (string, error) {
 	if spec.CPUMillis <= 0 || spec.MemoryBytes <= 0 || spec.Pids <= 0 {
@@ -113,6 +126,12 @@ func (c *Client) Create(ctx context.Context, spec RuntimeSpec) (string, error) {
 	if err := requireCgroupParent(spec.CgroupParent); err != nil {
 		return "", err
 	}
+	mode, err := workloadNetwork(spec.Network)
+	if err != nil {
+		return "", err
+	}
+	host := runtimeHostConfig(spec)
+	host.NetworkMode = mode
 	created, err := c.cli.ContainerCreate(ctx, client.ContainerCreateOptions{
 		Name: spec.Name,
 		Config: &container.Config{
@@ -126,7 +145,7 @@ func (c *Client) Create(ctx context.Context, spec RuntimeSpec) (string, error) {
 			AttachStderr: true,
 			Labels:       runtimeLabels(spec),
 		},
-		HostConfig: runtimeHostConfig(spec),
+		HostConfig: host,
 	})
 	if err != nil {
 		return "", err

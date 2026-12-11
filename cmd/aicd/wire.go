@@ -1,9 +1,16 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
+	"sync"
+	"time"
 
 	launcherv1 "github.com/vansh5632/aic/gen/go/launcher/v1"
 	"github.com/vansh5632/aic/internal/admission"
@@ -14,6 +21,81 @@ import (
 )
 
 type dockerRuntime struct{ client *broker.Client }
+
+var firewallMu sync.Mutex
+
+// applyFirewall is the only caller of aic-fw apply. It writes the policy,
+// requires root ownership, and returns the helper's observed nft JSON.
+// The helper feeds the read bytes to nft on stdin; it does not re-read the file.
+func applyFirewall(helper, dir, inetTable, bridgeTable string) func(string) ([]byte, error) {
+	return func(body string) ([]byte, error) {
+		firewallMu.Lock()
+		defer firewallMu.Unlock()
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return nil, err
+		}
+		path := filepath.Join(dir, "policy.nft")
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			return nil, err
+		}
+		if err := os.Chown(path, 0, 0); err != nil {
+			return nil, err
+		}
+		cmd := exec.Command(helper, "apply", "--policy", path, "--inet-table", inetTable, "--bridge-table", bridgeTable)
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout = &stdout
+		cmd.Stderr = &stderr
+		if err := cmd.Run(); err != nil {
+			return nil, fmt.Errorf("%w: %s", err, stderr.String())
+		}
+		return stdout.Bytes(), nil
+	}
+}
+
+func retireBoot(helper, inetTable, bridgeTable string) func() error {
+	return func() error {
+		firewallMu.Lock()
+		defer firewallMu.Unlock()
+		cmd := exec.Command(helper, "retire-boot", "--inet-table", inetTable, "--bridge-table", bridgeTable)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("%w: %s", err, out)
+		}
+		return nil
+	}
+}
+
+type bridgeAdapter struct {
+	client  *broker.Client
+	timeout time.Duration
+}
+
+func (a bridgeAdapter) CreateBridge(ctx context.Context, spec journal.BridgeSpec) (string, error) {
+	return a.client.CreateNetwork(ctx, broker.NetworkSpec{
+		Name: spec.Name, ProjectID: spec.ProjectID, ResourceID: spec.ResourceID, Generation: spec.Generation,
+		OperationID: spec.OperationID, Subnet: spec.Subnet, Bridge: spec.Bridge, Internal: spec.Internal, Timeout: a.timeout,
+	})
+}
+
+func (a bridgeAdapter) InspectBridge(ctx context.Context, spec journal.BridgeSpec) (journal.BridgeView, error) {
+	view, err := a.client.InspectNetwork(ctx, spec.Name)
+	if err != nil {
+		return journal.BridgeView{}, err
+	}
+	return journal.BridgeView{
+		ID: view.ID, Subnet: view.Subnet, ProjectID: view.ProjectID, ResourceID: view.ResourceID,
+		Generation: view.Generation, Present: view.Present,
+	}, nil
+}
+
+func (a bridgeAdapter) RemoveBridge(ctx context.Context, name string, timeout time.Duration) error {
+	return a.client.RemoveNetwork(ctx, name, timeout)
+}
+
+func (a bridgeAdapter) InspectEndpoint(ctx context.Context, networkName, containerID string) (journal.Endpoint, error) {
+	view, err := a.client.InspectEndpoint(ctx, networkName, containerID)
+	return journal.Endpoint{IP: view.IP, MAC: view.MAC, Veth: view.Veth, IfIndex: view.IfIndex}, err
+}
 
 func (d dockerRuntime) ImageID(ctx context.Context, ref string) (string, error) {
 	return d.client.ImageID(ctx, ref)
@@ -29,7 +111,7 @@ func (d dockerRuntime) Create(ctx context.Context, spec journal.RuntimeSpec) (st
 		EnvironmentID: spec.EnvironmentID, ProjectID: spec.ProjectID,
 		Generation: spec.Generation, RuntimeID: spec.RuntimeID,
 		CPUMillis: spec.CPUMillis, MemoryBytes: spec.MemoryBytes, Pids: spec.Pids,
-		CgroupParent: spec.CgroupParent, Mounts: mounts,
+		CgroupParent: spec.CgroupParent, Mounts: mounts, Network: spec.Network,
 	})
 }
 

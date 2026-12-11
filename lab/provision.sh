@@ -17,7 +17,7 @@ fi
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
-apt-get install -y ca-certificates curl xfsprogs nftables iptables
+apt-get install -y ca-certificates curl xfsprogs nftables iptables conntrack
 
 install -m 0755 -d /etc/apt/keyrings
 if [[ ! -f /etc/apt/keyrings/docker.asc ]]; then
@@ -108,9 +108,47 @@ else
   mount /var/lib/aic
 fi
 
+install -d -m 0755 /etc/systemd/system /usr/lib/aic /var/lib/aic/fw /etc/systemd/system/docker.service.d
+# shellcheck disable=SC1091
+source /vagrant/lab/m7-network.env
+for var in FW_BRIDGE_PREFIX FW_BOOT_INET_TABLE FW_BOOT_BRIDGE_TABLE FW_BOOT_PRIORITY FW_QUARANTINE_INET_TABLE FW_QUARANTINE_BRIDGE_TABLE FW_QUARANTINE_PRIORITY; do
+  if [[ -z "${!var}" ]]; then
+    echo "lab fixture is missing $var" >&2
+    exit 1
+  fi
+done
+if [[ ! -f /vagrant/lab/boot.nft ]]; then
+  echo "lab/boot.nft is missing; render it with aic-fw boot from the fixture values" >&2
+  exit 1
+fi
+install -m 0600 -o root -g root /vagrant/lab/boot.nft /var/lib/aic/fw/boot.nft
+# Missing or invalid boot policy fails the unit. There is no ExecStop, so
+# stopping the unit does not flush host rules. Docker re-checks the guard
+# on its next start; this script does not restart Docker.
+cat >/etc/systemd/system/aic-fw.service <<EOF
+[Unit]
+Description=AIC firewall boot guard
+DefaultDependencies=no
+Before=docker.service
+After=local-fs.target
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c '/usr/sbin/nft -f /var/lib/aic/fw/boot.nft && nft list table inet ${FW_BOOT_INET_TABLE} | grep -q boot_fwd'
+[Install]
+WantedBy=multi-user.target
+EOF
+cat >/etc/systemd/system/docker.service.d/10-aic-fw.conf <<EOF
+[Unit]
+Requires=aic-fw.service
+After=aic-fw.service
+[Service]
+ExecStartPre=/bin/sh -c '/usr/sbin/nft -f /var/lib/aic/fw/boot.nft && nft list table inet ${FW_BOOT_INET_TABLE} | grep -q boot_fwd'
+EOF
 install -d -m 0755 /etc/systemd/system/aicd.service.d
 install -m 0644 /vagrant/lab/systemd/aicd.service.d/10-platform-slice.conf \
   /etc/systemd/system/aicd.service.d/10-platform-slice.conf
-systemctl daemon-reload || true
+systemctl daemon-reload
+systemctl enable aic-fw.service
 
 echo "lab provision complete"

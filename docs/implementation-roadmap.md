@@ -328,18 +328,20 @@ M6 is in V1. The contract is ADR-0014. M7 through M9 are not started until the M
 
 ### M7 — Networks, discovery, and firewall
 
-**Build:**
-- `NetworkResource`, `NetworkBinding`, `NetworkInstance`, and `NetworkAttachment` records. Subnet allocation from configured IPv4 pools with overlap checks.
-- Docker user-defined bridges, membership at create, aliases through Docker embedded DNS.
-- `aic-fw` with a bootstrap deny guard, a deterministic policy compiler, and `INTERNAL` and `INTERNET_ENABLED` profiles.
-- Service definitions, TCP reachability probes, and readiness checks.
+M7 is not implemented. The approved direction is ADR-0008 section 17. The pre-implementation lab record is `docs/qualification/m7-gate-a-2026-12-10.md`. That record does not accept the gates below, and it does not authorize production network code or M8. The contracts that are still open are listed in `docs/m7-implementation-contract.md`.
+
+**Build, after those gaps are accepted as resolved:**
+- `NetworkResource`, `NetworkBinding`, `NetworkInstance`, and `NetworkAttachment` records. Subnet allocation from configured IPv4 pools with overlap checks. The prefix is operator configuration per pool. A `/26` is a lab illustration, not a compiled size.
+- Docker user-defined bridges, membership at create, aliases through Docker embedded DNS. `INTERNAL` uses Docker's internal flag. An nft forward drop alone did not stop embedded-DNS leakage on the pinned guest.
+- `aic-fw` with a bootstrap deny guard, a deterministic policy compiler, and `INTERNAL` and `INTERNET_ENABLED` profiles. Table names and hook priority stay unqualified.
+- Service definitions, TCP reachability probes, and readiness checks. Probe timing is operator configuration.
 
 **Check yourself:**
 - An `INTERNAL` environment reaches a peer by alias and cannot reach `example.com`.
 - A workload cannot reach host services, the bridge gateway, the control network, or another project's network.
-- An `INTERNET_ENABLED` environment reaches TCP 443 and cannot reach TCP 25.
+- An `INTERNET_ENABLED` environment reaches TCP 443 and cannot reach TCP 22 or TCP 25.
 - `nft list ruleset` shows the platform tables. The policy file matches what is applied.
-- An external DNS query from an `INTERNAL` network does not leave the host.
+- An external DNS query from an `INTERNAL` network does not leave the host, including a query that dockerd or the host resolver forwards.
 
 **Requirements covered:** FR-67 through FR-80, FR-87 through FR-92, gates VG-01 through VG-04 and VG-06.
 
@@ -375,12 +377,13 @@ M6 is in V1. The contract is ADR-0014. M7 through M9 are not started until the M
 | --- | --- | --- |
 | Certificate renewal within a generation, and authority rotation | After the M4 issuance recorded in ADR-0012 | ADR-0004, ADR-0012 |
 | Terminal session model and reconnect | After M4 | `ARCHITECTURE.MD` |
-| Firewall backend qualification | M7 | FR-89 |
-| Subnet prefix, port pool, and exposure drain deadline | M7 to M8 | FR-72, FR-85, FR-91 |
+| Firewall backend qualification, including hook priority, IPv6 deny, and fail-closed boot order | M7 | FR-89. Gate A did not accept the candidate. |
+| DNS path for `INTERNAL`, live profile restriction, ICMP types, conntrack identity, and probe timing | M7 | FR-90, FR-91, ADR-0008 section 17. These stay unqualified. |
+| Subnet prefix, port pool, and exposure drain deadline | M7 to M8 | FR-72, FR-85, FR-91. The prefix is per-pool operator configuration. `/26` is a lab illustration. |
 | M6 numeric configuration (pool sizes, `memory.low`, `cpu.weight`, PSI thresholds) | Compiling a default | FR-101, FR-105. The policy is decided. The numbers stay daemon configuration. `internal/systemd` and `github.com/coreos/go-systemd/v22/dbus` are the resolved D-Bus placement. |
 | Heartbeat timing and reconnect backoff | Launcher channel work beyond the M3 log read | ADR-0010 |
 | Log retention, and retrieval from a stopped container | Any work that keeps logs after the launcher exits | ADR-0010 |
 
 ## Scope note
 
-The requirements contain 111 functional requirements. M3 is the first slice that is usable day to day. M6 is in V1. M7 through M9 wait until the M6 validation file records a pass. M6 is not complete when ADR-0014 is accepted.
+The requirements contain 111 functional requirements. M3 is the first slice that is usable day to day. M6 is in V1 and its gates are recorded in `docs/qualification/m6-2026-12-10.md`. M7 may be planned. Its production code does not start until the Gate A gaps are accepted as resolved or explicitly narrowed. M8 and M9 stay unstarted. M6 is not complete when ADR-0014 is accepted, and M7 is not complete when ADR-0008 section 17 is written.

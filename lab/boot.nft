@@ -1,0 +1,18 @@
+table inet aic_boot {
+  chain boot_fwd {
+    type filter hook forward priority filter - 20; policy accept;
+    iifname "aicbr*" counter drop comment "boot_fwd"
+    oifname "aicbr*" counter drop comment "boot_fwd_out"
+  }
+  chain boot_in {
+    type filter hook input priority filter - 20; policy accept;
+    iifname "aicbr*" counter drop comment "boot_in"
+  }
+}
+table bridge aic_boot_br {
+  chain boot_pre {
+    type filter hook prerouting priority filter - 20; policy accept;
+    iifname "aicbr*" ether type ip6 counter drop comment "boot_v6"
+    iifname "aicbr*" counter drop comment "boot_l2"
+  }
+}

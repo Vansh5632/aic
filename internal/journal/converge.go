@@ -44,6 +44,7 @@ type RuntimeSpec struct {
 	Pids          int64
 	CgroupParent  string
 	Mounts        []MountSpec
+	Network       string
 }
 
 // Slices names the cgroup parent for a workload or a sidecar.
@@ -190,20 +191,24 @@ type Policy struct {
 
 // Loop reconciles desired environment state with Docker and the launcher.
 type Loop struct {
-	DB        *store.DB
-	Runtime   Runtime
-	Sidecars  SidecarRuntime
-	Issuer    CertIssuer
-	Dial      Dial
-	Now       func() time.Time
-	NewID     func() string
-	Policy    Policy
-	Mounts    Mounts
-	Slices    Slices
-	Capacity  Capacity
-	Cgroups   Cgroups
-	Scheduler Scheduler
-	wait      map[string]time.Time
+	DB            *store.DB
+	Runtime       Runtime
+	Sidecars      SidecarRuntime
+	Issuer        CertIssuer
+	Dial          Dial
+	Now           func() time.Time
+	NewID         func() string
+	Policy        Policy
+	Mounts        Mounts
+	Slices        Slices
+	Capacity      Capacity
+	Cgroups       Cgroups
+	Scheduler     Scheduler
+	NetworkAdmit  func(ctx context.Context, environmentID string, generation int64) (bool, error)
+	NetworkPolicy func(ctx context.Context, environmentID string, generation int64) (bool, error)
+	NetworkOf     func(ctx context.Context, environmentID string, generation int64) (string, error)
+	Endpoints     EndpointInspector
+	wait          map[string]time.Time
 }
 
 // Pass runs one reconciliation of every environment.
@@ -375,7 +380,11 @@ func (l *Loop) create(ctx context.Context, env sqlcgen.Environment, runtime sqlc
 		if err := l.verifyCgroup(ctx, env, runtime); err != nil && !errors.Is(err, ErrCgroupAbsent) {
 			return err
 		}
-		return l.confirmCreated(ctx, env.ID)
+		id := ""
+		if runtime.ContainerID != nil {
+			id = *runtime.ContainerID
+		}
+		return l.finishCreate(ctx, env, runtime, id)
 	}
 	if env.DesiredImage == nil || env.DesiredCpuMillis == nil || env.DesiredMemoryBytes == nil || env.DesiredPids == nil {
 		return nil
@@ -433,11 +442,27 @@ func (l *Loop) create(ctx context.Context, env sqlcgen.Environment, runtime sqlc
 		if err != nil {
 			return err
 		}
+		var networkName string
+		if l.NetworkOf != nil {
+			networkName, err = l.NetworkOf(ctx, env.ID, runtime.Generation)
+			if err != nil {
+				return err
+			}
+		}
+		if networkName != "" && l.NetworkPolicy != nil {
+			ok, err := l.NetworkPolicy(ctx, env.ID, runtime.Generation)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				return nil
+			}
+		}
 		containerID, err := l.Runtime.Create(ctx, RuntimeSpec{
 			Name: "aic-" + runtime.ID, Image: *env.DesiredImage, LauncherPath: l.Policy.LauncherPath,
 			EnvironmentID: env.ID, ProjectID: env.ProjectID, Generation: runtime.Generation, RuntimeID: runtime.ID,
 			CPUMillis: *env.DesiredCpuMillis, MemoryBytes: *env.DesiredMemoryBytes, Pids: *env.DesiredPids,
-			CgroupParent: parent, Mounts: mounts,
+			CgroupParent: parent, Mounts: mounts, Network: networkName,
 		})
 		if err != nil {
 			return err
@@ -466,7 +491,11 @@ func (l *Loop) create(ctx context.Context, env sqlcgen.Environment, runtime sqlc
 	if err := l.ensureSidecar(ctx, env, &runtime); err != nil {
 		return err
 	}
-	return l.confirmCreated(ctx, env.ID)
+	containerID := ""
+	if runtime.ContainerID != nil {
+		containerID = *runtime.ContainerID
+	}
+	return l.finishCreate(ctx, env, runtime, containerID)
 }
 
 func (l *Loop) reserveSuccessor(ctx context.Context, env sqlcgen.Environment, runtime sqlcgen.RuntimeInstance) error {
@@ -683,6 +712,9 @@ func (l *Loop) start(ctx context.Context, env sqlcgen.Environment, runtime sqlcg
 			return err
 		}
 	}
+	if err := l.recordConnectedEndpoint(ctx, env, runtime); err != nil {
+		return err
+	}
 	if err := l.startSidecar(ctx, runtime); err != nil {
 		return err
 	}
@@ -804,6 +836,15 @@ func (l *Loop) launch(ctx context.Context, env sqlcgen.Environment, runtime sqlc
 			}
 			if ok {
 				uid, gid = projectUID, projectGID
+			}
+		}
+		if l.NetworkAdmit != nil {
+			ok, err := l.NetworkAdmit(ctx, env.ID, runtime.Generation)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				return nil
 			}
 		}
 		view, err = launcher.Launch(ctx, l.NewID(), Command{
