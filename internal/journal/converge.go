@@ -808,6 +808,17 @@ func (l *Loop) launch(ctx context.Context, env sqlcgen.Environment, runtime sqlc
 	if runtime.LauncherInstanceID != nil && *runtime.LauncherInstanceID != "" && launcher.InstanceID() != *runtime.LauncherInstanceID {
 		return nil
 	}
+	// Admission stays pending until the network is ready. Marking STARTING
+	// first would hold the environment's one job slot without a launch.
+	if l.NetworkAdmit != nil {
+		ok, err := l.NetworkAdmit(ctx, env.ID, runtime.Generation)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
+		}
+	}
 	attempt, err := l.ensureAttempt(ctx, job, runtime.Generation)
 	if errors.Is(err, ErrAttemptMissing) && job.Status == string(lifecycle.JobStarting) {
 		return l.applyJob(ctx, job, lifecycle.JobLaunchFailed, nil)
@@ -836,15 +847,6 @@ func (l *Loop) launch(ctx context.Context, env sqlcgen.Environment, runtime sqlc
 			}
 			if ok {
 				uid, gid = projectUID, projectGID
-			}
-		}
-		if l.NetworkAdmit != nil {
-			ok, err := l.NetworkAdmit(ctx, env.ID, runtime.Generation)
-			if err != nil {
-				return err
-			}
-			if !ok {
-				return nil
 			}
 		}
 		view, err = launcher.Launch(ctx, l.NewID(), Command{

@@ -9,7 +9,7 @@ The repository has an M0 skeleton that builds: `aicd` and `aic` exchange a versi
 ## Which document wins
 
 - **Behavior.** `REQUIREMENTS.MD`. A **V1 invariant** means the platform must enforce it. **V1 direction** means the mechanism is selected and still unproven. **Deferred** means out of scope. A requirement that names a pending mechanism is not a test that has already passed.
-- **Decision and status.** The ADR named by `ARCHITECTURE.MD`. The status line on that ADR is the status. ADR-0008 is proposed for acceptance. The M7 guest checks are recorded in `docs/qualification/m7-2026-12-12.md`. VG-05 was not run. The VG-06 drift window is not accepted.
+- **Decision and status.** The ADR named by `ARCHITECTURE.MD`. The status line on that ADR is the status. ADR-0008 is proposed for acceptance. The M7 guest checks are recorded in `docs/qualification/m7-2026-12-12.md`. VG-05 was not run. The VG-06 drift limits are recorded in ADR-0008 section 18.6, and the measurement has not been run.
 - **Picture and open list.** `ARCHITECTURE.MD`, section "Accepted direction and open decisions".
 - **Build order, languages, and directories.** `docs/implementation-roadmap.md`, as a working plan.
 - **Purpose and non-goals.** `PROJECT_VISION.MD`.
@@ -100,8 +100,8 @@ Reject a change that breaks any of these. The requirement text in `REQUIREMENTS.
 
 - **FR-32.** V1 is owner-operated isolation. It is not a sandbox for deliberately hostile code, and it is not multi-tenant or kernel-level isolation.
 - **FR-18, FR-31.** Live process memory and undeclared container writable-layer data are outside the durability guarantee.
-- A verification gate in ADR-0006, ADR-0007, or ADR-0008 is unrun until a file under `docs/qualification/` records that run. ADR-0006 gates 1 through 9 are recorded in `docs/qualification/m1-2026-11-27.md`. The M6 cgroup and admission gates are recorded in `docs/qualification/m6-2026-12-10.md`. The M7 guest checks are recorded in `docs/qualification/m7-2026-12-12.md`. VG-05 was not run. The VG-06 drift window is not accepted. `userns-remap`, backup, and restore stay unrun. The two gate 5 windows that need the execution journal were not run.
-- Subnet prefix length, the port pool, and the exposure drain deadline stay experimental hypotheses. M6 pool sizes, `memory.low`, `cpu.weight`, and PSI thresholds are required daemon configuration and are not compiled defaults. The first CPU overcommit experiment is 1.0. Scheduler bypass and aging are deferred.
+- A verification gate in ADR-0006, ADR-0007, or ADR-0008 is unrun until a file under `docs/qualification/` records that run. ADR-0006 gates 1 through 9 are recorded in `docs/qualification/m1-2026-11-27.md`. The M6 cgroup and admission gates are recorded in `docs/qualification/m6-2026-12-10.md`. The M7 guest checks are recorded in `docs/qualification/m7-2026-12-12.md`. VG-05 was not run. The VG-06 drift limits are recorded in ADR-0008 section 18.6, and the measurement has not been run. `userns-remap`, backup, and restore stay unrun. The two gate 5 windows that need the execution journal were not run.
+- Subnet prefix length stays per-pool operator configuration. The port pool and the exposure drain deadline are required daemon configuration. The lab fixture is ports 20000 through 29999 and a drain deadline of 10 seconds. Those values are not compiled defaults. M6 pool sizes, `memory.low`, `cpu.weight`, and PSI thresholds are required daemon configuration and are not compiled defaults. The first CPU overcommit experiment is 1.0. Scheduler bypass and aging are deferred.
 - The three ADR-0002 termination durations are daemon configuration. The lab values of 10 seconds, 15 seconds, and 5 seconds are experimental and are not compiled in as platform defaults. A deadline or a delivered signal is not proof of termination.
 
 ## Open decisions that stop implementation
@@ -111,8 +111,8 @@ The full list is "Open, and not part of a closed decision" in `ARCHITECTURE.MD` 
 | Item | Blocks |
 | --- | --- |
 | Certificate issuance and rotation, and sidecar responsibilities relative to the launcher | M4 |
-| Host reboot ordering, unplanned interface reuse, and a cgroupv2 nft match | A claim that those passed. The M7 record used iptables-nft plus platform nftables. |
-| Subnet prefix, port pool, and exposure drain deadline | Compiling a prefix, and M8 |
+| Host reboot ordering, unplanned interface reuse, and the measured cgroupv2 level 2 match | A claim that those passed. Level 2 is the lab fixture, not a compiled default. |
+| Compiling a subnet prefix, a port pool, or a drain deadline | The lab fixture may supply them. The binary may not. M8 has not been started. |
 | Compiling an M6 pool size, `memory.low`, `cpu.weight`, or PSI threshold | Any M6 change that needs a number the operator did not set |
 | Heartbeat timing and reconnect backoff | Launcher channel work beyond the M3 log read |
 | Log retention, and retrieval from a stopped container | Any work that keeps logs after the launcher exits |

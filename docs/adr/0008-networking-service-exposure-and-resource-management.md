@@ -1,6 +1,6 @@
 # ADR-0008 — Networking, Service Exposure, and Resource Management
 
-- **Status:** Proposed for acceptance as V1 architectural direction for networking, exposure, and firewall. Resource hierarchy, capacity accounting, scheduling, and pressure admission are superseded where ADR-0014 says so. Section 17 records the 2026-12-10 M7 direction. Section 18 records the 2026-12-11 decisions and supersedes the sentences it names. The clean lab run is `docs/qualification/m7-2026-12-12.md` at commit `90c6116203a2a5d6079a4f72145375a8f2d53a95`. That run accepts the guest checks it lists. It does not accept VG-05, the VG-06 drift window, host reboot, or unplanned interface reuse. Gate A, Gate A2, and `docs/qualification/m7-2026-12-11.md` do not accept the gates. VG-07 through VG-14 stay the M6 record. M8 is not started.
+- **Status:** Proposed for acceptance as V1 architectural direction for networking, exposure, and firewall. Resource hierarchy, capacity accounting, scheduling, and pressure admission are superseded where ADR-0014 says so. Section 17 records the 2026-12-10 M7 direction. Section 18 records the 2026-12-11 decisions and supersedes the sentences it names. The clean lab run is `docs/qualification/m7-2026-12-12.md` at commit `90c6116203a2a5d6079a4f72145375a8f2d53a95`. That run accepts the guest checks it lists. It does not accept VG-05, the VG-06 drift measurement, host reboot, or unplanned interface reuse. Section 18.6 records the drift limits, the lab port pool, the lab drain deadline, and probe level 2. Those measurements have not been run. Gate A, Gate A2, and `docs/qualification/m7-2026-12-11.md` do not accept the gates. VG-07 through VG-14 stay the M6 record. M8 is not started.
 - **Date:** 2026-11-26
 - **Scope:** Single-host Linux/Docker; Phase 1.5.1–1.5.7.
 - **Related:** [ADR-0001](0001-environments-and-jobs.md), [ADR-0002](0002-graceful-environment-shutdown.md), [ADR-0003](0003-job-execution-and-process-supervision.md), [ADR-0004](0004-supervisor-communication.md), [ADR-0005](0005-protected-sidecar-supervision.md), [ADR-0006](0006-secure-job-launching-and-process-control.md), [ADR-0007](0007-storage-persistence-and-consistency.md).
@@ -141,7 +141,7 @@ Choose a dynamic host-side TCP gateway instead of Docker port publishing as the 
 | `ExposureRoute` | Current verified service endpoint, service/exposure/binding/network/runtime generations, route generation, destination and gateway session epoch. |
 | `GatewayDestinationGrant` | Broker-authorized kernel-side destination permission for current endpoint, port, interface and route; never user-selected raw destination. |
 
-V1 mode: `TCP_FORWARD`, `LOCAL_ONLY` on IPv4 `127.0.0.1`; remote owner access through existing SSH local forwarding to that listener. An illustrative configurable port pool is 20000–29999; allow explicit approved ports. Public bind, IPv6 listeners, native tunnels and authenticated HTTP previews are deferred. Loopback is not authentication: local accounts and malicious browser content may access it; application authentication remains necessary where applicable. SSH access and destination permissions must be administered separately; do not treat arbitrary SSH users as project-authorized automatically.
+V1 mode: `TCP_FORWARD`, `LOCAL_ONLY` on IPv4 `127.0.0.1`; remote owner access through existing SSH local forwarding to that listener. The port pool is required daemon configuration. A missing pool refuses exposure configuration. Explicit approved ports remain allowed. The lab fixture is 20000–29999. That range is not compiled in, and it is not a platform default. Public bind, IPv6 listeners, native tunnels and authenticated HTTP previews are deferred. Loopback is not authentication: local accounts and malicious browser content may access it; application authentication remains necessary where applicable. SSH access and destination permissions must be administered separately; do not treat arbitrary SSH users as project-authorized automatically.
 
 Reserve listener in a short DB transaction, bind and retain the actual socket (no check-then-close race), verify address, activate current route and record observed state. Do not use socket-sharing settings that permit another listener to steal traffic. Kernel bind is final authority; on initial automatic allocation a conflict may select another port, but a published port remains stable until explicit change/deletion. Gateway crash may allow a host process to claim the port; report `PORT_CONFLICT`, not silent reassignment. Coordinate with host ephemeral allocation if appropriate.
 
@@ -155,7 +155,7 @@ A generation check immediately before dialing does not eliminate address-reuse T
 
 1. Commit retirement intent; close new route installation and acquisition for the old runtime.
 2. Synchronize route acquisition/revocation; cancel or resolve in-flight dials and route-install operations.
-3. For planned retirement, drain existing sessions within an explicit deadline (10 seconds is illustrative); for emergency/security revocation, deny traffic and force close immediately.
+3. For planned retirement, drain existing sessions until the configured drain deadline. The deadline is required daemon configuration. The lab fixture is 10 seconds. It is not compiled in, and it is not a platform default. For emergency or security revocation, deny traffic and force-close immediately.
 4. Close all remaining forwarded sockets and verify no usable route references remain; remove destination grants and reconcile dependent policy/flow state.
 5. Only then retire the old endpoint and permit conflicting address reuse; integrate with ADR-0007 writer fencing. Create replacement and activate new verified route on the same reserved listener.
 
@@ -504,7 +504,7 @@ The following upstream documentation supports implementation review; pin exact v
 
 ## 16. Adoption and follow-up
 
-This ADR does not close implementation qualification. Architecture and requirements restate the contract that is still in force. ADR-0014 supersedes the resource-hierarchy conflict with ADR-0005 and ADR-0006, the §9.3 scheduler, the 1.5 overcommit hypothesis as the value under test, and the pressure name `CONSTRAINED`. Section 8 remains the background for the hierarchy ADR-0014 adopts. Per-job cgroups stay deferred, and the restricted launcher stays the launch path. ADR-0002's shutdown procedure stays in force. Its three termination durations are daemon configuration, and the lab values are not platform defaults. Section 10.3 adds exposure draining and storage, network, and resource fencing around that procedure. The illustrative exposure drain deadline is not an accepted timeout. Network, exposure, and firewall decisions in this ADR are not superseded.
+This ADR does not close implementation qualification. Architecture and requirements restate the contract that is still in force. ADR-0014 supersedes the resource-hierarchy conflict with ADR-0005 and ADR-0006, the §9.3 scheduler, the 1.5 overcommit hypothesis as the value under test, and the pressure name `CONSTRAINED`. Section 8 remains the background for the hierarchy ADR-0014 adopts. Per-job cgroups stay deferred, and the restricted launcher stays the launch path. ADR-0002's shutdown procedure stays in force. Its three termination durations are daemon configuration, and the lab values are not platform defaults. Section 10.3 adds exposure draining and storage, network, and resource fencing around that procedure. The drain deadline is required daemon configuration. The lab fixture is 10 seconds, and it is not a platform default. ADR-0002 records that drain in its shutdown order. Network, exposure, and firewall decisions in this ADR are not superseded.
 
 ADR-0007 remains the storage-ownership contract. Stop-time physical retirement is a proposed V1 refinement of runtime lifecycle, not a rewrite of logical environment semantics.
 
@@ -646,7 +646,7 @@ An accept for a workload or sidecar is emitted only for a current interface inde
 
 Same-bridge workload peers may use any TCP or UDP port, including 22, 25, and UDP 443. Those ports stay denied for external traffic. Protected destinations are matched before external accepts and before any established-state accept. `INTERNAL` uses Docker's create-time internal flag. Live `docker network update --internal` is not available, so a profile change is the generation replacement in section 18.2.
 
-The probe path may be allowed only for the operator cgroup path, and only toward a verified endpoint address and port. The worker does not dial on a substring of `/proc/self/cgroup`. No cgroupv2 match level is compiled in. The compiler emits a probe accept only when the operator supplies that level. The lab fixture does not supply one, so the probe accept is absent and the worker does not dial.
+The probe path may be allowed only for the operator cgroup path, and only toward a verified endpoint address and port. The worker does not dial on a substring of `/proc/self/cgroup`. No cgroupv2 match level is compiled in. The compiler emits a probe accept only when the operator supplies that level. The M7 close run supplied no level, so the probe accept was absent and the worker did not dial. The later lab experiment for the match uses `socket cgroupv2 level 2` with `/aic.slice/aic-probe.service`. That level is fixture configuration. It is not a compiled default, and the match has not been shown.
 
 ### 18.4 Requests, names, and probes
 
@@ -669,10 +669,35 @@ VG-01 through VG-06 keep the definitions in section 14. They are not renumbered.
 | VG-03 | Alias ownership, embedded DNS, readiness distinct from reachability, internal DNS boundary | PASS for the checks named there |
 | VG-04 | Bridge identity, ARP, unknown veth, interface reuse, IPv6 deny, capabilities, sidecar isolation | PASS for unknown veth, injected link-local IPv6, and the capability checks named there. Unplanned interface reuse was not run. |
 | VG-05 | Exposure routing. This is M8. It is not implemented here | NOT_RUN |
-| VG-06 | No unauthorized packet on supported bootstrap and policy transitions. Drift detection is a separate measurement | PASS for boot-guard install, boot-guard removal after verification, and daemon restart, as named there. Host reboot was not run. The drift window is not accepted. |
+| VG-06 | No unauthorized packet on supported bootstrap and policy transitions. Drift detection is a separate measurement | PASS for boot-guard install, boot-guard removal after verification, and daemon restart, as named there. Host reboot was not run. The drift limits are recorded in section 18.6. The measurement has not been run. |
 
-No numerical detection, containment, or recovery limit is recorded in this ADR. VG-06's drift window cannot be accepted until a limit and a measurement procedure are added here. A limit is not chosen from a lab observation after the fact.
+Section 18.6 records the detection, containment, and recovery limits. Those limits were chosen before the measurement. The measurement has not been run, so the drift window is not accepted.
 
-These also stay open: `DOCKER-USER` alone and Docker's native nftables backend, whether Docker's embedded resolver on `INTERNET_ENABLED` can be confined to the approved resolver, unplanned interface reuse on the pinned kernel, cgroupv2 match behavior of the pinned nftables, and boot ordering across a Docker socket activation. The recorded checks used iptables-nft plus platform nftables. An internal-network lookup did not leave the host. A failed check blocks the affected admission. It does not widen the policy.
+These also stay open: `DOCKER-USER` alone and Docker's native nftables backend, whether Docker's embedded resolver on `INTERNET_ENABLED` can be confined to the approved resolver, unplanned interface reuse on the pinned kernel, the cgroupv2 level 2 match on the pinned nftables, and boot ordering across a Docker socket activation. The recorded checks used iptables-nft plus platform nftables. An internal-network lookup did not leave the host. A failed check blocks the affected admission. It does not widen the policy.
 
-The clean run is the M7 record. This section does not close the drift window. M8 is not started.
+The clean run is the M7 record. Section 18.6 does not close the drift window. M8 is not started.
+
+### 18.6 Drift window, port pool, and the lab probe level (2026-12-12)
+
+This section records decisions. It does not record a passing measurement, and it does not start M8.
+
+The drift clock starts when the unauthorized change happens. Detection, containment, and recovery are three different deadlines.
+
+| Limit | Deadline | What must be true |
+| --- | --- | --- |
+| Detection | 10 seconds after the change | The platform has recorded that the inspected state disagrees with the desired state. |
+| Containment | 15 seconds after the change | A quarantine drop is present in the kernel, and the quarantine row is `ENFORCED`. This is 15 seconds from the change, not 15 seconds after detection. |
+| Recovery | 60 seconds after containment | The network is either restored under a verified policy, or it remains quarantined. Admission stays closed until the restoration is verified. |
+
+Both recovery outcomes pass. An unsettled state at the recovery deadline fails. Reopening admission before the restored policy is verified fails. A missing observation, or a drop that was requested and not seen in the kernel, does not satisfy containment.
+
+The two changes are separate experiments. A pass on one does not accept the other.
+
+- A platform firewall rule is deleted or replaced.
+- The bridge is replaced by a different Docker network.
+
+The lab reconcile period of 30 seconds does not meet the 10-second detection limit. An implementation that keeps that period cannot pass this measurement. The limits are not taken from a later observation.
+
+The exposure port pool and the planned-shutdown drain deadline are required daemon configuration. A missing value refuses that configuration. The lab fixture is ports 20000 through 29999 and a drain deadline of 10 seconds. Those values are not compiled in. Explicit approved ports remain allowed. ADR-0002 step 1 is the shutdown order that uses the drain deadline. VG-05 has not been run.
+
+The cgroupv2 probe experiment uses level 2 for `/aic.slice/aic-probe.service`. The compiler emits `socket cgroupv2 level 2` only when that level is supplied. The M7 runner does not supply it. The match is not accepted by this section.

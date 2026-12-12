@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed. The shutdown order below is unchanged. The configuration rule in Timeouts is the M3 record for the three termination durations. It does not accept those durations as platform defaults, and it does not mark the validation list as run.
+Proposed. The job-cancellation order below is unchanged. Exposure draining is now part of this procedure, between admission closure and job cancellation, as recorded on 2026-12-12. The configuration rule in Timeouts is the M3 record for the three termination durations. The drain deadline is a separate required daemon configuration. Neither the three lab durations nor the lab drain deadline of 10 seconds is a platform default. This record does not mark the validation list as run.
 
 ## Context
 
@@ -18,7 +18,8 @@ Environment shutdown will be coordinated through a durable lifecycle operation.
 
 ### Shutdown procedure
 
-1. Persist `desired_state = STOPPED` and atomically close admission for new jobs and sessions.
+1. Persist `desired_state = STOPPED` and atomically close admission for new jobs and sessions. Close service admission and new route installation for the old runtime.
+   For a planned shutdown, drain existing forwarded sessions until the configured drain deadline, then close any forwarded connection still open. For an emergency revocation, deny traffic and force-close immediately. If gateway revocation is uncertain, fence the gateway and verify that its connections are gone, including inherited descriptors, before the old endpoint may be reused. A conflicting generation stays unauthorized until that verification. The drain deadline is required daemon configuration. The lab fixture is 10 seconds. It is not compiled in, and a missing deadline does not fall back to that fixture.
 2. Cancel pending jobs that have not launched.
 3. Request graceful termination of the active managed job.
 4. Wait for the configured cancellation grace period.
@@ -71,6 +72,8 @@ The lab configuration supplies these experimental values:
 - Forced-termination verification: 5 seconds
 
 A lab run sets those values in the daemon configuration. They are not compiled into the platform, and they are not accepted platform defaults. If any of the three is absent, the daemon refuses to start. It does not fill in the lab values.
+
+The exposure drain deadline is not one of those three durations. It is required daemon configuration for a planned shutdown. The lab fixture is 10 seconds. It is not compiled in. A missing drain deadline does not fall back to 10 seconds. Authorizing a shutdown commits the drain deadline then in force with the termination intent. A restart resumes that stored deadline.
 
 Authorizing a termination commits the durations then in force, and the deadlines computed from them, in the same transaction as the termination intent. A restart of `aicd` resumes that stored policy and those stored deadlines. It does not replace them with the configuration loaded at startup. A later configuration change applies to terminations authorized after the change.
 
@@ -126,6 +129,6 @@ Before final acceptance, prototypes must demonstrate:
 
 ADR-0007 specifies the storage consequence of this shutdown procedure. Active bindings and their reservations remain while the environment is stopped. Verified detachment is required before a revoked binding can release its reservation. Shutdown does not delete a `StorageResource`. The procedure is unchanged. The three durations are the daemon configuration in Timeouts. ADR-0005 applies the runtime stop to both the workload container and the sidecar.
 
-ADR-0008 adds physical retirement around this procedure and does not replace it. Close service admission, revoke or drain exposures, and quarantine when required, then follow the cancellation and runtime stop above. Before a conflicting generation is authorized, verify storage detachment, network endpoint and alias retirement, and resource-scope retirement. Network bindings, aliases, subnet reservations, listener reservations, and storage bindings can remain while the environment is stopped. The illustrative exposure drain deadline in ADR-0008 is not an accepted timeout. Supersession of this procedure is not approved.
+ADR-0008's exposure drain is part of step 1 above. The job cancellation and runtime stop that follow are unchanged. Before a conflicting generation is authorized, verify storage detachment, network endpoint and alias retirement, and resource-scope retirement. Network bindings, aliases, subnet reservations, listener reservations, and storage bindings can remain while the environment is stopped. The drain deadline is the required daemon configuration in Timeouts. The lab value of 10 seconds is not a platform default. This integration is not a passed shutdown test.
 
 ADR-0011 records the state outcome of cancellation and timeout, and the priority among environment start, stop, and delete. That priority supersedes the concurrency bullet above that rejects conflicting lifecycle operations while a mutation is active, for environment start, stop, and delete. The shutdown order in this ADR remains. The three durations are the daemon configuration in Timeouts. A `LOST` job is not rerun.

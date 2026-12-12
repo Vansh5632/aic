@@ -2,7 +2,7 @@
 
 - **Status:** Accepted for the M6 decisions it records. The lab qualification is `docs/qualification/m6-2026-12-10.md`.
 - **Date:** 2026-12-03
-- **Scope:** Single-host resource enforcement, capacity accounting, and scheduling for V1. M6 is in V1. M7 is in V1 for the checks in `docs/qualification/m7-2026-12-12.md`. M8 and M9 stay unstarted.
+- **Scope:** Single-host resource enforcement, capacity accounting, and scheduling for V1. M6 is in V1. M7 is complete. The closing run is `docs/qualification/m7-2026-12-12.md`. M8 and M9 stay unstarted.
 - **Related:** ADR-0005, ADR-0006, ADR-0007, ADR-0008, ADR-0011, ADR-0012, ADR-0013, FR-17, FR-30, FR-93 through FR-107, FR-111
 
 ## How to read this record
@@ -34,7 +34,7 @@ M6 closes that gap for one host. It does not add a second lifecycle, a second jo
 | ADR-0008 and FR-101: a CPU overcommit factor of 1.5 is the hypothesis under test. | The factor is configured. The first experiment uses 1.0. Candidates 1.25, 1.5, and 2.0 stay unapproved until the measurements in D5 pass. |
 | ADR-0008 §9.4 and the requirements vocabulary: host pressure `CONSTRAINED`. | The PSI admission states are `NORMAL`, `PRESSURED`, and `CRITICAL`. |
 | ADR-0013: byte and inode quotas stay with M6, and this ADR does not decide filesystem project quotas. | M6.7 enforces XFS project quotas on persistent storage resources. |
-| Roadmap scope note: decide whether V1 stops after M5 before committing to M6. | M6 is in V1. M7 is in V1 for the checks in `docs/qualification/m7-2026-12-12.md`. M8 and M9 stay unstarted. |
+| Roadmap scope note: decide whether V1 stops after M5 before committing to M6. | M6 is in V1. M7 is complete. The closing run is `docs/qualification/m7-2026-12-12.md`. M8 and M9 stay unstarted. |
 
 These records stay in force. This ADR does not replace them.
 

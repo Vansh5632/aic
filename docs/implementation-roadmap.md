@@ -300,7 +300,7 @@ M5 is two stages. M5a runs on the current Docker daemon. M5b enables `userns-rem
 
 ### M6 — Resource enforcement, host capacity, and scheduling
 
-M6 is in V1. The contract is ADR-0014. M7 is in V1 for the checks in `docs/qualification/m7-2026-12-12.md`. M8 and M9 stay unstarted. No pool size, PSI threshold, or overcommit factor is compiled in. The first CPU overcommit experiment uses 1.0. A 4 GB workload pool is a lab fixture for one check, not a platform default.
+M6 is in V1. The contract is ADR-0014. M7 is complete. The closing run is `docs/qualification/m7-2026-12-12.md`. M8 and M9 stay unstarted. No pool size, PSI threshold, or overcommit factor is compiled in. The first CPU overcommit experiment uses 1.0. A 4 GB workload pool is a lab fixture for one check, not a platform default.
 
 **Build, in order:**
 
@@ -328,9 +328,9 @@ M6 is in V1. The contract is ADR-0014. M7 is in V1 for the checks in `docs/quali
 
 ### M7 — Networks, discovery, and firewall
 
-M7 is in V1 for the guest checks in `docs/qualification/m7-2026-12-12.md`. The contract is ADR-0008 section 18. VG-05 was not run. The VG-06 drift window is not accepted. Host reboot, unplanned interface reuse, and a cgroupv2 match were not shown. M8 is not started. Earlier records `docs/qualification/m7-gate-a-2026-12-10.md`, `docs/qualification/m7-gate-a2-2026-12-11.md`, and `docs/qualification/m7-2026-12-11.md` do not accept the gates.
+M7 is complete. The closing run is `docs/qualification/m7-2026-12-12.md`, on a clean tree at `90c6116`. The contract is ADR-0008 section 18. VG-05 is M8 and was not part of this close. The drift measurement, host reboot, unplanned interface reuse, and the level 2 probe match are later work. Earlier records `docs/qualification/m7-gate-a-2026-12-10.md`, `docs/qualification/m7-gate-a2-2026-12-11.md`, and `docs/qualification/m7-2026-12-11.md` do not accept the gates.
 
-**Build, after those gaps are accepted as resolved:**
+**Built:**
 - `NetworkResource`, `NetworkBinding`, `NetworkInstance`, and `NetworkAttachment` records. Subnet allocation from configured IPv4 pools with overlap checks. The prefix is operator configuration per pool. A `/26` is a lab illustration, not a compiled size.
 - Docker user-defined bridges, membership at create, aliases through Docker embedded DNS. `INTERNAL` uses Docker's internal flag. An nft forward drop alone did not stop embedded-DNS leakage on the pinned guest.
 - `aic-fw` with a bootstrap deny guard, a deterministic policy compiler, and `INTERNAL` and `INTERNET_ENABLED` profiles. Table names and hook priority stay unqualified.
@@ -343,7 +343,7 @@ M7 is in V1 for the guest checks in `docs/qualification/m7-2026-12-12.md`. The c
 - `nft list ruleset` shows the platform tables. The policy file matches what is applied.
 - An external DNS query from an `INTERNAL` network does not leave the host, including a query that dockerd or the host resolver forwards.
 
-**Requirements covered:** FR-67 through FR-80, FR-87 through FR-92, and the VG-01, VG-02, VG-03, VG-04, and VG-06 checks named in `docs/qualification/m7-2026-12-12.md`. VG-05 is M8. The VG-06 drift window is not accepted.
+**Requirements covered:** FR-67 through FR-80, FR-87 through FR-92, and the VG-01, VG-02, VG-03, VG-04, and VG-06 checks named in `docs/qualification/m7-2026-12-12.md`. VG-05 is M8. The VG-06 drift limits are recorded, and the measurement has not been run.
 
 ### M8 — Exposure gateway
 
@@ -377,13 +377,14 @@ M7 is in V1 for the guest checks in `docs/qualification/m7-2026-12-12.md`. The c
 | --- | --- | --- |
 | Certificate renewal within a generation, and authority rotation | After the M4 issuance recorded in ADR-0012 | ADR-0004, ADR-0012 |
 | Terminal session model and reconnect | After M4 | `ARCHITECTURE.MD` |
-| Host reboot across Docker socket activation, unplanned interface reuse, and a cgroupv2 nft match | A claim that those passed | The M7 record ran iptables-nft plus platform nftables. It did not reboot the guest. |
+| Host reboot across Docker socket activation, unplanned interface reuse, and the measured cgroupv2 level 2 match | A claim that those passed | Level 2 is the lab fixture for `/aic.slice/aic-probe.service`. It is not compiled in. The M7 record did not reboot the guest. |
+| The VG-06 drift measurement | A claim that the window passed | ADR-0008 section 18.6 records 10 seconds to detect, 15 seconds from the change to contain, and 60 seconds after containment to recover. The measurement has not been run. |
 | Live profile restriction, an ICMP type list, and probe timing | Still unqualified | The internal-network DNS check is in the M7 record. `INTERNET_ENABLED` resolver confinement, live restriction, and an ICMP allow-list were not accepted. |
-| Subnet prefix, port pool, and exposure drain deadline | Compiling a prefix, and M8 | FR-72, FR-85, FR-91. The prefix is per-pool operator configuration. `/26` is a lab illustration. |
+| Subnet prefix, port pool, and exposure drain deadline | Compiling any of them, and starting M8 | The prefix stays per-pool operator configuration. The port pool and drain deadline are required daemon configuration. The lab fixture is 20000–29999 and 10 seconds. VG-05 has not been run. |
 | M6 numeric configuration (pool sizes, `memory.low`, `cpu.weight`, PSI thresholds) | Compiling a default | FR-101, FR-105. The policy is decided. The numbers stay daemon configuration. `internal/systemd` and `github.com/coreos/go-systemd/v22/dbus` are the resolved D-Bus placement. |
 | Heartbeat timing and reconnect backoff | Launcher channel work beyond the M3 log read | ADR-0010 |
 | Log retention, and retrieval from a stopped container | Any work that keeps logs after the launcher exits | ADR-0010 |
 
 ## Scope note
 
-The requirements contain 111 functional requirements. M3 is the first slice that is usable day to day. M6 is in V1 and its gates are recorded in `docs/qualification/m6-2026-12-10.md`. M7 is in V1 for the checks in `docs/qualification/m7-2026-12-12.md`. VG-05 was not run. The VG-06 drift window is not accepted. M8 and M9 stay unstarted. M6 is not complete when ADR-0014 is accepted, and M7 is not complete when ADR-0008 section 17 is written.
+The requirements contain 111 functional requirements. M3 is the first slice that is usable day to day. M6 is in V1 and its gates are recorded in `docs/qualification/m6-2026-12-10.md`. M7 is complete. The closing run is `docs/qualification/m7-2026-12-12.md`. Writing ADR-0008 section 17 did not complete it. VG-05 is M8. The drift measurement is later work. M8 and M9 stay unstarted. M6 is not complete when ADR-0014 is accepted.

@@ -682,6 +682,75 @@ func TestEmptyLaunchSpecDoesNotSpawn(t *testing.T) {
 	}
 }
 
+func TestFR13NetworkNotReadyLeavesTheJobPending(t *testing.T) {
+	db := openDB(t)
+	ctx := context.Background()
+	seedRunningEnv(t, ctx, db)
+	if _, err := db.SQL.Exec(`UPDATE environments SET observed_state = 'RUNNING' WHERE id = 'e'`); err != nil {
+		t.Fatal(err)
+	}
+	container := "c1"
+	if err := db.Queries().InsertRuntimeInstance(ctx, sqlcgen.InsertRuntimeInstanceParams{
+		ID: "rt", EnvironmentID: "e", ProjectID: "p", Generation: 1, CreatedAt: "t",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Queries().SetRuntimeObservation(ctx, sqlcgen.SetRuntimeObservationParams{
+		ContainerID: &container, ID: "rt",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	spec, err := proto.Marshal(&apiv1.LaunchSpec{Argv: []string{"echo"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	logMax := int64(1024)
+	if err := db.Queries().InsertJob(ctx, sqlcgen.InsertJobParams{
+		ID: "j", EnvironmentID: "e", ProjectID: "p", Status: "PENDING", Revision: 1, CreatedAt: "t",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Queries().SetJobLaunch(ctx, sqlcgen.SetJobLaunchParams{LaunchSpec: spec, LogMaxBytes: &logMax, ID: "j"}); err != nil {
+		t.Fatal(err)
+	}
+	launcher := &fakeLauncher{instance: "inst"}
+	admit := false
+	loop := &Loop{
+		DB: db, Runtime: &fakeRuntime{found: []Container{{ID: container, Running: true}}},
+		Dial: func(context.Context, string) (Launcher, func(), error) {
+			return launcher, func() {}, nil
+		},
+		Now: func() time.Time { return time.Unix(0, 0).UTC() }, NewID: func() string { return "id" },
+		Policy:       Policy{UID: 1, GID: 1},
+		NetworkAdmit: func(context.Context, string, int64) (bool, error) { return admit, nil },
+	}
+	if err := loop.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	job, err := db.Queries().GetJob(ctx, "j")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, attemptErr := db.Queries().GetAttemptByJob(ctx, "j")
+	if job.Status != "PENDING" || launcher.launches != 0 || !errors.Is(attemptErr, sql.ErrNoRows) {
+		t.Fatalf("status %s launches %d attempt %v", job.Status, launcher.launches, attemptErr)
+	}
+	admit = true
+	if err := loop.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := loop.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	job, err = db.Queries().GetJob(ctx, "j")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if job.Status != "RUNNING" || launcher.launches != 1 {
+		t.Fatalf("job %+v launches %d", job, launcher.launches)
+	}
+}
+
 func TestLaunchSpecReachesLauncherWithoutFinishedAt(t *testing.T) {
 	db := openDB(t)
 	ctx := context.Background()
