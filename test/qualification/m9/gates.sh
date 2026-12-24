@@ -71,7 +71,7 @@ kill_daemon() {
 cleanup() {
   stop_daemon
   docker ps -aq --filter "label=aic.environment_id" | xargs -r docker rm -f >/dev/null 2>&1 || true
-  docker network ls --format '{{.Name}}' | grep -E '^(aicbr|m9-net)' | xargs -r docker network rm >/dev/null 2>&1 || true
+  docker network ls --format '{{.Name}}' | grep -E '^(aicbr|m9-net|br07-net|aic-control)' | xargs -r docker network rm >/dev/null 2>&1 || true
   "$fw" remove --inet-table "${FW_INET_TABLE:-aic_filter}" --bridge-table "${FW_BRIDGE_TABLE:-aic_guard}" >/dev/null 2>&1 || true
   umount "$restore_mnt" >/dev/null 2>&1 || true
   rm -f "$restore_img"
@@ -127,7 +127,7 @@ install -d -m 0700 /var/lib/aic/fw
 install -m 0600 -o root -g root "$dir/boot.nft" /var/lib/aic/fw/boot.nft
 nft -f /var/lib/aic/fw/boot.nft || true
 docker ps -aq --filter "label=aic.environment_id" | xargs -r docker rm -f >/dev/null 2>&1 || true
-docker network ls --format '{{.Name}}' | grep -E '^(aicbr|m9-net)' | xargs -r docker network rm >/dev/null 2>&1 || true
+docker network ls --format '{{.Name}}' | grep -E '^(aicbr|m9-net|br07-net|aic-control)' | xargs -r docker network rm >/dev/null 2>&1 || true
 
 remap=(--remap-user none --project-uid-base 1 --project-gid-base 1 --project-id-count 65534)
 if docker info --format '{{json .SecurityOptions}}' 2>/dev/null | grep -q userns; then
