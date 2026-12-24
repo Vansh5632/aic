@@ -1,6 +1,6 @@
 # ADR-0015: Whole-Platform Backup and Offline Restore
 
-- **Status:** Accepted for the M9 decisions it records. Nothing in this record is implemented. No qualification run is recorded.
+- **Status:** Accepted for the M9 decisions it records. M9a is implemented. The qualification run is `docs/qualification/m9a-2026-12-24.md`. M9b is unstarted.
 - **Date:** 2026-12-24
 - **Scope:** Manual whole-platform export, offline restore onto a clean installation, and the split of the M9 qualification
 - **Related:** ADR-0007, ADR-0008 section 10.4, ADR-0011, ADR-0012, ADR-0013, ADR-0014, FR-63, FR-64, FR-65, FR-66, FR-109, FR-111

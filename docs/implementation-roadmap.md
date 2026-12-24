@@ -301,7 +301,7 @@ M5 is two stages. M5a runs on the current Docker daemon. M5b enables `userns-rem
 
 ### M6 — Resource enforcement, host capacity, and scheduling
 
-M6 is in V1. The contract is ADR-0014. M7 is complete. The closing run is `docs/qualification/m7-2026-12-12.md`. M8 is complete. The closing run is `docs/qualification/m8-2026-12-24.md`. M9 stays unstarted. No pool size, PSI threshold, or overcommit factor is compiled in. The first CPU overcommit experiment uses 1.0. A 4 GB workload pool is a lab fixture for one check, not a platform default.
+M6 is in V1. The contract is ADR-0014. M7 is complete. The closing run is `docs/qualification/m7-2026-12-12.md`. M8 is complete. The closing run is `docs/qualification/m8-2026-12-24.md`. M9a is complete. The closing run is `docs/qualification/m9a-2026-12-24.md`. M9b stays unstarted. No pool size, PSI threshold, or overcommit factor is compiled in. The first CPU overcommit experiment uses 1.0. A 4 GB workload pool is a lab fixture for one check, not a platform default.
 
 **Build, in order:**
 
@@ -364,7 +364,7 @@ M8 is complete. The closing run is `docs/qualification/m8-2026-12-24.md`, on a c
 
 ### M9 — Backup, restore, and full qualification
 
-**Prerequisite decision:** ADR-0015. M9 is unstarted. It has two stages, and it is complete when both have a passing record on a clean commit.
+**Prerequisite decision:** ADR-0015. M9a is complete. The closing run is `docs/qualification/m9a-2026-12-24.md`. M9 has two stages, and it is complete when both have a passing record on a clean commit.
 
 #### M9a — Backup and restore
 
@@ -406,4 +406,4 @@ The VG-06 drift run needs a decision first. Detection is required within 10 seco
 
 ## Scope note
 
-The requirements contain 111 functional requirements. M3 is the first slice that is usable day to day. M6 is in V1 and its gates are recorded in `docs/qualification/m6-2026-12-10.md`. M7 is complete. The closing run is `docs/qualification/m7-2026-12-12.md`. Writing ADR-0008 section 17 did not complete it. M8 is complete. The closing run is `docs/qualification/m8-2026-12-24.md`. The stronger FR-84 no-misdelivery claim is not accepted. The drift measurement is later work. M9 stays unstarted. M6 is not complete when ADR-0014 is accepted.
+The requirements contain 111 functional requirements. M3 is the first slice that is usable day to day. M6 is in V1 and its gates are recorded in `docs/qualification/m6-2026-12-10.md`. M7 is complete. The closing run is `docs/qualification/m7-2026-12-12.md`. Writing ADR-0008 section 17 did not complete it. M8 is complete. The closing run is `docs/qualification/m8-2026-12-24.md`. The stronger FR-84 no-misdelivery claim is not accepted. The drift measurement is later work. M9a is complete. The closing run is `docs/qualification/m9a-2026-12-24.md`. M9b stays unstarted. M6 is not complete when ADR-0014 is accepted.
