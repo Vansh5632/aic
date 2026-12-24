@@ -448,6 +448,78 @@ func splitHost(t *testing.T, raw string) (string, int) {
 	return host, port
 }
 
+func TestFR82GatewayGrantAndTerminalDrop(t *testing.T) {
+	snap := PolicySnapshot{
+		Hooks: testHooks(), BridgePrefix: "aicbr", Untouchable: []string{"aic_boot", "aic_quarantine"},
+		Resolver: "192.168.121.1", Protected: []string{"10.0.0.0/8"},
+		Managed: []ManagedNet{{Prefix: "10.210.0.0/26", Gateway: "10.210.0.1", Bridge: "aicbr0123456789", Profile: "INTERNAL"}},
+		Endpoints: []EndpointIdentity{{
+			IfIndex: 10, MAC: "02:00:00:00:00:01", IP: "10.210.0.2", Bridge: "aicbr0123456789", Profile: "INTERNAL", Role: "WORKLOAD",
+		}},
+		GatewayUID: 1001, GatewayPorts: []int{20000},
+		GatewayGrants: []GatewayGrant{{
+			Bridge: "aicbr0123456789", IfIndex: 10, MAC: "02:00:00:00:00:01", IP: "10.210.0.2", Port: 3000,
+		}},
+		BridgeOutputIdentity: true,
+	}
+	text, rules, err := Compile(snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := RulesCover(snap, rules); err != nil {
+		t.Fatal(err)
+	}
+	out := chainBody(text, "chain c_fwd_out {")
+	if grant, terminal := strings.Index(out, `comment "gw_grant"`), strings.Index(out, `comment "gw_terminal"`); grant < 0 || terminal < 0 || grant > terminal {
+		t.Fatalf("gateway grant is not before the terminal drop:\n%s", out)
+	}
+	if !strings.Contains(out, "meta skuid 1001") || !strings.Contains(out, `oifname "aicbr0123456789"`) {
+		t.Fatalf("gateway output grant is missing identity:\n%s", out)
+	}
+	in := chainBody(text, "chain c_fwd_in {")
+	if reply, boot := strings.Index(in, `comment "gw_reply"`), strings.Index(in, `comment "boot_in"`); reply < 0 || boot < 0 || reply > boot {
+		t.Fatalf("gateway reply is not before the bridge input drop:\n%s", in)
+	}
+	if !strings.Contains(text, `chain br_pre_out {`) || !strings.Contains(text, `comment "gw_ident"`) {
+		t.Fatalf("bridge output identity rule is missing:\n%s", text)
+	}
+	if strings.Contains(chainBody(text, "chain c_fwd {"), `comment "gw_`) {
+		t.Fatal("a gateway rule was placed on the forward chain")
+	}
+	without := snap
+	without.GatewayGrants = nil
+	_, revoked, err := Compile(without)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := RulesCover(without, revoked); err != nil {
+		t.Fatal(err)
+	}
+	if err := RulesCover(without, rules); err == nil {
+		t.Fatal("a revoked grant still covered the snapshot")
+	}
+	if _, _, err := Compile(PolicySnapshot{Hooks: testHooks(), BridgePrefix: "aicbr", GatewayGrants: snap.GatewayGrants}); err == nil {
+		t.Fatal("a gateway grant compiled without a gateway user id")
+	}
+}
+
+func TestFR87ParseGatewayMatches(t *testing.T) {
+	grant := []byte(`{"nftables":[{"rule":{"comment":"gw_grant","expr":[{"match":{"left":{"meta":{"key":"skuid"}},"right":1001}},{"match":{"left":{"meta":{"key":"oifname"}},"right":"aicbr0123456789"}},{"match":{"left":{"payload":{"protocol":"ip","field":"daddr"}},"right":"10.210.0.2"}},{"match":{"left":{"payload":{"protocol":"tcp","field":"dport"}},"right":3000}},{"accept":null}]}}]}`)
+	rules, err := ParseNFTJSON(grant)
+	if err != nil || len(rules) != 1 || rules[0].Skuid != 1001 || rules[0].OifName != "aicbr0123456789" || rules[0].Daddr != "10.210.0.2" || rules[0].Dport != "3000" {
+		t.Fatalf("gateway grant parsed %+v %v", rules, err)
+	}
+	ident := []byte(`{"nftables":[{"rule":{"comment":"gw_ident","expr":[{"match":{"left":{"meta":{"key":"oif"}},"right":10}},{"match":{"left":{"payload":{"protocol":"ether","field":"daddr"}},"right":"02:00:00:00:00:01"}},{"match":{"left":{"payload":{"protocol":"ip","field":"daddr"}},"right":"10.210.0.2"}},{"accept":null}]}}]}`)
+	rules, err = ParseNFTJSON(ident)
+	if err != nil || len(rules) != 1 || rules[0].Oif != 10 || rules[0].DstMAC != "02:00:00:00:00:01" || rules[0].Daddr != "10.210.0.2" {
+		t.Fatalf("gateway identity parsed %+v %v", rules, err)
+	}
+	unknown := []byte(`{"nftables":[{"rule":{"comment":"gw_grant","expr":[{"match":{"left":{"meta":{"key":"mark"}},"right":1}},{"accept":null}]}}]}`)
+	if _, err := ParseNFTJSON(unknown); err == nil {
+		t.Fatal("an unparsed gateway accept was accepted")
+	}
+}
+
 func TestDriftAndPeriod(t *testing.T) {
 	desired := BridgeView{DockerID: "a", Subnet: "10.210.0.0/26", ProjectID: "p", ResourceID: "n", Generation: "1", Present: true}
 	if !Drifted(desired, BridgeView{Present: false}) {

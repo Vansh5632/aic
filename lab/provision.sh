@@ -108,6 +108,15 @@ else
   mount /var/lib/aic
 fi
 
+if ! getent group aic-gateway >/dev/null; then
+  groupadd --system aic-gateway
+fi
+if ! id aic-gateway >/dev/null 2>&1; then
+  useradd --system --gid aic-gateway --home-dir /nonexistent --shell /usr/sbin/nologin --no-create-home aic-gateway
+fi
+# The gateway must not join docker, and it must not read durable control state.
+gpasswd -d aic-gateway docker >/dev/null 2>&1 || true
+install -d -m 0750 -o root -g aic-gateway /run/aic
 install -d -m 0755 /etc/systemd/system /usr/lib/aic /var/lib/aic/fw /etc/systemd/system/docker.service.d
 # shellcheck disable=SC1091
 source /vagrant/lab/m7-network.env
@@ -148,6 +157,26 @@ EOF
 install -d -m 0755 /etc/systemd/system/aicd.service.d
 install -m 0644 /vagrant/lab/systemd/aicd.service.d/10-platform-slice.conf \
   /etc/systemd/system/aicd.service.d/10-platform-slice.conf
+# Lab fixture timeouts. They are not compiled into aic-gateway.
+cat >/etc/systemd/system/aic-gateway.service <<EOF
+[Unit]
+Description=AIC exposure gateway
+After=network.target
+[Service]
+Type=simple
+User=aic-gateway
+Group=aic-gateway
+Slice=platform-control.slice
+ExecStart=/usr/lib/aic/aic-gateway --control-socket /run/aic/gateway.sock --connect-timeout 2s --idle-timeout 30s --buffer-bytes 32768
+Restart=on-failure
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+InaccessiblePaths=/var/lib/aic
+[Install]
+WantedBy=multi-user.target
+EOF
 systemctl daemon-reload
 systemctl enable aic-fw.service
 

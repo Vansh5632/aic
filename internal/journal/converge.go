@@ -208,7 +208,22 @@ type Loop struct {
 	NetworkPolicy func(ctx context.Context, environmentID string, generation int64) (bool, error)
 	NetworkOf     func(ctx context.Context, environmentID string, generation int64) (string, error)
 	Endpoints     EndpointInspector
+	Attachments   AttachmentRetirer
+	Exposures     ExposureRetirer
 	wait          map[string]time.Time
+}
+
+// AttachmentRetirer releases one runtime generation's network identity after
+// the container is verified absent. A reused Docker address cannot be recorded
+// while the previous attachment still holds it.
+type AttachmentRetirer interface {
+	RetireRuntime(ctx context.Context, environmentID, runtimeID string, generation int64) error
+}
+
+// ExposureRetirer is ADR-0002 step 1. It returns true only after gateway
+// references are gone or the gateway has been fenced.
+type ExposureRetirer interface {
+	RetireEnvironment(ctx context.Context, envID string, runtimeGen int64, mode string, deadline time.Time) (bool, error)
 }
 
 // Pass runs one reconciliation of every environment.
@@ -290,6 +305,17 @@ func (l *Loop) one(ctx context.Context, env sqlcgen.Environment) error {
 	action := lifecycle.NextRuntimeAction(env.DesiredState, lifecycle.EnvState(env.ObservedState), lifecycle.JobState(job.Status), hasJob)
 	if recreate {
 		action = recreateAction(env, hasRuntime, hasJob)
+	}
+	if l.Exposures != nil && (env.DesiredState == lifecycle.DesiredStopped || env.DesiredState == lifecycle.DesiredDeleted || recreate) {
+		if action == lifecycle.ActionResolveJob || action == lifecycle.ActionStop || action == lifecycle.ActionRemove || recreate {
+			done, err := l.retireExposures(ctx, env, runtime, hasRuntime)
+			if err != nil {
+				return err
+			}
+			if !done {
+				return nil
+			}
+		}
 	}
 	switch action {
 	case lifecycle.ActionCreate:
@@ -664,6 +690,9 @@ func (l *Loop) failMount(ctx context.Context, env sqlcgen.Environment, runtime s
 	if err := l.Mounts.NoteDetached(ctx, runtime.ID); err != nil {
 		return err
 	}
+	if err := l.retireAttachment(ctx, env, runtime); err != nil {
+		return err
+	}
 	return errors.New("mount inspection did not match the plan")
 }
 
@@ -987,6 +1016,15 @@ func (l *Loop) stop(ctx context.Context, env sqlcgen.Environment, runtime sqlcge
 	if runtime.ContainerID == nil {
 		return nil
 	}
+	current, err := l.DB.Queries().GetEnvironment(ctx, env.ID)
+	if err != nil {
+		return err
+	}
+	if current.ObservedState == string(lifecycle.EnvRunning) {
+		if err := l.applyEnv(ctx, env.ID, lifecycle.EnvStopAuthorized); err != nil {
+			return err
+		}
+	}
 	seconds := int(l.Policy.RuntimeStop / time.Second)
 	if err := l.stopSidecar(ctx, runtime, seconds); err != nil {
 		if errors.Is(err, errSidecarRunning) {
@@ -1061,7 +1099,20 @@ func (l *Loop) remove(ctx context.Context, env sqlcgen.Environment, runtime sqlc
 			}
 		}
 	}
+	if err := l.absent(ctx, env, runtime); err != nil {
+		return err
+	}
+	if err := l.retireAttachment(ctx, env, runtime); err != nil {
+		return err
+	}
 	return l.applyEnv(ctx, env.ID, lifecycle.EnvRuntimeRemoved)
+}
+
+func (l *Loop) retireAttachment(ctx context.Context, env sqlcgen.Environment, runtime sqlcgen.RuntimeInstance) error {
+	if l.Attachments == nil {
+		return nil
+	}
+	return l.Attachments.RetireRuntime(ctx, env.ID, runtime.ID, runtime.Generation)
 }
 
 func (l *Loop) inspect(ctx context.Context, env sqlcgen.Environment, runtime sqlcgen.RuntimeInstance, hasRuntime bool) error {

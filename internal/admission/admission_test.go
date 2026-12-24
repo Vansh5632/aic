@@ -321,6 +321,19 @@ func TestSetDesiredUnknownEnvironmentNotFound(t *testing.T) {
 	}
 }
 
+func TestRecreateAuthorizesStopFromRunning(t *testing.T) {
+	svc := newSvc(t)
+	ctx := context.Background()
+	env := seedRunning(t, svc)
+	got, err := svc.Recreate(ctx, "recreate", env.ProjectID, env.Name, "alpine:3", 100, 1024, 16)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.DesiredState != "RUNNING" || got.ObservedState != "STOPPING" {
+		t.Fatalf("desired %s observed %s", got.DesiredState, got.ObservedState)
+	}
+}
+
 func TestStopLeavesStoppedObservation(t *testing.T) {
 	svc := newSvc(t)
 	ctx := context.Background()

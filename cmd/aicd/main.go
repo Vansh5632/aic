@@ -12,18 +12,23 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
+	apiv1 "github.com/vansh5632/aic/gen/go/api/v1"
 	supervisorv1 "github.com/vansh5632/aic/gen/go/supervisor/v1"
 	"github.com/vansh5632/aic/internal/admission"
 	"github.com/vansh5632/aic/internal/api"
 	"github.com/vansh5632/aic/internal/broker"
 	"github.com/vansh5632/aic/internal/buildinfo"
+	"github.com/vansh5632/aic/internal/gateway"
 	"github.com/vansh5632/aic/internal/journal"
 	"github.com/vansh5632/aic/internal/network"
 	"github.com/vansh5632/aic/internal/storage"
 	"github.com/vansh5632/aic/internal/store"
+	"github.com/vansh5632/aic/internal/store/sqlcgen"
 	"github.com/vansh5632/aic/internal/supervisor"
 	"github.com/vansh5632/aic/internal/systemd"
 	"google.golang.org/grpc"
@@ -109,6 +114,19 @@ func main() {
 	quarantineBridge := flag.String("fw-quarantine-bridge-table", "", "Quarantine bridge nft table name")
 	quarantinePriority := flag.String("fw-quarantine-priority", "", "Quarantine hook priority expression")
 	removeTimeout := flag.Duration("network-remove-timeout", 0, "Bound on one network removal")
+	exposurePortMin := flag.Int("exposure-port-min", 0, "First host port in the exposure pool")
+	exposurePortMax := flag.Int("exposure-port-max", 0, "Last host port in the exposure pool")
+	exposureDrain := flag.Duration("exposure-drain-deadline", 0, "Planned exposure drain deadline")
+	gatewaySocket := flag.String("gateway-socket", "", "Unix socket the gateway dials")
+	gatewayUID := flag.Uint("gateway-uid", 0, "User id of the unprivileged gateway")
+	gatewayGID := flag.Uint("gateway-gid", 0, "Group id of the unprivileged gateway")
+	exposureConnect := flag.Duration("exposure-connect-timeout", 0, "Gateway upstream dial timeout")
+	exposureIdle := flag.Duration("exposure-idle-timeout", 0, "Gateway idle timeout")
+	exposureLease := flag.Duration("exposure-grant-lease", 0, "Gateway route lease")
+	exposureBuffer := flag.Int("exposure-buffer-bytes", 0, "Gateway copy buffer size")
+	approvedPorts := flag.String("exposure-approved-ports", "", "Comma-separated approved host ports")
+	gatewayUnit := flag.String("gateway-unit", "", "systemd unit used to fence the gateway")
+	bridgeOutput := flag.Bool("exposure-bridge-output-identity", false, "Install optional bridge output identity rules")
 	flag.Parse()
 	if err := requireFlags(
 		"launcher", "job-cancel-grace", "runtime-stop-grace", "termination-verify", "job-uid", "job-gid",
@@ -133,6 +151,10 @@ func main() {
 		"fw-boot-inet-table", "fw-boot-bridge-table", "fw-boot-priority",
 		"fw-quarantine-inet-table", "fw-quarantine-bridge-table", "fw-quarantine-priority",
 		"network-remove-timeout",
+		"exposure-port-min", "exposure-port-max", "exposure-drain-deadline",
+		"gateway-socket", "gateway-uid", "gateway-gid",
+		"exposure-connect-timeout", "exposure-idle-timeout", "exposure-grant-lease",
+		"exposure-buffer-bytes",
 	); err != nil {
 		log.Fatal(err)
 	}
@@ -182,6 +204,13 @@ func main() {
 			BootInetTable: *bootInet, BootBridgeTable: *bootBridge, BootPriority: *bootPriority,
 			QuarantineInet: *quarantineInet, QuarantineBridge: *quarantineBridge, QuarantinePriority: *quarantinePriority,
 		},
+		Exposure: gateway.Config{
+			PortMin: *exposurePortMin, PortMax: *exposurePortMax, DrainDeadline: *exposureDrain,
+			SocketPath: *gatewaySocket, UID: uint32(*gatewayUID), GID: uint32(*gatewayGID),
+			GatewayUnit: *gatewayUnit, ConnectTimeout: *exposureConnect, IdleTimeout: *exposureIdle,
+			GrantLease: *exposureLease, BufferBytes: *exposureBuffer, ApprovedPorts: parsePorts(*approvedPorts),
+		},
+		BridgeOutputIdentity: *bridgeOutput,
 		Policy: journal.Policy{
 			JobCancel: *jobCancel, RuntimeStop: *runtimeStop, Verify: *verify,
 			UID: uint32(*jobUID), GID: uint32(*jobGID), LauncherPath: *launcherPath,
@@ -195,23 +224,25 @@ func main() {
 }
 
 type daemonConfig struct {
-	Socket       string
-	DB           string
-	Migrations   string
-	CADir        string
-	CertLifetime time.Duration
-	ControlPort  int
-	Policy       journal.Policy
-	StorageRoot  string
-	ImportRoot   string
-	GitTimeout   time.Duration
-	RemapUser    string
-	UIDBase      uint32
-	GIDBase      uint32
-	IDCount      uint32
-	Pools        systemd.Pools
-	Host         admission.PolicyInput
-	Network      network.DaemonConfig
+	Socket               string
+	DB                   string
+	Migrations           string
+	CADir                string
+	CertLifetime         time.Duration
+	ControlPort          int
+	Policy               journal.Policy
+	StorageRoot          string
+	ImportRoot           string
+	GitTimeout           time.Duration
+	RemapUser            string
+	UIDBase              uint32
+	GIDBase              uint32
+	IDCount              uint32
+	Pools                systemd.Pools
+	Host                 admission.PolicyInput
+	Network              network.DaemonConfig
+	Exposure             gateway.Config
+	BridgeOutputIdentity bool
 }
 
 func requireFlags(names ...string) error {
@@ -272,6 +303,7 @@ func run(cfg daemonConfig) error {
 		return err
 	}
 	catalog.Durations = admission.Durations{JobCancel: cfg.Policy.JobCancel, RuntimeStop: cfg.Policy.RuntimeStop, Verify: cfg.Policy.Verify}
+	catalog.DrainDeadline = cfg.Exposure.DrainDeadline
 	catalog.Identities = &admission.ProjectIdentities{Remap: remap.Enabled, UIDBase: cfg.UIDBase, GIDBase: cfg.GIDBase, Count: cfg.IDCount}
 	files := storage.New(db, storage.Config{
 		Root: cfg.StorageRoot, ImportRoot: cfg.ImportRoot, GitTimeout: cfg.GitTimeout,
@@ -289,6 +321,10 @@ func run(cfg daemonConfig) error {
 		return err
 	}
 	if err := cfg.Pools.Validate(); err != nil {
+		_ = lis.Close()
+		return err
+	}
+	if err := cfg.Exposure.Validate(); err != nil {
 		_ = lis.Close()
 		return err
 	}
@@ -346,19 +382,19 @@ func run(cfg daemonConfig) error {
 			return err
 		}
 	}
-	networkName, gateway, err := docker.EnsureControlNetwork(context.Background())
+	networkName, controlGateway, err := docker.EnsureControlNetwork(context.Background())
 	if err != nil {
 		_ = lis.Close()
 		return err
 	}
 	cfg.Policy.ControlNetwork = networkName
-	cfg.Policy.ControlEndpoint = net.JoinHostPort(gateway.String(), fmt.Sprintf("%d", cfg.ControlPort))
+	cfg.Policy.ControlEndpoint = net.JoinHostPort(controlGateway.String(), fmt.Sprintf("%d", cfg.ControlPort))
 	authority, err := supervisor.Open(cfg.CADir, cfg.CertLifetime)
 	if err != nil {
 		_ = lis.Close()
 		return err
 	}
-	tlsConfig, err := authority.EnsureServer(gateway)
+	tlsConfig, err := authority.EnsureServer(controlGateway)
 	if err != nil {
 		_ = lis.Close()
 		return err
@@ -403,7 +439,49 @@ func run(cfg daemonConfig) error {
 		Apply:      applyFirewall(cfg.Network.Helper, cfg.Network.Dir, cfg.Network.Hooks.InetTable, cfg.Network.Hooks.BridgeTable),
 		RetireBoot: retireBoot(cfg.Network.Helper, cfg.Network.BootInetTable, cfg.Network.BootBridgeTable),
 		Now:        time.Now, NewID: catalog.NewID,
+		GatewayUID: cfg.Exposure.UID, BridgeOutputIdentity: cfg.BridgeOutputIdentity,
+		DrainDeadline: cfg.Exposure.DrainDeadline,
 	}
+	gwServer := &gateway.Server{DB: db, Config: cfg.Exposure, Now: time.Now, NewID: catalog.NewID}
+	exposures := &gateway.Service{
+		DB: db, Config: cfg.Exposure, Policy: nets, Gateway: gwServer, Inspect: gateway.KernelInspector{},
+		Now: time.Now, NewID: catalog.NewID,
+	}
+	gwServer.OnConnect = func() {
+		_ = exposures.Reconcile(context.Background())
+	}
+	nets.Exposures = exposures
+	loop.Exposures = exposures
+	loop.Attachments = nets
+	if err := bumpInstallation(db); err != nil {
+		_ = lis.Close()
+		return err
+	}
+	if err := prepareSocket(cfg.Exposure.SocketPath); err != nil {
+		_ = lis.Close()
+		return err
+	}
+	gwLis, err := net.Listen("unix", cfg.Exposure.SocketPath)
+	if err != nil {
+		_ = lis.Close()
+		return fmt.Errorf("gateway listen: %w", err)
+	}
+	if err := os.Chmod(cfg.Exposure.SocketPath, 0o660); err != nil {
+		_ = gwLis.Close()
+		_ = lis.Close()
+		return err
+	}
+	if err := os.Chown(cfg.Exposure.SocketPath, 0, int(cfg.Exposure.GID)); err != nil {
+		_ = gwLis.Close()
+		_ = lis.Close()
+		return err
+	}
+	if err := allowGatewayDir(cfg.Exposure.SocketPath, cfg.Exposure.GID); err != nil {
+		_ = gwLis.Close()
+		_ = lis.Close()
+		return err
+	}
+	gwGRPC := gateway.GRPCServer(cfg.Exposure.UID, gwServer)
 	if err := loop.ReconcileAllocations(context.Background()); err != nil {
 		_ = lis.Close()
 		return err
@@ -414,13 +492,17 @@ func run(cfg daemonConfig) error {
 	go watchPressure(ctx, catalog, cfg.Host)
 	go watchNetworks(ctx, nets, docker, cfg.Network)
 	srv := api.NewGRPCServer(api.BuildInfo{Version: buildinfo.Version, Commit: buildinfo.Commit}, catalog, loop, files, nets)
+	apiv1.RegisterExposureServiceServer(srv, &api.ExposureAPI{Exposures: exposures})
 	log.Printf("listening on %s and %s", socketPath, cfg.Policy.ControlEndpoint)
-	errCh := make(chan error, 2)
+	errCh := make(chan error, 3)
 	go func() {
 		errCh <- srv.Serve(lis)
 	}()
 	go func() {
 		errCh <- controlSrv.Serve(control)
+	}()
+	go func() {
+		errCh <- gwGRPC.Serve(gwLis)
 	}()
 
 	sig := make(chan os.Signal, 1)
@@ -429,6 +511,7 @@ func run(cfg daemonConfig) error {
 	case err := <-errCh:
 		cancel()
 		controlSrv.Stop()
+		gwGRPC.Stop()
 		srv.GracefulStop()
 		if err != nil {
 			return fmt.Errorf("serve: %w", err)
@@ -439,6 +522,7 @@ func run(cfg daemonConfig) error {
 		// Stop, rather than GracefulStop, so the sidecar's open stream does
 		// not keep the process alive after the signal.
 		controlSrv.Stop()
+		gwGRPC.Stop()
 		srv.GracefulStop()
 		return nil
 	}
@@ -551,4 +635,46 @@ func prepareSocket(socketPath string) error {
 		return fmt.Errorf("remove stale socket: %w", err)
 	}
 	return nil
+}
+
+func allowGatewayDir(socketPath string, gid uint32) error {
+	dir := filepath.Dir(socketPath)
+	switch dir {
+	case "/", "/tmp", "/run", "/var/run", ".":
+		return nil
+	}
+	if err := os.Chmod(dir, 0o750); err != nil {
+		return fmt.Errorf("chmod gateway socket directory: %w", err)
+	}
+	if err := os.Chown(dir, 0, int(gid)); err != nil {
+		return fmt.Errorf("chown gateway socket directory: %w", err)
+	}
+	return nil
+}
+
+func parsePorts(text string) []int {
+	if strings.TrimSpace(text) == "" {
+		return nil
+	}
+	var ports []int
+	for _, part := range strings.Split(text, ",") {
+		n, err := strconv.Atoi(strings.TrimSpace(part))
+		if err != nil {
+			continue
+		}
+		ports = append(ports, n)
+	}
+	return ports
+}
+
+func bumpInstallation(db *store.DB) error {
+	state, err := db.Queries().GetInstallationState(context.Background())
+	if err != nil {
+		return err
+	}
+	next := state.InstallationEpoch + 1
+	_, err = db.Queries().UpdateInstallationEpoch(context.Background(), sqlcgen.UpdateInstallationEpochParams{
+		InstallationEpoch: next, UpdatedAt: time.Now().UTC().Format(time.RFC3339Nano), InstallationEpoch_2: next,
+	})
+	return err
 }

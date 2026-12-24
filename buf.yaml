@@ -9,5 +9,7 @@ lint:
       - proto/supervisor/v1/supervisor.proto
     RPC_REQUEST_STANDARD_NAME:
       - proto/supervisor/v1/supervisor.proto
+      - proto/gateway/v1/gateway.proto
     RPC_RESPONSE_STANDARD_NAME:
       - proto/supervisor/v1/supervisor.proto
+      - proto/gateway/v1/gateway.proto

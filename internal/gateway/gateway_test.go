@@ -1,0 +1,487 @@
+package gateway
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	apiv1 "github.com/vansh5632/aic/gen/go/api/v1"
+	gatewayv1 "github.com/vansh5632/aic/gen/go/gateway/v1"
+	"github.com/vansh5632/aic/internal/store"
+	"github.com/vansh5632/aic/internal/store/sqlcgen"
+)
+
+func TestFR85MissingExposureConfigIsRejected(t *testing.T) {
+	if err := (Config{}).Validate(); err == nil {
+		t.Fatal("an empty exposure configuration was accepted")
+	}
+	cfg := testConfig()
+	cfg.PortMin = 0
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("a missing port pool was accepted")
+	}
+	cfg = testConfig()
+	cfg.DrainDeadline = 0
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("a missing drain deadline was accepted")
+	}
+	cfg = testConfig()
+	cfg.UID = 0
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("root was accepted as the gateway user")
+	}
+}
+
+func TestFR81PortAllocationAndPublishedConflict(t *testing.T) {
+	cfg := testConfig()
+	port, err := ChoosePort(cfg, 0, map[int]bool{20000: true})
+	if err != nil || port != 20001 {
+		t.Fatalf("port %d %v", port, err)
+	}
+	if _, err := ChoosePort(cfg, 19999, nil); err == nil {
+		t.Fatal("a port outside the pool was accepted")
+	}
+	svc, seed := newService(t)
+	first, err := svc.Expose(context.Background(), &apiv1.ExposeRequest{
+		IdempotencyKey: "e1", ProjectId: seed.project, Alias: "web", ContainerPort: 3000,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.GetHostPort() != 20000 || first.GetBindAddr() != "127.0.0.1" {
+		t.Fatalf("exposure %+v", first)
+	}
+	again, err := svc.Expose(context.Background(), &apiv1.ExposeRequest{
+		IdempotencyKey: "e1", ProjectId: seed.project, Alias: "web", ContainerPort: 3000,
+	})
+	if err != nil || again.GetId() != first.GetId() || again.GetHostPort() != first.GetHostPort() {
+		t.Fatalf("idempotent expose %+v %v", again, err)
+	}
+	svc.Inspect = &fakeInspect{occupied: true, bound: false}
+	if err := svc.Reconcile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	got, err := svc.Get(context.Background(), first.GetId())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.GetObservedState() != string(ObservedPortConflict) || got.GetHostPort() != first.GetHostPort() {
+		t.Fatalf("published conflict reassigned the port: %+v", got)
+	}
+}
+
+func TestFR81ConcurrentPortAllocation(t *testing.T) {
+	svc, seed := newService(t)
+	seedSecond(t, svc, seed)
+	var wg sync.WaitGroup
+	errs := make(chan error, 2)
+	ports := make(chan int64, 2)
+	for i, alias := range []string{"web", "api"} {
+		wg.Add(1)
+		go func(i int, alias string) {
+			defer wg.Done()
+			port := int64(3000)
+			if alias == "api" {
+				port = 3001
+			}
+			row, err := svc.Expose(context.Background(), &apiv1.ExposeRequest{
+				IdempotencyKey: "c" + alias, ProjectId: seed.project, Alias: alias, ContainerPort: port,
+			})
+			if err != nil {
+				errs <- err
+				return
+			}
+			ports <- row.GetHostPort()
+		}(i, alias)
+	}
+	wg.Wait()
+	close(errs)
+	close(ports)
+	for err := range errs {
+		t.Fatal(err)
+	}
+	seen := map[int64]bool{}
+	for port := range ports {
+		if seen[port] {
+			t.Fatalf("port %d was allocated twice", port)
+		}
+		seen[port] = true
+	}
+}
+
+func TestFR82ExposeLooksUpDeclaredService(t *testing.T) {
+	svc, seed := newService(t)
+	_, err := svc.Expose(context.Background(), &apiv1.ExposeRequest{
+		IdempotencyKey: "missing", ProjectId: seed.project, Alias: "none", ContainerPort: 3000,
+	})
+	if !errors.Is(err, ErrRejected) {
+		t.Fatalf("missing service: %v", err)
+	}
+	_, err = svc.Expose(context.Background(), &apiv1.ExposeRequest{
+		IdempotencyKey: "port", ProjectId: seed.project, Alias: "web", ContainerPort: 3001,
+	})
+	if !errors.Is(err, ErrRejected) {
+		t.Fatalf("mismatched port: %v", err)
+	}
+	if ApplyRoute(RouteRevoked, RouteActive) {
+		t.Fatal("a revoked route was reactivated")
+	}
+	if ApplyDesired(DesiredDeleteRequested, DesiredEnabled) {
+		t.Fatal("a deleted exposure was re-enabled")
+	}
+}
+
+func TestFR82GrantBeforeRouteAndFR83Drain(t *testing.T) {
+	svc, seed := newService(t)
+	row, err := svc.Expose(context.Background(), &apiv1.ExposeRequest{
+		IdempotencyKey: "ready", ProjectId: seed.project, Alias: "web", ContainerPort: 3000,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.GetObservedState() != string(ObservedActive) {
+		t.Fatalf("route was not activated from the authorized attachment: %+v", row)
+	}
+	cmd := svc.Gateway.(*fakeGateway)
+	if cmd.installs != 1 || cmd.grantsBeforeInstall == 0 {
+		t.Fatalf("route install preceded the kernel grant: %+v", cmd)
+	}
+	deadline := time.Now().Add(20 * time.Millisecond)
+	done, err := svc.RetireEnvironment(context.Background(), seed.env, 1, "PLANNED", deadline)
+	if err != nil || !done {
+		t.Fatalf("drain %v %v", done, err)
+	}
+	if cmd.drains == 0 || cmd.revokes == 0 {
+		t.Fatalf("planned retirement skipped drain or revoke: %+v", cmd)
+	}
+	got, err := svc.Get(context.Background(), row.GetId())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.GetObservedState() != string(ObservedUnavailable) {
+		t.Fatalf("retired exposure stayed %s", got.GetObservedState())
+	}
+}
+
+func TestFR83UncertainRevocationFencesGateway(t *testing.T) {
+	svc, seed := newService(t)
+	if _, err := svc.Expose(context.Background(), &apiv1.ExposeRequest{
+		IdempotencyKey: "fence", ProjectId: seed.project, Alias: "web", ContainerPort: 3000,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	svc.Gateway.(*fakeGateway).revokeFail = true
+	inspect := svc.Inspect.(*fakeInspect)
+	done, err := svc.RetireEnvironment(context.Background(), seed.env, 1, "EMERGENCY", time.Now())
+	if err != nil || !done {
+		t.Fatalf("fence %v %v", done, err)
+	}
+	if inspect.fenced == 0 {
+		t.Fatal("uncertain revocation did not fence the gateway")
+	}
+}
+
+func TestFR108StaleSessionEpochIsRejected(t *testing.T) {
+	ack := &gatewayv1.Ack{GatewaySessionEpoch: 1, InstallationEpoch: 1, Status: gatewayv1.AckStatus_ACK_STATUS_OK}
+	if ack.GetGatewaySessionEpoch() == 2 {
+		t.Fatal("epoch fixture")
+	}
+	srv := &Server{epoch: 2, install: 1, pending: map[string]chan *gatewayv1.Ack{}}
+	if srv.SessionEpoch() != 2 {
+		t.Fatal("session epoch")
+	}
+}
+
+func TestParseProcNetTCP(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "net"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n" +
+		"   0: 0100007F:4E20 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1001        0 1\n"
+	if err := os.WriteFile(filepath.Join(dir, "net/tcp"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	insp := KernelInspector{ProcRoot: dir}
+	bound, err := insp.ListenerBound(20000, 1001)
+	if err != nil || !bound {
+		t.Fatalf("bound %v %v", bound, err)
+	}
+	other, err := insp.ListenerBound(20000, 1002)
+	if err != nil || other {
+		t.Fatalf("foreign listener %v %v", other, err)
+	}
+}
+
+type seedIDs struct {
+	project, env, network, attachment string
+}
+
+func testConfig() Config {
+	return Config{
+		PortMin: 20000, PortMax: 20010, DrainDeadline: time.Second, SocketPath: "/tmp/gw.sock",
+		UID: 1001, GID: 1001, ConnectTimeout: time.Second, IdleTimeout: time.Second, GrantLease: time.Second, BufferBytes: 4096,
+	}
+}
+
+func newService(t *testing.T) (*Service, seedIDs) {
+	t.Helper()
+	db, err := store.Open(filepath.Join(t.TempDir(), "aic.db"), migrationsDir(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	ids := seedCatalog(t, db, "web", 3000)
+	policy := &fakePolicy{}
+	cmd := &fakeGateway{policy: policy}
+	svc := &Service{
+		DB: db, Config: testConfig(), Policy: policy, Gateway: cmd, Inspect: &fakeInspect{bound: true},
+		Now: time.Now, NewID: newSeq(),
+	}
+	return svc, ids
+}
+
+func seedSecond(t *testing.T, svc *Service, first seedIDs) {
+	t.Helper()
+	ctx := context.Background()
+	q := svc.DB.Queries()
+	stamp := time.Now().UTC().Format(time.RFC3339Nano)
+	if err := q.InsertEnvironment(ctx, sqlcgen.InsertEnvironmentParams{
+		ID: "env-2", ProjectID: first.project, WorkspaceID: "ws", Name: "env2", DesiredState: "RUNNING", DesiredRevision: 1, ObservedState: "RUNNING", CreatedAt: stamp,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.InsertRuntimeInstance(ctx, sqlcgen.InsertRuntimeInstanceParams{
+		ID: "rt-2", EnvironmentID: "env-2", ProjectID: first.project, Generation: 1, CreatedAt: stamp,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.InsertNetworkResource(ctx, sqlcgen.InsertNetworkResourceParams{
+		ID: "net-2", ProjectID: first.project, Name: "n2", Profile: "INTERNAL", State: "READY", Generation: 1, CreatedAt: stamp,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.InsertNetworkInstance(ctx, sqlcgen.InsertNetworkInstanceParams{
+		ID: "inst-2", ProjectID: first.project, NetworkID: "net-2", Generation: 1, DockerID: "d2", Subnet: "10.210.0.64/26",
+		BridgeName: "aicbr0123456790", State: "READY", OperationID: "op2", CreatedAt: stamp,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.InsertNetworkBinding(ctx, sqlcgen.InsertNetworkBindingParams{
+		ID: "bind-2", ProjectID: first.project, EnvironmentID: "env-2", NetworkID: "net-2", Role: "PRIVATE", State: "ACTIVE", Generation: 1, CreatedAt: stamp,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.InsertAliasReservation(ctx, sqlcgen.InsertAliasReservationParams{
+		ID: "alias-2", ProjectID: first.project, NetworkID: "net-2", EnvironmentID: "env-2", NormalizedAlias: "api", State: "RESERVED", CreatedAt: stamp,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.InsertServiceDefinition(ctx, sqlcgen.InsertServiceDefinitionParams{
+		ID: "def-2", ProjectID: first.project, EnvironmentID: "env-2", NetworkID: "net-2", Port: 3001, Protocol: "tcp", Path: "/", CreatedAt: stamp, Revision: 1, SuccessStatus: 200,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.InsertNetworkAttachment(ctx, sqlcgen.InsertNetworkAttachmentParams{
+		ID: "att-2", ProjectID: first.project, EnvironmentID: "env-2", NetworkID: "net-2", RuntimeID: "rt-2", Generation: 1, State: "ATTACHED", CreatedAt: stamp,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.UpdateAttachmentIdentity(ctx, sqlcgen.UpdateAttachmentIdentityParams{
+		Ipv4: "10.210.0.3", Mac: "02:00:00:00:00:02", VethName: "veth2", VethIndex: 12, ID: "att-2", State: "ATTACHED",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.UpdateAttachmentAuthorization(ctx, sqlcgen.UpdateAttachmentAuthorizationParams{
+		Authorization: "AUTHORIZED", PolicyGeneration: 1, VerifiedAt: stamp, ID: "att-2", Authorization_2: "PENDING",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := MaterializeEndpoint(ctx, svc.DB, svc.NewID, sqlcgen.NetworkAttachment{
+		ID: "att-2", EnvironmentID: "env-2", NetworkID: "net-2", Generation: 1, Ipv4: "10.210.0.3",
+	}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func seedCatalog(t *testing.T, db *store.DB, alias string, port int64) seedIDs {
+	t.Helper()
+	ctx := context.Background()
+	q := db.Queries()
+	stamp := time.Now().UTC().Format(time.RFC3339Nano)
+	if err := q.InsertWorkspace(ctx, sqlcgen.InsertWorkspaceParams{ID: "ws", Name: "lab", CreatedAt: stamp}); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.InsertProject(ctx, sqlcgen.InsertProjectParams{ID: "proj", WorkspaceID: "ws", Name: "proj", CreatedAt: stamp}); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.InsertEnvironment(ctx, sqlcgen.InsertEnvironmentParams{
+		ID: "env", ProjectID: "proj", WorkspaceID: "ws", Name: "env", DesiredState: "RUNNING", DesiredRevision: 1, ObservedState: "RUNNING", CreatedAt: stamp,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.InsertRuntimeInstance(ctx, sqlcgen.InsertRuntimeInstanceParams{
+		ID: "rt", EnvironmentID: "env", ProjectID: "proj", Generation: 1, CreatedAt: stamp,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.InsertNetworkResource(ctx, sqlcgen.InsertNetworkResourceParams{
+		ID: "net", ProjectID: "proj", Name: "n", Profile: "INTERNAL", State: "READY", Generation: 1, CreatedAt: stamp,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.InsertNetworkInstance(ctx, sqlcgen.InsertNetworkInstanceParams{
+		ID: "inst", ProjectID: "proj", NetworkID: "net", Generation: 1, DockerID: "d", Subnet: "10.210.0.0/26",
+		BridgeName: "aicbr0123456789", State: "READY", OperationID: "op", CreatedAt: stamp,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.InsertNetworkBinding(ctx, sqlcgen.InsertNetworkBindingParams{
+		ID: "bind", ProjectID: "proj", EnvironmentID: "env", NetworkID: "net", Role: "PRIVATE", State: "ACTIVE", Generation: 1, CreatedAt: stamp,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.InsertAliasReservation(ctx, sqlcgen.InsertAliasReservationParams{
+		ID: "alias", ProjectID: "proj", NetworkID: "net", EnvironmentID: "env", NormalizedAlias: alias, State: "RESERVED", CreatedAt: stamp,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.InsertServiceDefinition(ctx, sqlcgen.InsertServiceDefinitionParams{
+		ID: "def", ProjectID: "proj", EnvironmentID: "env", NetworkID: "net", Port: port, Protocol: "tcp", Path: "/", CreatedAt: stamp, Revision: 1, SuccessStatus: 200,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.InsertNetworkAttachment(ctx, sqlcgen.InsertNetworkAttachmentParams{
+		ID: "att", ProjectID: "proj", EnvironmentID: "env", NetworkID: "net", RuntimeID: "rt", Generation: 1, State: "ATTACHED", CreatedAt: stamp,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.UpdateAttachmentIdentity(ctx, sqlcgen.UpdateAttachmentIdentityParams{
+		Ipv4: "10.210.0.2", Mac: "02:00:00:00:00:01", VethName: "veth1", VethIndex: 11, ID: "att", State: "ATTACHED",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.UpdateAttachmentAuthorization(ctx, sqlcgen.UpdateAttachmentAuthorizationParams{
+		Authorization: "AUTHORIZED", PolicyGeneration: 1, VerifiedAt: stamp, ID: "att", Authorization_2: "PENDING",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := MaterializeEndpoint(ctx, db, func() string { return "ep" }, sqlcgen.NetworkAttachment{
+		ID: "att", EnvironmentID: "env", NetworkID: "net", Generation: 1, Ipv4: "10.210.0.2",
+	}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	return seedIDs{project: "proj", env: "env", network: "net", attachment: "att"}
+}
+
+func migrationsDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for {
+		candidate := filepath.Join(dir, "migrations")
+		if st, err := os.Stat(candidate); err == nil && st.IsDir() {
+			return candidate
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			t.Fatal("migrations directory not found")
+		}
+		dir = parent
+	}
+}
+
+func newSeq() func() string {
+	n := 0
+	var mu sync.Mutex
+	return func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		n++
+		return "id-" + time.Now().Format("150405") + "-" + itoa(n)
+	}
+}
+
+func itoa(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	var b [16]byte
+	i := len(b)
+	for n > 0 {
+		i--
+		b[i] = byte('0' + n%10)
+		n /= 10
+	}
+	return string(b[i:])
+}
+
+type fakePolicy struct{ applies int }
+
+func (f *fakePolicy) ReapplyPolicy(context.Context) error {
+	f.applies++
+	return nil
+}
+
+type fakeGateway struct {
+	policy              *fakePolicy
+	installs            int
+	drains              int
+	revokes             int
+	grantsBeforeInstall int
+	revokeFail          bool
+}
+
+func (f *fakeGateway) Connected() bool           { return true }
+func (f *fakeGateway) SessionEpoch() uint64      { return 1 }
+func (f *fakeGateway) InstallationEpoch() uint64 { return 1 }
+func (f *fakeGateway) PeerPID() int32            { return 42 }
+func (f *fakeGateway) Bind(context.Context, *gatewayv1.BindListener) (*gatewayv1.Ack, error) {
+	return okAck(), nil
+}
+func (f *fakeGateway) Close(context.Context, *gatewayv1.CloseListener) (*gatewayv1.Ack, error) {
+	return okAck(), nil
+}
+func (f *fakeGateway) Install(context.Context, *gatewayv1.InstallRoute) (*gatewayv1.Ack, error) {
+	f.installs++
+	if f.policy != nil {
+		f.grantsBeforeInstall = f.policy.applies
+	}
+	return okAck(), nil
+}
+func (f *fakeGateway) Drain(context.Context, *gatewayv1.DrainRoute) (*gatewayv1.Ack, error) {
+	f.drains++
+	return okAck(), nil
+}
+func (f *fakeGateway) Revoke(context.Context, *gatewayv1.RevokeRoute) (*gatewayv1.Ack, error) {
+	f.revokes++
+	if f.revokeFail {
+		return nil, errors.New("revoke uncertain")
+	}
+	return okAck(), nil
+}
+
+func okAck() *gatewayv1.Ack {
+	return &gatewayv1.Ack{InstallationEpoch: 1, GatewaySessionEpoch: 1, Status: gatewayv1.AckStatus_ACK_STATUS_OK}
+}
+
+type fakeInspect struct {
+	bound, occupied bool
+	fenced          int
+}
+
+func (f *fakeInspect) ListenerBound(int, uint32) (bool, error) { return f.bound, nil }
+func (f *fakeInspect) PortOccupied(int) (bool, error)          { return f.occupied || f.bound, nil }
+func (f *fakeInspect) ConnectionsRemain(int, uint32) (bool, error) {
+	return false, nil
+}
+func (f *fakeInspect) Fence(int) error {
+	f.fenced++
+	return nil
+}

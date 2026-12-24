@@ -276,6 +276,66 @@ func TestUnbindRejectsLiveAttachment(t *testing.T) {
 	}
 }
 
+func TestFR84RetiredAttachmentReleasesAReusedAddress(t *testing.T) {
+	db := openNetworkDB(t)
+	ctx := context.Background()
+	q := db.Queries()
+	if err := q.InsertEnvironment(ctx, sqlcgen.InsertEnvironmentParams{
+		ID: "e", ProjectID: "p", WorkspaceID: "w", Name: "e", DesiredState: "RUNNING", DesiredRevision: 1, ObservedState: "STOPPED", CreatedAt: "t",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.InsertNetworkResource(ctx, sqlcgen.InsertNetworkResourceParams{
+		ID: "n", ProjectID: "p", Name: "net", Profile: "INTERNAL", State: "READY", Generation: 1, CreatedAt: "t",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.InsertNetworkAttachment(ctx, sqlcgen.InsertNetworkAttachmentParams{
+		ID: "a1", ProjectID: "p", EnvironmentID: "e", NetworkID: "n", RuntimeID: "r1", Generation: 1, State: "ATTACHED", CreatedAt: "t",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.UpdateAttachmentIdentity(ctx, sqlcgen.UpdateAttachmentIdentityParams{
+		Ipv4: "10.210.0.2", Mac: "02:00:00:00:00:02", VethName: "veth1", VethIndex: 11, ID: "a1", State: "ATTACHED",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.UpdateAttachmentAuthorization(ctx, sqlcgen.UpdateAttachmentAuthorizationParams{
+		Authorization: "AUTHORIZED", PolicyGeneration: 1, VerifiedAt: "t", ID: "a1", Authorization_2: "PENDING",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.InsertNetworkAttachment(ctx, sqlcgen.InsertNetworkAttachmentParams{
+		ID: "a2", ProjectID: "p", EnvironmentID: "e", NetworkID: "n", RuntimeID: "r2", Generation: 2, State: "VERIFYING", CreatedAt: "t2",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.UpdateAttachmentIdentity(ctx, sqlcgen.UpdateAttachmentIdentityParams{
+		Ipv4: "10.210.0.2", Mac: "02:00:00:00:00:02", VethName: "veth2", VethIndex: 12, ID: "a2", State: "VERIFYING",
+	}); err == nil {
+		t.Fatal("a live attachment kept the reused address")
+	}
+	pool, _ := network.ParseCIDR("10.210.0.0/16")
+	var n int
+	svc := testNetwork(db, memBridges{}, pool, nil, &n)
+	svc.Apply = nil
+	if err := svc.RetireRuntime(ctx, "e", "r1", 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.UpdateAttachmentIdentity(ctx, sqlcgen.UpdateAttachmentIdentityParams{
+		Ipv4: "10.210.0.2", Mac: "02:00:00:00:00:02", VethName: "veth2", VethIndex: 12, ID: "a2", State: "VERIFYING",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	old, err := q.GetNetworkAttachment(ctx, "a1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if old.State != "DETACHED_VERIFIED" || old.Authorization != "REVOKED" {
+		t.Fatalf("retired attachment %+v", old)
+	}
+}
+
 func TestDeclareServiceDoesNotReplaceAlias(t *testing.T) {
 	db := openNetworkDB(t)
 	ctx := context.Background()

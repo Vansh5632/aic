@@ -9,7 +9,7 @@ The repository has an M0 skeleton that builds: `aicd` and `aic` exchange a versi
 ## Which document wins
 
 - **Behavior.** `REQUIREMENTS.MD`. A **V1 invariant** means the platform must enforce it. **V1 direction** means the mechanism is selected and still unproven. **Deferred** means out of scope. A requirement that names a pending mechanism is not a test that has already passed.
-- **Decision and status.** The ADR named by `ARCHITECTURE.MD`. The status line on that ADR is the status. ADR-0008 is proposed for acceptance. The M7 guest checks are recorded in `docs/qualification/m7-2026-12-12.md`. VG-05 was not run. The VG-06 drift limits are recorded in ADR-0008 section 18.6, and the measurement has not been run.
+- **Decision and status.** The ADR named by `ARCHITECTURE.MD`. The status line on that ADR is the status. ADR-0008 is proposed for acceptance. The M7 guest checks are recorded in `docs/qualification/m7-2026-12-12.md`. The M8 guest checks are recorded in `docs/qualification/m8-2026-12-20.md`. That record names a dirty worktree, so M8 is not closed. The stronger FR-84 no-misdelivery claim is not accepted. The VG-06 drift limits are recorded in ADR-0008 section 18.6, and the measurement has not been run.
 - **Picture and open list.** `ARCHITECTURE.MD`, section "Accepted direction and open decisions".
 - **Build order, languages, and directories.** `docs/implementation-roadmap.md`, as a working plan.
 - **Purpose and non-goals.** `PROJECT_VISION.MD`.
@@ -50,7 +50,7 @@ internal/
   api/            gRPC handlers for the CLI (M0)
   buildinfo/      version strings stamped at link time (M0)
 launcher/         Rust crate for aic-launcher
-proto/            launcher/v1, supervisor/v1, api/v1
+proto/            launcher/v1, supervisor/v1, gateway/v1, api/v1
 migrations/
 lab/              Vagrantfile, provisioning, pinned versions
 scripts/          demo-mN.sh
@@ -66,7 +66,7 @@ docs/qualification/
 - `internal/broker` is the only package that opens the Docker client. The sidecar, launcher, gateway, and CLI do not.
 - `internal/systemd` is the only package that opens the systemd D-Bus connection. It uses `github.com/coreos/go-systemd/v22/dbus`. The journal describes the slice effect and does not open D-Bus.
 - `internal/store` owns the SQLite connection, migrations, and sqlc output. Callers do not open their own database.
-- `proto/` is the only schema source. Go and Rust generate from it. Hand-copied message structs are rejected.
+- `proto/` is the only schema source. Go and Rust generate from it. Hand-copied message structs are rejected. The gateway control schema is `proto/gateway/v1`.
 - A new top-level directory needs a reason that matches an ADR. Do not add `pkg/`, a second RPC stack, or an ORM.
 
 ## External-effect order
@@ -100,7 +100,7 @@ Reject a change that breaks any of these. The requirement text in `REQUIREMENTS.
 
 - **FR-32.** V1 is owner-operated isolation. It is not a sandbox for deliberately hostile code, and it is not multi-tenant or kernel-level isolation.
 - **FR-18, FR-31.** Live process memory and undeclared container writable-layer data are outside the durability guarantee.
-- A verification gate in ADR-0006, ADR-0007, or ADR-0008 is unrun until a file under `docs/qualification/` records that run. ADR-0006 gates 1 through 9 are recorded in `docs/qualification/m1-2026-11-27.md`. The M6 cgroup and admission gates are recorded in `docs/qualification/m6-2026-12-10.md`. The M7 guest checks are recorded in `docs/qualification/m7-2026-12-12.md`. VG-05 was not run. The VG-06 drift limits are recorded in ADR-0008 section 18.6, and the measurement has not been run. `userns-remap`, backup, and restore stay unrun. The two gate 5 windows that need the execution journal were not run.
+- A verification gate in ADR-0006, ADR-0007, or ADR-0008 is unrun until a file under `docs/qualification/` records that run. ADR-0006 gates 1 through 9 are recorded in `docs/qualification/m1-2026-11-27.md`. The M6 cgroup and admission gates are recorded in `docs/qualification/m6-2026-12-10.md`. The M7 guest checks are recorded in `docs/qualification/m7-2026-12-12.md`. The M8 guest checks are recorded in `docs/qualification/m8-2026-12-20.md`. That record names a dirty worktree, so M8 is not closed. The stronger FR-84 no-misdelivery claim is not accepted. The VG-06 drift limits are recorded in ADR-0008 section 18.6, and the measurement has not been run. `userns-remap`, backup, and restore stay unrun. The two gate 5 windows that need the execution journal were not run.
 - Subnet prefix length stays per-pool operator configuration. The port pool and the exposure drain deadline are required daemon configuration. The lab fixture is ports 20000 through 29999 and a drain deadline of 10 seconds. Those values are not compiled defaults. M6 pool sizes, `memory.low`, `cpu.weight`, and PSI thresholds are required daemon configuration and are not compiled defaults. The first CPU overcommit experiment is 1.0. Scheduler bypass and aging are deferred.
 - The three ADR-0002 termination durations are daemon configuration. The lab values of 10 seconds, 15 seconds, and 5 seconds are experimental and are not compiled in as platform defaults. A deadline or a delivered signal is not proof of termination.
 

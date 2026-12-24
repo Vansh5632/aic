@@ -11,10 +11,12 @@ import (
 	"log"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	apiv1 "github.com/vansh5632/aic/gen/go/api/v1"
 	"github.com/vansh5632/aic/internal/admission"
+	"github.com/vansh5632/aic/internal/gateway"
 	"github.com/vansh5632/aic/internal/journal"
 	"github.com/vansh5632/aic/internal/lifecycle"
 	"github.com/vansh5632/aic/internal/network"
@@ -31,23 +33,33 @@ var errRequestConflict = errors.New("network request conflicts with a stored fin
 // networkService records network intent, then asks the broker and the firewall
 // helper to realize it. A bridge acknowledgement is not a successful create.
 type networkService struct {
-	DB               *store.DB
-	Bridges          journal.Bridges
-	Pool             network.Interval
-	Prefix           int
-	BridgePrefix     string
-	Extra            []network.Interval
-	Hooks            network.Hooks
-	BootInet         string
-	BootBridge       string
-	QuarantineInet   string
-	QuarantineBridge string
-	Resolver         string
-	Timeout          time.Duration
-	Apply            func(string) ([]byte, error)
-	RetireBoot       func() error
-	Now              func() time.Time
-	NewID            func() string
+	DB                   *store.DB
+	Bridges              journal.Bridges
+	Pool                 network.Interval
+	Prefix               int
+	BridgePrefix         string
+	Extra                []network.Interval
+	Hooks                network.Hooks
+	BootInet             string
+	BootBridge           string
+	QuarantineInet       string
+	QuarantineBridge     string
+	Resolver             string
+	Timeout              time.Duration
+	Apply                func(string) ([]byte, error)
+	RetireBoot           func() error
+	Now                  func() time.Time
+	NewID                func() string
+	GatewayUID           uint32
+	BridgeOutputIdentity bool
+	Exposures            exposureRetirer
+	DrainDeadline        time.Duration
+	policyMu             sync.Mutex
+}
+
+type exposureRetirer interface {
+	RetireNetwork(ctx context.Context, networkID, mode string, deadline time.Time) error
+	Reconcile(ctx context.Context) error
 }
 
 func (s *networkService) CreateNetwork(ctx context.Context, req *apiv1.CreateNetworkRequest) (*apiv1.NetworkResource, error) {
@@ -330,11 +342,106 @@ func (s *networkService) snapshot(ctx context.Context, profile, cidr, bridge str
 	}
 	managed = append(managed, others...)
 	all = append(all, extraEndpoints...)
-	return network.PolicySnapshot{
+	snap := network.PolicySnapshot{
 		Hooks: s.Hooks, BridgePrefix: s.BridgePrefix, Resolver: s.Resolver,
 		Untouchable: []string{s.BootInet, s.BootBridge, s.QuarantineInet, s.QuarantineBridge},
 		Managed:     managed, Protected: protected, Endpoints: all,
-	}, nil
+		GatewayUID: s.GatewayUID, BridgeOutputIdentity: s.BridgeOutputIdentity,
+	}
+	if err := s.loadGatewayPolicy(ctx, &snap); err != nil {
+		return network.PolicySnapshot{}, err
+	}
+	return snap, nil
+}
+
+func (s *networkService) loadGatewayPolicy(ctx context.Context, snap *network.PolicySnapshot) error {
+	if s.DB == nil || snap.GatewayUID == 0 {
+		return nil
+	}
+	q := s.DB.Queries()
+	listeners, err := q.ListLiveListenerReservations(ctx)
+	if err != nil {
+		return err
+	}
+	for _, row := range listeners {
+		if row.State == "BOUND" || row.State == "BINDING" {
+			snap.GatewayPorts = append(snap.GatewayPorts, int(row.HostPort))
+		}
+	}
+	grants, err := q.ListLiveGatewayGrants(ctx)
+	if err != nil {
+		return err
+	}
+	for _, row := range grants {
+		if row.State != "PENDING" && row.State != "VERIFIED" {
+			continue
+		}
+		snap.GatewayGrants = append(snap.GatewayGrants, network.GatewayGrant{
+			Bridge: row.Bridge, IfIndex: int(row.VethIndex), MAC: row.Mac, IP: row.Ipv4, Port: int(row.Port),
+		})
+	}
+	return nil
+}
+
+// ReapplyPolicy compiles every live network plus the current gateway grants,
+// applies the ruleset, and verifies the observed kernel policy.
+func (s *networkService) ReapplyPolicy(ctx context.Context) error {
+	s.policyMu.Lock()
+	defer s.policyMu.Unlock()
+	if s.Apply == nil {
+		return fmt.Errorf("firewall helper is required")
+	}
+	instances, err := s.DB.Queries().ListNetworkInstances(ctx)
+	if err != nil {
+		return err
+	}
+	var profile, cidr, bridge string
+	var endpoints []network.EndpointIdentity
+	for _, inst := range instances {
+		res, err := s.DB.Queries().GetNetworkResource(ctx, inst.NetworkID)
+		if err != nil {
+			return err
+		}
+		if res.State == string(network.Deleted) || inst.Generation != res.Generation {
+			continue
+		}
+		if cidr == "" {
+			profile, cidr, bridge = res.Profile, inst.Subnet, inst.BridgeName
+			rows, err := s.DB.Queries().ListNetworkEndpoints(ctx, inst.NetworkID)
+			if err != nil {
+				return err
+			}
+			for _, row := range rows {
+				endpoints = append(endpoints, network.EndpointIdentity{
+					IfIndex: int(row.VethIndex), MAC: row.Mac, IP: row.Ipv4,
+					Bridge: inst.BridgeName, Profile: res.Profile, Role: row.Role,
+				})
+			}
+		}
+	}
+	if cidr == "" {
+		return fmt.Errorf("no live network is available for a policy reapply")
+	}
+	snap, err := s.snapshot(ctx, profile, cidr, bridge, endpoints)
+	if err != nil {
+		return err
+	}
+	body, _, err := network.Compile(snap)
+	if err != nil {
+		return err
+	}
+	observed, err := s.Apply(body)
+	if err != nil {
+		return err
+	}
+	parsed, err := network.ParseNFTJSON(observed)
+	if err != nil {
+		return err
+	}
+	if err := network.RulesCover(snap, parsed); err != nil {
+		return fmt.Errorf("observed policy does not cover the gateway grants: %w", err)
+	}
+	return nil
 }
 
 // otherLiveNetworks returns every current bridge except the one being compiled.
@@ -467,7 +574,13 @@ func (s *networkService) noteQuarantine(ctx context.Context, resourceID string, 
 		flag = 1
 	}
 	_, err = q.SetNetworkQuarantine(ctx, sqlcgen.SetNetworkQuarantineParams{Quarantined: flag, ID: resourceID})
-	return err
+	if err != nil {
+		return err
+	}
+	if s.Exposures != nil {
+		return s.Exposures.RetireNetwork(ctx, resourceID, "EMERGENCY", s.Now().Add(s.DrainDeadline))
+	}
+	return nil
 }
 
 func (s *networkService) BindNetwork(ctx context.Context, req *apiv1.BindNetworkRequest) (string, string, error) {
@@ -503,6 +616,11 @@ func (s *networkService) UnbindNetwork(ctx context.Context, req *apiv1.UnbindNet
 	if live > 0 {
 		return "", "", fmt.Errorf("environment %s still has a live attachment: %w", req.GetEnvironmentId(), admission.ErrRejected)
 	}
+	if s.Exposures != nil {
+		if err := s.Exposures.RetireNetwork(ctx, req.GetNetworkId(), "EMERGENCY", s.Now().Add(s.DrainDeadline)); err != nil {
+			return "", "", err
+		}
+	}
 	if _, err := q.UpdateNetworkBindingState(ctx, sqlcgen.UpdateNetworkBindingStateParams{State: "REVOKING", ID: binding.ID, State_2: binding.State}); err != nil {
 		return "", "", err
 	}
@@ -533,6 +651,11 @@ func (s *networkService) DeleteNetwork(ctx context.Context, id, key string) (*ap
 	}
 	if active > 0 {
 		return nil, fmt.Errorf("network %s still has a binding: %w", id, admission.ErrRejected)
+	}
+	if s.Exposures != nil {
+		if err := s.Exposures.RetireNetwork(ctx, id, "EMERGENCY", s.Now().Add(s.DrainDeadline)); err != nil {
+			return nil, err
+		}
 	}
 	current := network.State(res.State)
 	if _, ok := network.ApplyNetwork(current, network.EvDeleteRequested); !ok {
@@ -764,7 +887,129 @@ func (s *networkService) authorizeAttachment(ctx context.Context, row sqlcgen.Ne
 	if err != nil || rows != 1 {
 		return fmt.Errorf("attachment %s authorization was not recorded", row.ID)
 	}
+	updated, err := q.GetNetworkAttachment(ctx, row.ID)
+	if err != nil {
+		return err
+	}
+	if err := gateway.MaterializeEndpoint(ctx, s.DB, s.NewID, updated, s.Now()); err != nil {
+		return err
+	}
+	if s.Exposures != nil {
+		_ = s.Exposures.Reconcile(ctx)
+	}
 	return nil
+}
+
+// RetireRuntime releases one generation's attachment after the container is gone.
+// The address, MAC, and veth stay reserved until that absence is recorded.
+func (s *networkService) RetireRuntime(ctx context.Context, environmentID, runtimeID string, generation int64) error {
+	row, err := s.DB.Queries().GetAttachmentByEnvironment(ctx, sqlcgen.GetAttachmentByEnvironmentParams{
+		EnvironmentID: environmentID, Generation: generation,
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if row.RuntimeID != runtimeID {
+		return fmt.Errorf("attachment %s belongs to runtime %s", row.ID, row.RuntimeID)
+	}
+	if row.State == string(network.DetachedVerified) && row.Authorization == string(network.AuthRevoked) {
+		return gateway.RetireEndpoint(ctx, s.DB, environmentID, s.Now())
+	}
+	q := s.DB.Queries()
+	stamp := s.Now().UTC().Format(time.RFC3339Nano)
+	auth := network.Authorization(row.Authorization)
+	if auth == network.AuthPending {
+		next, ok := network.ApplyAuthorization(auth, network.EvAuthUncertain)
+		if !ok {
+			return fmt.Errorf("attachment %s cannot leave %s", row.ID, auth)
+		}
+		if _, err := q.UpdateAttachmentAuthorization(ctx, sqlcgen.UpdateAttachmentAuthorizationParams{
+			Authorization: string(next), PolicyGeneration: row.PolicyGeneration, VerifiedAt: stamp,
+			ID: row.ID, Authorization_2: row.Authorization,
+		}); err != nil {
+			return err
+		}
+		auth = next
+		row.Authorization = string(next)
+	}
+	if auth == network.AuthAuthorized || auth == network.AuthUnknown {
+		next, ok := network.ApplyAuthorization(auth, network.EvAuthRevoke)
+		if !ok {
+			return fmt.Errorf("attachment %s cannot revoke from %s", row.ID, auth)
+		}
+		if _, err := q.UpdateAttachmentAuthorization(ctx, sqlcgen.UpdateAttachmentAuthorizationParams{
+			Authorization: string(next), PolicyGeneration: row.PolicyGeneration, VerifiedAt: stamp,
+			ID: row.ID, Authorization_2: row.Authorization,
+		}); err != nil {
+			return err
+		}
+		auth = next
+		row.Authorization = string(next)
+	}
+	state := network.AttachmentState(row.State)
+	if state == network.Attached {
+		next, ok := network.ApplyAttachment(state, network.EvAttachDetach)
+		if !ok {
+			return fmt.Errorf("attachment %s cannot detach from %s", row.ID, state)
+		}
+		if _, err := q.UpdateAttachmentState(ctx, sqlcgen.UpdateAttachmentStateParams{
+			State: string(next), ID: row.ID, State_2: row.State,
+		}); err != nil {
+			return err
+		}
+		state = next
+		row.State = string(next)
+	} else if state != network.Detaching && state != network.DetachedVerified && state != network.AttachUnknown {
+		if _, err := q.UpdateAttachmentState(ctx, sqlcgen.UpdateAttachmentStateParams{
+			State: string(network.AttachUnknown), ID: row.ID, State_2: row.State,
+		}); err != nil {
+			return err
+		}
+		state = network.AttachUnknown
+		row.State = string(network.AttachUnknown)
+	}
+	if s.Apply != nil {
+		if err := s.ReapplyPolicy(ctx); err != nil {
+			return err
+		}
+	}
+	if auth == network.AuthRevoking || auth == network.AuthUnknown {
+		next, ok := network.ApplyAuthorization(auth, network.EvAuthAbsent)
+		if !ok {
+			return fmt.Errorf("attachment %s cannot finish revoke from %s", row.ID, auth)
+		}
+		if _, err := q.UpdateAttachmentAuthorization(ctx, sqlcgen.UpdateAttachmentAuthorizationParams{
+			Authorization: string(next), PolicyGeneration: row.PolicyGeneration, VerifiedAt: stamp,
+			ID: row.ID, Authorization_2: row.Authorization,
+		}); err != nil {
+			return err
+		}
+	}
+	if state == network.Detaching {
+		next, ok := network.ApplyAttachment(state, network.EvAttachVerified)
+		if !ok {
+			return fmt.Errorf("attachment %s cannot finish detach", row.ID)
+		}
+		if _, err := q.UpdateAttachmentState(ctx, sqlcgen.UpdateAttachmentStateParams{
+			State: string(next), ID: row.ID, State_2: row.State,
+		}); err != nil {
+			return err
+		}
+	} else if state == network.AttachUnknown {
+		next, ok := network.ApplyAttachment(state, network.EvAttachGone)
+		if !ok {
+			return fmt.Errorf("attachment %s cannot record absence", row.ID)
+		}
+		if _, err := q.UpdateAttachmentState(ctx, sqlcgen.UpdateAttachmentStateParams{
+			State: string(next), ID: row.ID, State_2: row.State,
+		}); err != nil {
+			return err
+		}
+	}
+	return gateway.RetireEndpoint(ctx, s.DB, environmentID, s.Now())
 }
 
 func resourceProto(row sqlcgen.NetworkResource) *apiv1.NetworkResource {

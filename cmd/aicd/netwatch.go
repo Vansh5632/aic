@@ -46,6 +46,9 @@ func watchNetworks(ctx context.Context, nets *networkService, docker *broker.Cli
 			_ = nets.inspectDrift(ctx)
 			_ = nets.authorizePending(ctx)
 			_ = probeServices(ctx, nets, cfg)
+			if nets.Exposures != nil {
+				_ = nets.Exposures.Reconcile(ctx)
+			}
 			tx := func(ctx context.Context, fn func(journal.Queries) error) error {
 				return nets.DB.WithTx(ctx, func(q *sqlcgen.Queries) error { return fn(q) })
 			}

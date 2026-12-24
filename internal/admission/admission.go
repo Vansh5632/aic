@@ -51,13 +51,14 @@ type ProjectIdentities struct {
 
 // Service commits catalog and job records.
 type Service struct {
-	DB         *store.DB
-	Now        func() time.Time
-	NewID      func() string
-	Durations  Durations
-	Identities *ProjectIdentities
-	mu         sync.Mutex
-	pressure   string
+	DB            *store.DB
+	Now           func() time.Time
+	NewID         func() string
+	Durations     Durations
+	DrainDeadline time.Duration
+	Identities    *ProjectIdentities
+	mu            sync.Mutex
+	pressure      string
 }
 
 // New returns a service with random IDs and the current time.

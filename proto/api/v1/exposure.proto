@@ -1,0 +1,76 @@
+syntax = "proto3";
+
+package api.v1;
+
+option go_package = "github.com/vansh5632/aic/gen/go/api/v1;apiv1";
+
+service ExposureService {
+  rpc Expose(ExposeRequest) returns (ExposeResponse);
+  rpc GetExposure(GetExposureRequest) returns (GetExposureResponse);
+  rpc ListExposures(ListExposuresRequest) returns (ListExposuresResponse);
+  rpc DisableExposure(DisableExposureRequest) returns (DisableExposureResponse);
+  rpc DeleteExposure(DeleteExposureRequest) returns (DeleteExposureResponse);
+}
+
+message ServiceExposure {
+  string id = 1;
+  string project_id = 2;
+  string environment_id = 3;
+  string definition_id = 4;
+  string alias = 5;
+  string mode = 6;
+  string scope = 7;
+  string desired_state = 8;
+  string observed_state = 9;
+  int64 generation = 10;
+  int64 host_port = 11;
+  string bind_addr = 12;
+  string created_at = 13;
+}
+
+message ExposeRequest {
+  string idempotency_key = 1;
+  string project_id = 2;
+  string alias = 3;
+  int64 container_port = 4;
+  string network_id = 5;
+  int64 host_port = 6;
+}
+
+message ExposeResponse {
+  ServiceExposure exposure = 1;
+}
+
+message GetExposureRequest {
+  string id = 1;
+}
+
+message GetExposureResponse {
+  ServiceExposure exposure = 1;
+}
+
+message ListExposuresRequest {
+  string project_id = 1;
+}
+
+message ListExposuresResponse {
+  repeated ServiceExposure exposures = 1;
+}
+
+message DisableExposureRequest {
+  string id = 1;
+  string idempotency_key = 2;
+}
+
+message DisableExposureResponse {
+  ServiceExposure exposure = 1;
+}
+
+message DeleteExposureRequest {
+  string id = 1;
+  string idempotency_key = 2;
+}
+
+message DeleteExposureResponse {
+  ServiceExposure exposure = 1;
+}

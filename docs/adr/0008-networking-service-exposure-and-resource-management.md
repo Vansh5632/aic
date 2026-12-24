@@ -1,6 +1,6 @@
 # ADR-0008 — Networking, Service Exposure, and Resource Management
 
-- **Status:** Proposed for acceptance as V1 architectural direction for networking, exposure, and firewall. Resource hierarchy, capacity accounting, scheduling, and pressure admission are superseded where ADR-0014 says so. Section 17 records the 2026-12-10 M7 direction. Section 18 records the 2026-12-11 decisions and supersedes the sentences it names. The clean lab run is `docs/qualification/m7-2026-12-12.md` at commit `90c6116203a2a5d6079a4f72145375a8f2d53a95`. That run accepts the guest checks it lists. It does not accept VG-05, the VG-06 drift measurement, host reboot, or unplanned interface reuse. Section 18.6 records the drift limits, the lab port pool, the lab drain deadline, and probe level 2. Those measurements have not been run. Gate A, Gate A2, and `docs/qualification/m7-2026-12-11.md` do not accept the gates. VG-07 through VG-14 stay the M6 record. M8 is not started.
+- **Status:** Proposed for acceptance as V1 architectural direction for networking, exposure, and firewall. Resource hierarchy, capacity accounting, scheduling, and pressure admission are superseded where ADR-0014 says so. Section 17 records the 2026-12-10 M7 direction. Section 18 records the 2026-12-11 decisions and supersedes the sentences it names. The clean lab run is `docs/qualification/m7-2026-12-12.md` at commit `90c6116203a2a5d6079a4f72145375a8f2d53a95`. That run accepts the guest checks it lists. It does not accept VG-05, the VG-06 drift measurement, host reboot, or unplanned interface reuse. Section 18.6 records the drift limits, the lab port pool, the lab drain deadline, and probe level 2. Those measurements have not been run. Section 19 records the 2026-12-20 M8 implementation choices. The M8 guest checks are recorded in `docs/qualification/m8-2026-12-20.md`. That record names a dirty worktree, so M8 is not closed. The stronger FR-84 no-misdelivery claim is not accepted. Gate A, Gate A2, and `docs/qualification/m7-2026-12-11.md` do not accept the gates. VG-07 through VG-14 stay the M6 record.
 - **Date:** 2026-11-26
 - **Scope:** Single-host Linux/Docker; Phase 1.5.1–1.5.7.
 - **Related:** [ADR-0001](0001-environments-and-jobs.md), [ADR-0002](0002-graceful-environment-shutdown.md), [ADR-0003](0003-job-execution-and-process-supervision.md), [ADR-0004](0004-supervisor-communication.md), [ADR-0005](0005-protected-sidecar-supervision.md), [ADR-0006](0006-secure-job-launching-and-process-control.md), [ADR-0007](0007-storage-persistence-and-consistency.md).
@@ -701,3 +701,31 @@ The lab reconcile period of 30 seconds does not meet the 10-second detection lim
 The exposure port pool and the planned-shutdown drain deadline are required daemon configuration. A missing value refuses that configuration. The lab fixture is ports 20000 through 29999 and a drain deadline of 10 seconds. Those values are not compiled in. Explicit approved ports remain allowed. ADR-0002 step 1 is the shutdown order that uses the drain deadline. VG-05 has not been run.
 
 The cgroupv2 probe experiment uses level 2 for `/aic.slice/aic-probe.service`. The compiler emits `socket cgroupv2 level 2` only when that level is supplied. The M7 runner does not supply it. The match is not accepted by this section.
+
+## 19. M8 exposure gateway choices (2026-12-20)
+
+This section records the implementation choices for M8. The guest checks are recorded in `docs/qualification/m8-2026-12-20.md`. That record names a dirty worktree, so it does not close M8. The stronger FR-84 no-misdelivery claim stays unwritten. The port pool, drain deadline, gateway user, gateway socket, connect timeout, idle timeout, and grant lease stay required daemon configuration. A missing value refuses exposure configuration. The lab fixture remains ports 20000 through 29999 and a drain deadline of 10 seconds. Those values are not compiled in.
+
+### 19.1 Gateway control channel
+
+`aic-gateway` dials `aicd` on a dedicated Unix socket. The CLI socket stays the owner control API. `aicd` accepts the gateway stream only when Linux `SO_PEERCRED` reports the configured gateway user id, and it rejects user id 0. Each accepted `Hello` stores a strictly higher `gateway_session_epoch` and the current `installation_epoch`. A stale epoch is rejected. The authenticated peer process id is retained for emergency physical fencing. Mutual TLS is not added for this host process while sidecar certificate renewal stays open.
+
+The schema is `proto/gateway/v1/gateway.proto`. Every grant, bind, drain, and revoke carries the installation epoch, the gateway session epoch, the exposure and route identity, the runtime and network generations, and one verified endpoint.
+
+### 19.2 `aic expose`
+
+`aic expose <alias> <container-port>` looks up an existing `ServiceDefinition` and alias reservation. It does not declare a service. A missing service, a container port that does not match the definition, or an alias that matches more than one network is rejected. The command creates or re-enables the `ServiceExposure` and returns the stable host port. A later call with the same service returns the same published port. `aic exposure list`, `get`, `disable`, and `delete` inspect and retire an exposure.
+
+### 19.3 Route activation
+
+The listener is reserved when the exposure is enabled. The route is installed when the exposure is `ENABLED`, the listener bind is verified, the attachment is `ATTACHED` and `AUTHORIZED`, the `ServiceEndpoint` is current, and the kernel `GatewayDestinationGrant` is verified. `READY` stays a health observation. It is not authorization. `service_endpoints` rows are written from the verified attachment and retired when that attachment detaches or the runtime stops.
+
+### 19.4 FR-84 and kernel isolation
+
+The gateway user id is the kernel identity. Host `OUTPUT` accepts a gateway packet only toward a current grant, then drops every other packet from that user id. Host `INPUT` accepts a gateway reply only for a current grant and only as established or related traffic, before the managed-bridge input drop. Removing a grant removes both directions, including an established flow. Loopback replies from the gateway to a client on `127.0.0.1` are a separate accept.
+
+V1 keeps the narrowed FR-84 claim: managed retirement is mandatory, and unobserved Docker address reuse is not claimed to be identity-safe. VG-05 records the unexpected-reuse packet result. An optional bridge `output` match on interface index, destination MAC, and destination address may be qualified on the pinned guest. Until that measurement passes, the stronger no-misdelivery claim stays unwritten. Workload TLS identity is outside M8.
+
+### 19.5 Records, drain, and recovery
+
+The durable records are `ServiceExposure`, `ListenerReservation`, `ExposureRoute`, and `GatewayDestinationGrant`. Environment stop, delete, and recreate persist an `exposure_drains` row with the drain deadline then in force. That drain is ADR-0002 step 1 and runs before job cancellation and before the runtime stop. A gateway restart receives a new session epoch, rebinds reserved listeners, and receives fresh grants. It does not reload a saved route table. A grant or a revoke is complete only after the gateway acknowledgement and an inspection of the socket, the kernel grant, or the remaining connections. Unknown gateway state keeps the port reservation. A published port that is occupied on recovery is `PORT_CONFLICT` and is not reassigned.

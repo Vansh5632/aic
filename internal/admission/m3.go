@@ -163,6 +163,26 @@ func (s *Service) Recreate(ctx context.Context, key, projectID, name, image stri
 				return err
 			}
 		}
+		// Recreate retires the current generation. Runtime stopped is legal
+		// only from STOPPING, so a running environment must authorize stop.
+		if fresh.ObservedState == string(lifecycle.EnvRunning) {
+			decision := lifecycle.ApplyEnv(lifecycle.EnvState(fresh.ObservedState), lifecycle.EnvInput{Kind: lifecycle.EnvStopAuthorized})
+			if decision.Class != lifecycle.Valid {
+				return fmt.Errorf("recreate from %s: %w", fresh.ObservedState, ErrRejected)
+			}
+			rows, err = q.UpdateEnvironmentObserved(ctx, sqlcgen.UpdateEnvironmentObservedParams{
+				ObservedState: decision.Next, ID: fresh.ID,
+			})
+			if err != nil {
+				return err
+			}
+			if rows != 1 {
+				return journal.ErrStale
+			}
+		}
+		if err := s.recordDrain(ctx, q, operationID, env.ID); err != nil {
+			return err
+		}
 		return s.enqueueRuntime(ctx, q, fresh, operationID, key)
 	}); err != nil {
 		return sqlcgen.Environment{}, err
@@ -243,6 +263,9 @@ func (s *Service) stopOrDelete(ctx context.Context, key, projectID, name, desire
 				return journal.ErrStale
 			}
 		}
+		if err := s.recordDrain(ctx, q, operationID, current.ID); err != nil {
+			return err
+		}
 		job, err := q.GetActiveJob(ctx, current.ID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
@@ -264,6 +287,31 @@ func (s *Service) stopOrDelete(ctx context.Context, key, projectID, name, desire
 		return sqlcgen.Environment{}, err
 	}
 	return s.DB.Queries().GetEnvironment(ctx, env.ID)
+}
+
+func (s *Service) recordDrain(ctx context.Context, q *sqlcgen.Queries, operationID, environmentID string) error {
+	if s.DrainDeadline <= 0 {
+		return nil
+	}
+	runtimeGen := int64(1)
+	if runtime, err := q.GetLatestRuntime(ctx, environmentID); err == nil {
+		runtimeGen = runtime.Generation
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	now := s.Now().UTC()
+	_, err := q.GetExposureDrainByOperation(ctx, operationID)
+	if err == nil {
+		return nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	return q.InsertExposureDrain(ctx, sqlcgen.InsertExposureDrainParams{
+		OperationID: operationID, EnvironmentID: environmentID, RuntimeGeneration: runtimeGen, Mode: "PLANNED",
+		DrainDeadlineMs: s.DrainDeadline.Milliseconds(), DrainDeadlineAt: now.Add(s.DrainDeadline).Format(time.RFC3339Nano),
+		CreatedAt: now.Format(time.RFC3339Nano),
+	})
 }
 
 func (s *Service) terminateJob(ctx context.Context, q *sqlcgen.Queries, operationID string, job sqlcgen.Job, reason string, durations Durations) error {

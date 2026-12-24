@@ -1,0 +1,176 @@
+syntax = "proto3";
+
+package gateway.v1;
+
+option go_package = "github.com/vansh5632/aic/gen/go/gateway/v1;gatewayv1";
+
+// ErrorCode is the failure a gateway stream reports.
+enum ErrorCode {
+  ERROR_CODE_UNSPECIFIED = 0;
+  ERROR_CODE_STALE_SESSION = 1;
+  ERROR_CODE_STALE_INSTALLATION = 2;
+  ERROR_CODE_REJECTED = 3;
+}
+
+// AckStatus is the gateway's report of one broker command.
+enum AckStatus {
+  ACK_STATUS_UNSPECIFIED = 0;
+  ACK_STATUS_OK = 1;
+  ACK_STATUS_PORT_CONFLICT = 2;
+  ACK_STATUS_FAILED = 3;
+  ACK_STATUS_UNKNOWN = 4;
+}
+
+// GatewayControlService is the authenticated reverse stream from aic-gateway.
+service GatewayControlService {
+  // Connect is the gateway's session. The gateway dials aicd.
+  rpc Connect(stream GatewayMessage) returns (stream BrokerMessage);
+}
+
+// GatewayMessage is one frame from the gateway.
+message GatewayMessage {
+  oneof body {
+    Hello hello = 1;
+    Ack ack = 2;
+    StatusReport status_report = 3;
+  }
+}
+
+// Hello presents the gateway process identity. The claims are not credentials.
+message Hello {
+  string gateway_instance_id = 1;
+  uint32 protocol_version = 2;
+}
+
+// Ack reports the outcome of one broker command.
+message Ack {
+  string request_id = 1;
+  string operation_id = 2;
+  uint64 installation_epoch = 3;
+  uint64 gateway_session_epoch = 4;
+  AckStatus status = 5;
+  string detail = 6;
+  int64 host_port = 7;
+  int64 active_connections = 8;
+  int64 in_flight_dials = 9;
+}
+
+// StatusReport carries the session epoch the gateway was given.
+message StatusReport {
+  uint64 installation_epoch = 1;
+  uint64 gateway_session_epoch = 2;
+  repeated ListenerStatus listeners = 3;
+  repeated RouteStatus routes = 4;
+}
+
+// ListenerStatus is one retained loopback listener.
+message ListenerStatus {
+  string reservation_id = 1;
+  int64 host_port = 2;
+  string bind_addr = 3;
+}
+
+// RouteStatus is one installed or draining route.
+message RouteStatus {
+  string route_id = 1;
+  string exposure_id = 2;
+  int64 host_port = 3;
+  int64 active_connections = 4;
+  int64 in_flight_dials = 5;
+  bool accepting = 6;
+}
+
+// BrokerMessage is one frame from the broker.
+message BrokerMessage {
+  oneof body {
+    HelloReply hello_reply = 1;
+    BindListener bind_listener = 2;
+    CloseListener close_listener = 3;
+    InstallRoute install_route = 4;
+    DrainRoute drain_route = 5;
+    RevokeRoute revoke_route = 6;
+    Superseded superseded = 7;
+    Error error = 8;
+  }
+}
+
+// HelloReply assigns the authoritative gateway session.
+message HelloReply {
+  string session_id = 1;
+  uint64 installation_epoch = 2;
+  uint64 gateway_session_epoch = 3;
+  int64 connect_timeout_ms = 4;
+  int64 idle_timeout_ms = 5;
+  int64 buffer_bytes = 6;
+  int64 grant_lease_ms = 7;
+}
+
+// BindListener asks the gateway to bind and retain one loopback port.
+message BindListener {
+  string request_id = 1;
+  string operation_id = 2;
+  uint64 installation_epoch = 3;
+  uint64 gateway_session_epoch = 4;
+  string reservation_id = 5;
+  string exposure_id = 6;
+  string bind_addr = 7;
+  int64 host_port = 8;
+}
+
+// CloseListener asks the gateway to close one retained listener.
+message CloseListener {
+  string request_id = 1;
+  string operation_id = 2;
+  uint64 installation_epoch = 3;
+  uint64 gateway_session_epoch = 4;
+  string reservation_id = 5;
+  int64 host_port = 6;
+}
+
+// InstallRoute authorizes one verified upstream for one reserved listener.
+message InstallRoute {
+  string request_id = 1;
+  string operation_id = 2;
+  uint64 installation_epoch = 3;
+  uint64 gateway_session_epoch = 4;
+  string route_id = 5;
+  string exposure_id = 6;
+  string reservation_id = 7;
+  int64 host_port = 8;
+  string upstream_ipv4 = 9;
+  int64 upstream_port = 10;
+  int64 route_generation = 11;
+  int64 exposure_generation = 12;
+  int64 service_generation = 13;
+  int64 binding_generation = 14;
+  int64 network_generation = 15;
+  int64 runtime_generation = 16;
+  int64 lease_ms = 17;
+}
+
+// DrainRoute stops new forwards and waits for existing connections.
+message DrainRoute {
+  string request_id = 1;
+  string operation_id = 2;
+  uint64 installation_epoch = 3;
+  uint64 gateway_session_epoch = 4;
+  string route_id = 5;
+  int64 drain_deadline_ms = 6;
+}
+
+// RevokeRoute denies traffic and force-closes immediately.
+message RevokeRoute {
+  string request_id = 1;
+  string operation_id = 2;
+  uint64 installation_epoch = 3;
+  uint64 gateway_session_epoch = 4;
+  string route_id = 5;
+}
+
+// Superseded tells a stream that a newer session replaced it.
+message Superseded {}
+
+// Error rejects the frame that was just received.
+message Error {
+  ErrorCode code = 1;
+}

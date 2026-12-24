@@ -41,21 +41,34 @@ type EndpointIdentity struct {
 	Role    string
 }
 
+// GatewayGrant is one broker-authorized destination for the gateway user.
+type GatewayGrant struct {
+	Bridge  string
+	IfIndex int
+	MAC     string
+	IP      string
+	Port    int
+}
+
 // PolicySnapshot is one deterministic ruleset input.
 type PolicySnapshot struct {
-	Hooks        Hooks
-	BridgePrefix string
-	Untouchable  []string
-	Managed      []ManagedNet
-	Protected    []string
-	Endpoints    []EndpointIdentity
-	Resolver     string
-	ControlIP    string
-	ControlPort  int
-	ProbePath    string
-	ProbePort    int
-	ProbeAddress string
-	ProbeLevel   int
+	Hooks                 Hooks
+	BridgePrefix          string
+	Untouchable           []string
+	Managed               []ManagedNet
+	Protected             []string
+	Endpoints             []EndpointIdentity
+	Resolver              string
+	ControlIP             string
+	ControlPort           int
+	ProbePath             string
+	ProbePort             int
+	ProbeAddress          string
+	ProbeLevel            int
+	GatewayUID            uint32
+	GatewayPorts          []int
+	GatewayGrants         []GatewayGrant
+	BridgeOutputIdentity  bool
 }
 
 // Rule is one compiled or observed firewall rule. Tests and the kernel
@@ -66,7 +79,11 @@ type Rule struct {
 	Daddr   string
 	Iif     int
 	IifName string
+	Oif     int
+	OifName string
 	MAC     string
+	DstMAC  string
+	Skuid   uint32
 	L4      string
 	Dport   string
 	Sport   string
@@ -220,6 +237,79 @@ func compileRules(snap PolicySnapshot) ([]Rule, error) {
 			IifName: snap.ProbePath, Iif: snap.ProbeLevel, Verdict: "accept", Comment: "probe",
 		})
 	}
+	gwRules, err := compileGateway(snap)
+	if err != nil {
+		return nil, err
+	}
+	rules = append(rules, gwRules...)
+	return rules, nil
+}
+
+func compileGateway(snap PolicySnapshot) ([]Rule, error) {
+	if snap.GatewayUID == 0 {
+		if len(snap.GatewayGrants) > 0 || len(snap.GatewayPorts) > 0 {
+			return nil, fmt.Errorf("gateway grants require a gateway user id")
+		}
+		return nil, nil
+	}
+	var rules []Rule
+	rules = append(rules, Rule{
+		Skuid: snap.GatewayUID, OifName: "lo", Saddr: "127.0.0.1", Daddr: "127.0.0.1",
+		L4: "tcp", CT: true, Verdict: "accept", Comment: "gw_loop",
+	})
+	ports := append([]int(nil), snap.GatewayPorts...)
+	sort.Ints(ports)
+	seenPort := map[int]bool{}
+	for _, port := range ports {
+		if port <= 0 || port > 65535 || seenPort[port] {
+			continue
+		}
+		seenPort[port] = true
+		rules = append(rules, Rule{
+			Skuid: snap.GatewayUID, OifName: "lo", Saddr: "127.0.0.1", Daddr: "127.0.0.1",
+			L4: "tcp", Sport: fmt.Sprintf("%d", port), Verdict: "accept", Comment: "gw_loop",
+		})
+	}
+	grants := append([]GatewayGrant(nil), snap.GatewayGrants...)
+	sort.Slice(grants, func(i, j int) bool {
+		if grants[i].IP != grants[j].IP {
+			return grants[i].IP < grants[j].IP
+		}
+		if grants[i].Port != grants[j].Port {
+			return grants[i].Port < grants[j].Port
+		}
+		return grants[i].Bridge < grants[j].Bridge
+	})
+	seen := map[string]bool{}
+	for _, grant := range grants {
+		if grant.Bridge == "" || grant.IP == "" || grant.Port <= 0 || grant.Port > 65535 {
+			return nil, fmt.Errorf("gateway grant is missing a bridge, address, or port")
+		}
+		if snap.BridgeOutputIdentity && (grant.IfIndex <= 0 || grant.MAC == "") {
+			return nil, fmt.Errorf("gateway grant %s has no interface index or MAC", grant.IP)
+		}
+		key := grant.Bridge + "|" + grant.IP + "|" + strconv.Itoa(grant.Port)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		port := fmt.Sprintf("%d", grant.Port)
+		rules = append(rules, Rule{
+			Skuid: snap.GatewayUID, OifName: grant.Bridge, Daddr: grant.IP,
+			L4: "tcp", Dport: port, Verdict: "accept", Comment: "gw_grant",
+		})
+		rules = append(rules, Rule{
+			IifName: grant.Bridge, Saddr: grant.IP, L4: "tcp", Sport: port,
+			CT: true, Verdict: "accept", Comment: "gw_reply",
+		})
+		if snap.BridgeOutputIdentity {
+			rules = append(rules, Rule{
+				Oif: grant.IfIndex, DstMAC: grant.MAC, Daddr: grant.IP,
+				L4: "tcp", Dport: port, Verdict: "accept", Comment: "gw_ident",
+			})
+		}
+	}
+	rules = append(rules, Rule{Skuid: snap.GatewayUID, Verdict: "drop", Comment: "gw_terminal"})
 	return rules, nil
 }
 
@@ -232,13 +322,18 @@ func renderOperational(hooks Hooks, prefix string, rules []Rule) string {
 	fmt.Fprintf(&b, "table inet %s {\n", hooks.InetTable)
 	fmt.Fprintf(&b, "  chain %s {\n    type filter hook forward priority %s; policy accept;\n", hooks.InetChain, hooks.InetPriority)
 	for _, rule := range rules {
-		if rule.L4 == "ip6" || rule.L4 == "arp" || rule.Comment == "probe" || rule.Comment == "bridge_cross" {
+		if rule.L4 == "ip6" || rule.L4 == "arp" || rule.Comment == "probe" || rule.Comment == "bridge_cross" || strings.HasPrefix(rule.Comment, "gw_") {
 			continue
 		}
 		fmt.Fprintf(&b, "    %s\n", renderRule(rule))
 	}
 	b.WriteString("  }\n")
 	fmt.Fprintf(&b, "  chain %s {\n    type filter hook input priority %s; policy accept;\n", inChain, hooks.InetPriority)
+	for _, rule := range rules {
+		if rule.Comment == "gw_reply" {
+			fmt.Fprintf(&b, "    %s\n", renderRule(rule))
+		}
+	}
 	fmt.Fprintf(&b, "    iifname \"%s*\" counter drop comment \"boot_in\"\n", prefix)
 	for _, rule := range rules {
 		if rule.Comment == "control" || rule.Comment == "managed_terminal" {
@@ -250,6 +345,9 @@ func renderOperational(hooks Hooks, prefix string, rules []Rule) string {
 	for _, rule := range rules {
 		if rule.Comment == "probe" && rule.Iif > 0 {
 			fmt.Fprintf(&b, "    socket cgroupv2 level %d \"%s\" ip daddr %s tcp dport %s counter accept comment \"probe\"\n", rule.Iif, rule.IifName, rule.Daddr, rule.Dport)
+		}
+		if rule.Comment == "gw_loop" || rule.Comment == "gw_grant" || rule.Comment == "gw_terminal" {
+			fmt.Fprintf(&b, "    %s\n", renderGatewayRule(rule))
 		}
 	}
 	b.WriteString("  }\n}\n")
@@ -281,8 +379,61 @@ func renderOperational(hooks Hooks, prefix string, rules []Rule) string {
 		fmt.Fprintf(&b, "    %s\n", renderRule(rule))
 	}
 	fmt.Fprintf(&b, "    ibrname \"%s*\" counter drop comment \"bridge_forward\"\n", prefix)
-	b.WriteString("  }\n}\n")
+	b.WriteString("  }\n")
+	ident := false
+	for _, rule := range rules {
+		if rule.Comment == "gw_ident" {
+			ident = true
+			break
+		}
+	}
+	if ident {
+		fmt.Fprintf(&b, "  chain %s_out {\n    type filter hook output priority filter; policy accept;\n", hooks.BridgeChain)
+		for _, rule := range rules {
+			if rule.Comment == "gw_ident" {
+				fmt.Fprintf(&b, "    %s\n", renderGatewayRule(rule))
+			}
+		}
+		b.WriteString("  }\n")
+	}
+	b.WriteString("}\n")
 	return b.String()
+}
+
+func renderGatewayRule(rule Rule) string {
+	var parts []string
+	if rule.Skuid > 0 {
+		parts = append(parts, fmt.Sprintf("meta skuid %d", rule.Skuid))
+	}
+	if rule.OifName != "" {
+		parts = append(parts, fmt.Sprintf("oifname \"%s\"", rule.OifName))
+	}
+	if rule.Oif > 0 {
+		parts = append(parts, fmt.Sprintf("meta oif %d", rule.Oif))
+	}
+	if rule.DstMAC != "" {
+		parts = append(parts, "ether daddr "+rule.DstMAC)
+	}
+	if rule.Saddr != "" {
+		parts = append(parts, "ip saddr "+rule.Saddr)
+	}
+	if rule.Daddr != "" {
+		parts = append(parts, "ip daddr "+rule.Daddr)
+	}
+	if rule.L4 == "tcp" || rule.L4 == "udp" {
+		parts = append(parts, "meta l4proto "+rule.L4)
+		if rule.Dport != "" {
+			parts = append(parts, "th dport "+rule.Dport)
+		}
+		if rule.Sport != "" {
+			parts = append(parts, "th sport "+rule.Sport)
+		}
+	}
+	if rule.CT {
+		parts = append(parts, "ct state established,related")
+	}
+	parts = append(parts, "counter", rule.Verdict, "comment \""+rule.Comment+"\"")
+	return strings.Join(parts, " ")
 }
 
 func renderRule(rule Rule) string {
@@ -338,7 +489,7 @@ func RulesCover(snap PolicySnapshot, rules []Rule) error {
 		if rule.Verdict == "accept" && (rule.L4 == "icmp" || strings.Contains(strings.ToLower(rule.Comment), "icmp")) {
 			return fmt.Errorf("icmp accept is not an approved rule")
 		}
-		if rule.Verdict == "accept" && rule.Saddr == "" && rule.Daddr == "" && rule.Iif == 0 && rule.IifName == "" && rule.Comment != "probe" {
+		if rule.Verdict == "accept" && rule.Saddr == "" && rule.Daddr == "" && rule.Iif == 0 && rule.IifName == "" && rule.Oif == 0 && rule.OifName == "" && rule.Skuid == 0 && rule.Comment != "probe" {
 			return fmt.Errorf("unconditional accept")
 		}
 	}
@@ -368,7 +519,7 @@ func RulesCover(snap PolicySnapshot, rules []Rule) error {
 			if rule.Verdict != "accept" || i >= dropAt {
 				continue
 			}
-			if rule.Comment == "peer" || rule.Comment == "control" || rule.Comment == "probe" {
+			if rule.Comment == "peer" || rule.Comment == "control" || rule.Comment == "probe" || strings.HasPrefix(rule.Comment, "gw_") {
 				continue
 			}
 			if rule.Comment == "dns" && rule.Daddr == snap.Resolver {
@@ -433,6 +584,68 @@ func RulesCover(snap PolicySnapshot, rules []Rule) error {
 			if peerAt < 0 || (termAt >= 0 && peerAt > termAt) {
 				return fmt.Errorf("peers %s and %s have no identity accept before the terminal drop", src.IP, dst.IP)
 			}
+		}
+	}
+	if err := coverGateway(snap, rules); err != nil {
+		return err
+	}
+	return nil
+}
+
+func coverGateway(snap PolicySnapshot, rules []Rule) error {
+	if snap.GatewayUID == 0 {
+		if hasRule(rules, func(r Rule) bool { return strings.HasPrefix(r.Comment, "gw_") }) {
+			return fmt.Errorf("gateway rule present without a gateway user id")
+		}
+		return nil
+	}
+	termAt := indexOf(rules, func(r Rule) bool {
+		return r.Verdict == "drop" && r.Comment == "gw_terminal" && r.Skuid == snap.GatewayUID
+	})
+	if termAt < 0 {
+		return fmt.Errorf("gateway user %d has no terminal drop", snap.GatewayUID)
+	}
+	bootAt := indexOf(rules, func(r Rule) bool { return r.Comment == "boot_in" && r.Verdict == "drop" })
+	if !hasRule(rules, func(r Rule) bool {
+		return r.Verdict == "accept" && r.Comment == "gw_loop" && r.Skuid == snap.GatewayUID && r.OifName == "lo"
+	}) {
+		return fmt.Errorf("gateway user %d has no loopback reply accept", snap.GatewayUID)
+	}
+	for _, grant := range snap.GatewayGrants {
+		port := fmt.Sprintf("%d", grant.Port)
+		grantAt := indexOf(rules, func(r Rule) bool {
+			return r.Verdict == "accept" && r.Comment == "gw_grant" && r.Skuid == snap.GatewayUID && r.Daddr == grant.IP && r.Dport == port && r.OifName == grant.Bridge
+		})
+		if grantAt < 0 || grantAt > termAt {
+			return fmt.Errorf("gateway grant %s:%d is missing or after the terminal drop", grant.IP, grant.Port)
+		}
+		replyAt := indexOf(rules, func(r Rule) bool {
+			return r.Verdict == "accept" && r.Comment == "gw_reply" && r.Saddr == grant.IP && r.Sport == port && r.CT
+		})
+		if replyAt < 0 || (bootAt >= 0 && replyAt > bootAt) {
+			return fmt.Errorf("gateway reply %s:%d is missing or after the bridge input drop", grant.IP, grant.Port)
+		}
+		if snap.BridgeOutputIdentity {
+			if !hasRule(rules, func(r Rule) bool {
+				return r.Verdict == "accept" && r.Comment == "gw_ident" && r.Oif == grant.IfIndex && r.DstMAC == grant.MAC && r.Daddr == grant.IP && r.Dport == port
+			}) {
+				return fmt.Errorf("gateway identity grant %s:%d is missing", grant.IP, grant.Port)
+			}
+		}
+	}
+	for _, rule := range rules {
+		if rule.Comment != "gw_grant" || rule.Verdict != "accept" {
+			continue
+		}
+		found := false
+		for _, grant := range snap.GatewayGrants {
+			if rule.Daddr == grant.IP && rule.Dport == fmt.Sprintf("%d", grant.Port) && rule.OifName == grant.Bridge {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return fmt.Errorf("revoked gateway grant %s:%s is still present", rule.Daddr, rule.Dport)
 		}
 	}
 	return nil
@@ -716,7 +929,11 @@ func applyMatch(rule *Rule, raw json.RawMessage) error {
 				}
 			}
 		case "daddr":
-			rule.Daddr = right
+			if body.Protocol == "ether" {
+				rule.DstMAC = right
+			} else {
+				rule.Daddr = right
+			}
 		case "dport":
 			rule.Dport = right
 			rule.L4 = body.Protocol
@@ -748,12 +965,26 @@ func applyMatch(rule *Rule, raw json.RawMessage) error {
 		switch body.Key {
 		case "iifname", "ibrname":
 			rule.IifName = right
+		case "oifname":
+			rule.OifName = right
 		case "iif":
 			n, err := interfaceIndex(right)
 			if err != nil {
 				return err
 			}
 			rule.Iif = n
+		case "oif":
+			n, err := interfaceIndex(right)
+			if err != nil {
+				return err
+			}
+			rule.Oif = n
+		case "skuid":
+			n, err := strconv.ParseUint(right, 10, 32)
+			if err != nil || n == 0 {
+				return fmt.Errorf("skuid %q is not a user id", right)
+			}
+			rule.Skuid = uint32(n)
 		case "nfproto":
 			if right == "ipv6" {
 				rule.L4 = "ip6"

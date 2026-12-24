@@ -16,6 +16,12 @@ migrations="$dir/migrations"
 image="${M7_IMAGE:-debian:bookworm-slim}"
 export AIC_FIREWALL_HELPER="$fw"
 export AIC_FIREWALL_DIR="${AIC_FIREWALL_DIR:-/var/lib/aic/fw}"
+if ! getent group aic-gateway >/dev/null; then
+  groupadd --system aic-gateway
+fi
+if ! id aic-gateway >/dev/null 2>&1; then
+  useradd --system --gid aic-gateway --home-dir /nonexistent --shell /usr/sbin/nologin --no-create-home aic-gateway
+fi
 # shellcheck disable=SC1091
 source "$dir/pool-args.sh"
 
@@ -132,7 +138,7 @@ start_daemon() {
     --sidecar-cpu-millis 100 --sidecar-memory-bytes 67108864 --sidecar-pids 64 \
     --sidecar-redial 1s --sidecar-cert-lifetime 24h --control-port 17445 --ca-dir "$ca" \
     --storage-root "$storage" --import-root "$import" --git-clone-timeout 60s \
-    "${remap[@]}" "${AIC_POOL_ARGS[@]}" >/tmp/aic-m7-daemon.log 2>&1 &
+    "${remap[@]}" "${AIC_POOL_ARGS[@]}" --gateway-socket "$base/gateway.sock" >/tmp/aic-m7-daemon.log 2>&1 &
   pid="$!"
   local ready=0
   for _ in $(seq 1 50); do
@@ -693,8 +699,8 @@ done
   --sidecar "$sidecar" --sidecar-image "$image" \
   --sidecar-cpu-millis 100 --sidecar-memory-bytes 67108864 --sidecar-pids 64 \
   --sidecar-redial 1s --sidecar-cert-lifetime 24h --control-port 17446 --ca-dir "$exca" \
-  --storage-root "$exstore" --import-root "$eximport" --git-clone-timeout 60s \
-  "${remap[@]}" "${ex_args[@]}" >/tmp/aic-m7-exhaust.log 2>&1 &
+    --storage-root "$exstore" --import-root "$eximport" --git-clone-timeout 60s \
+  "${remap[@]}" "${ex_args[@]}" --gateway-socket "$exbase/gateway.sock" >/tmp/aic-m7-exhaust.log 2>&1 &
 expid=$!
 exready=0
 for _ in $(seq 1 50); do

@@ -65,6 +65,71 @@ type Environment struct {
 	DesiredPids        *int64
 }
 
+type ExposureDrain struct {
+	OperationID       string
+	EnvironmentID     string
+	RuntimeGeneration int64
+	Mode              string
+	DrainDeadlineMs   int64
+	DrainDeadlineAt   string
+	CreatedAt         string
+}
+
+type ExposureRequest struct {
+	ProjectID      string
+	OperationType  string
+	IdempotencyKey string
+	Fingerprint    []byte
+	ResourceID     string
+	OperationID    string
+	CreatedAt      string
+}
+
+type ExposureRoute struct {
+	ID                  string
+	ProjectID           string
+	ExposureID          string
+	EndpointID          string
+	AttachmentID        string
+	ReservationID       string
+	RouteGeneration     int64
+	ExposureGeneration  int64
+	ServiceGeneration   int64
+	BindingGeneration   int64
+	NetworkGeneration   int64
+	RuntimeGeneration   int64
+	InstallationEpoch   int64
+	GatewaySessionEpoch int64
+	UpstreamIpv4        string
+	UpstreamPort        int64
+	State               string
+	ActiveConnections   int64
+	InFlightDials       int64
+	CreatedAt           string
+}
+
+type GatewayDestinationGrant struct {
+	ID              string
+	ProjectID       string
+	ExposureRouteID string
+	Bridge          string
+	VethIndex       int64
+	Mac             string
+	Ipv4            string
+	Port            int64
+	State           string
+	CreatedAt       string
+}
+
+type GatewaySession struct {
+	ID                int64
+	SessionEpoch      int64
+	GatewayInstanceID string
+	PeerPid           int64
+	Connected         int64
+	UpdatedAt         string
+}
+
 type HostPolicy struct {
 	ID                    int64
 	Generation            int64
@@ -96,6 +161,12 @@ type HostPolicy struct {
 	CreatedAt             string
 }
 
+type InstallationState struct {
+	ID                int64
+	InstallationEpoch int64
+	UpdatedAt         string
+}
+
 type Job struct {
 	ID                string
 	EnvironmentID     string
@@ -109,6 +180,17 @@ type Job struct {
 	FinishedAt        *string
 	LaunchSpec        []byte
 	LogMaxBytes       *int64
+}
+
+type ListenerReservation struct {
+	ID         string
+	ProjectID  string
+	ExposureID string
+	BindAddr   string
+	HostPort   int64
+	Published  int64
+	State      string
+	CreatedAt  string
 }
 
 type MountInstance struct {
@@ -353,6 +435,21 @@ type ServiceEndpoint struct {
 	SuccessStreak int64
 	FailureStreak int64
 	ProbeSequence int64
+}
+
+type ServiceExposure struct {
+	ID            string
+	ProjectID     string
+	EnvironmentID string
+	DefinitionID  string
+	NetworkID     string
+	Alias         string
+	Mode          string
+	Scope         string
+	DesiredState  string
+	ObservedState string
+	Generation    int64
+	CreatedAt     string
 }
 
 type Session struct {
