@@ -91,6 +91,7 @@ install -d -m 0700 /var/lib/aic/fw
 install -m 0600 -o root -g root "$dir/boot.nft" /var/lib/aic/fw/boot.nft
 nft -f /var/lib/aic/fw/boot.nft || true
 docker ps -aq --filter "label=aic.environment_id" | xargs -r docker rm -f >/dev/null 2>&1 || true
+docker network ls --format '{{.Name}}' | grep -E '^(aicbr|aic-control)' | xargs -r docker network rm >/dev/null 2>&1 || true
 
 remap=(--remap-user none --project-uid-base 1 --project-gid-base 1 --project-id-count 65534)
 if docker info --format '{{json .SecurityOptions}}' 2>/dev/null | grep -q userns; then
@@ -165,6 +166,13 @@ git -C "$payload/repo" add tracked.txt
 git -C "$payload/repo" commit -m one >/dev/null
 echo two > "$payload/repo/tracked.txt"
 echo local > "$payload/repo/untracked.txt"
+hello_sha="$(sha256sum "$payload/hello.txt" | awk '{print $1}')"
+git_head="$(git -C "$payload/repo" rev-parse HEAD)"
+git_porcelain="$(git -C "$payload/repo" status --porcelain)"
+if ! cli storage chown "$data" --project "$proj" --generation "$data_gen" --idempotency-key br07-chown >/dev/null; then
+  fail "BR-07 source payload chown failed"
+fi
+data_gen="$(cli storage get "$data" | awk '{print $4}')"
 
 net="$(cli network create --project "$proj" --name br07-net --profile INTERNAL --idempotency-key br07-net | awk '{print $1}')"
 ready=0
@@ -210,9 +218,6 @@ else
   cat /tmp/aic-br07-export.txt >&2 || true
 fi
 
-hello_sha="$(sha256sum "$payload/hello.txt" | awk '{print $1}')"
-git_head="$(git -C "$payload/repo" rev-parse HEAD)"
-git_porcelain="$(git -C "$payload/repo" status --porcelain)"
 export_sha="$(sha256sum "$export_root/clean/resources/$data/payload/hello.txt" | awk '{print $1}')"
 if [[ "$hello_sha" != "$export_sha" ]]; then
   fail "BR-07 export checksum did not match the source payload"

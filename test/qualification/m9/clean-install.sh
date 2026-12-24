@@ -121,8 +121,8 @@ pass "BR-07 restore published onto the clean installation"
 
 got="$storage/resources/$DATA/payload"
 got_sha="$(sha256sum "$got/hello.txt" 2>/dev/null | awk '{print $1}')"
-got_head="$(git -C "$got/repo" rev-parse HEAD 2>/dev/null || true)"
-got_porcelain="$(git -C "$got/repo" status --porcelain 2>/dev/null || true)"
+got_head="$(git -c safe.directory="$got/repo" -C "$got/repo" rev-parse HEAD 2>/dev/null || true)"
+got_porcelain="$(git -c safe.directory="$got/repo" -C "$got/repo" status --porcelain 2>/dev/null || true)"
 want_porcelain="$(cat "$bundle/git.porcelain")"
 if [[ "$got_sha" == "$HELLO_SHA" && "$got_head" == "$GIT_HEAD" && "$got_porcelain" == "$want_porcelain" ]]; then
   pass "BR-07 checksums and Git state match"
@@ -218,10 +218,12 @@ else
   fi
   job="$(cli job run --project "$PROJ" --env web --idempotency-key br07-read --log-max-bytes 4096 -- cat /data/hello.txt | awk '{print $1}')"
   status=""
-  for _ in $(seq 1 40); do
+  # Launch waits until the attachment is AUTHORIZED. That check runs on the
+  # lab reconcile period of 30 seconds.
+  for _ in $(seq 1 90); do
     status="$(cli job get "$job" | awk '{print $2}')"
     [[ "$status" == "SUCCEEDED" || "$status" == "FAILED" || "$status" == "CANCELED" ]] && break
-    sleep 0.5
+    sleep 1
   done
   if [[ "$status" == "SUCCEEDED" ]] && cli job logs "$job" | grep -q hello-br07; then
     pass "BR-07 the environment started and read its data"

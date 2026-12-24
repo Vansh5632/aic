@@ -80,6 +80,14 @@ func Restore(ctx context.Context, in RestoreInput) error {
 		if err != nil {
 			return err
 		}
+		row, err := inspect.Queries().GetStorageResource(ctx, res.GetId())
+		if err != nil {
+			return err
+		}
+		uid, gid, err := storage.MapOwner(uint32(row.OwnerUid), uint32(row.OwnerGid), srcOwners, in.Remap)
+		if err != nil {
+			return err
+		}
 		src := filepath.Join(in.From, "resources", res.GetId(), "payload")
 		quota, hasQuota := quotaByResource[res.GetId()]
 		_, err = host.PublishExact(res.GetId(), func(stage string) error {
@@ -94,7 +102,12 @@ func Restore(ctx context.Context, in RestoreInput) error {
 					return err
 				}
 			}
-			return storage.RestorePayload(src, payload, entries, srcOwners, in.Remap)
+			if err := storage.RestorePayload(src, payload, entries, srcOwners, in.Remap); err != nil {
+				return err
+			}
+			// The payload root is not in the file list. The job enters it as
+			// the resource owner, so restore has to set that directory owner.
+			return os.Lchown(payload, int(uid), int(gid))
 		})
 		if err != nil {
 			return err

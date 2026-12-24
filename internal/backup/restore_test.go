@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 
@@ -87,6 +88,36 @@ func TestFR65RestorePublishesAndRewrites(t *testing.T) {
 	}
 }
 
+func TestFR64RestoreOwnsPayloadDirectory(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("payload directory ownership needs root")
+	}
+	src := seedExportOwner(t, 65534, 65534)
+	target := t.TempDir()
+	in := RestoreInput{
+		From: src.export, DB: filepath.Join(target, "aic.db"), Migrations: src.migrations,
+		StorageRoot: filepath.Join(target, "storage"), CADir: filepath.Join(target, "ca"),
+		Socket: filepath.Join(target, "aicd.sock"), UIDBase: 1, GIDBase: 1, IDCount: 8,
+	}
+	if err := os.MkdirAll(in.CADir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := Restore(context.Background(), in); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(filepath.Join(in.StorageRoot, "resources", src.resourceID, "payload"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		t.Fatal("payload stat")
+	}
+	if st.Uid != 65534 || st.Gid != 65534 {
+		t.Fatalf("payload directory owner %d:%d", st.Uid, st.Gid)
+	}
+}
+
 func TestBR06RejectsChangedPayload(t *testing.T) {
 	src := seedExport(t)
 	path := filepath.Join(src.export, "resources", src.resourceID, "payload", "note.txt")
@@ -153,6 +184,11 @@ type seededExport struct {
 
 func seedExport(t *testing.T) seededExport {
 	t.Helper()
+	return seedExportOwner(t, os.Getuid(), os.Getgid())
+}
+
+func seedExportOwner(t *testing.T, uid, gid int) seededExport {
+	t.Helper()
 	db := openBackupDB(t)
 	ctx := context.Background()
 	migrations := findMigrations(t)
@@ -175,7 +211,7 @@ func seedExport(t *testing.T) seededExport {
 	resourceID := "res1"
 	if err := db.Queries().InsertStorageResource(ctx, sqlcgen.InsertStorageResourceParams{
 		ID: resourceID, ProjectID: "p", Kind: "DATA", State: "PROVISIONING", Generation: 1,
-		BackendObjectID: resourceID, OwnerUid: int64(os.Getuid()), OwnerGid: int64(os.Getgid()), CreatedAt: "t",
+		BackendObjectID: resourceID, OwnerUid: int64(uid), OwnerGid: int64(gid), CreatedAt: "t",
 	}); err != nil {
 		t.Fatal(err)
 	}
