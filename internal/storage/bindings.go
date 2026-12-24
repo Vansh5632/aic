@@ -11,6 +11,7 @@ import (
 	"github.com/mattn/go-sqlite3"
 	apiv1 "github.com/vansh5632/aic/gen/go/api/v1"
 	"github.com/vansh5632/aic/internal/journal"
+	"github.com/vansh5632/aic/internal/store"
 	"github.com/vansh5632/aic/internal/store/sqlcgen"
 	"google.golang.org/protobuf/proto"
 )
@@ -40,6 +41,9 @@ func (s *Service) Bind(ctx context.Context, key, projectID, environmentID, resou
 	}
 	var bindingID string
 	err = s.DB.WithImmediateTx(ctx, func(q *sqlcgen.Queries) error {
+		if err := store.RequireOpen(ctx, q); err != nil {
+			return err
+		}
 		existing, err := q.GetOperationByKey(ctx, sqlcgen.GetOperationByKeyParams{
 			ScopeType: "RESOURCE", ScopeID: resourceID, IdempotencyKey: key,
 		})
@@ -155,6 +159,9 @@ func (s *Service) Unbind(ctx context.Context, key, projectID, bindingID string, 
 		return sqlcgen.StorageBinding{}, err
 	}
 	err = s.DB.WithImmediateTx(ctx, func(q *sqlcgen.Queries) error {
+		if err := store.RequireOpen(ctx, q); err != nil {
+			return err
+		}
 		existing, err := q.GetOperationByKey(ctx, sqlcgen.GetOperationByKeyParams{
 			ScopeType: "RESOURCE", ScopeID: current.ResourceID, IdempotencyKey: key,
 		})

@@ -81,6 +81,9 @@ func (s *networkService) CreateNetwork(ctx context.Context, req *apiv1.CreateNet
 	fp := requestFingerprint(req.GetProjectId(), req.GetName(), req.GetProfile())
 	var stored sqlcgen.NetworkRequest
 	err := s.DB.WithImmediateTx(ctx, func(q *sqlcgen.Queries) error {
+		if err := store.RequireOpen(ctx, q); err != nil {
+			return err
+		}
 		got, err := q.GetNetworkRequest(ctx, sqlcgen.GetNetworkRequestParams{
 			ProjectID: req.GetProjectId(), OperationType: opNetworkCreate, IdempotencyKey: req.GetIdempotencyKey(),
 		})
@@ -588,9 +591,14 @@ func (s *networkService) BindNetwork(ctx context.Context, req *apiv1.BindNetwork
 		return "", "", fmt.Errorf("role must be PRIVATE or SHARED: %w", admission.ErrRejected)
 	}
 	id := s.NewID()
-	err := s.DB.Queries().InsertNetworkBinding(ctx, sqlcgen.InsertNetworkBindingParams{
-		ID: id, ProjectID: req.GetProjectId(), EnvironmentID: req.GetEnvironmentId(), NetworkID: req.GetNetworkId(),
-		Role: req.GetRole(), State: "ACTIVE", Generation: 1, CreatedAt: s.Now().UTC().Format(time.RFC3339Nano),
+	err := s.DB.WithImmediateTx(ctx, func(q *sqlcgen.Queries) error {
+		if err := store.RequireOpen(ctx, q); err != nil {
+			return err
+		}
+		return q.InsertNetworkBinding(ctx, sqlcgen.InsertNetworkBindingParams{
+			ID: id, ProjectID: req.GetProjectId(), EnvironmentID: req.GetEnvironmentId(), NetworkID: req.GetNetworkId(),
+			Role: req.GetRole(), State: "ACTIVE", Generation: 1, CreatedAt: s.Now().UTC().Format(time.RFC3339Nano),
+		})
 	})
 	if err != nil {
 		return "", "", err
@@ -599,32 +607,49 @@ func (s *networkService) BindNetwork(ctx context.Context, req *apiv1.BindNetwork
 }
 
 func (s *networkService) UnbindNetwork(ctx context.Context, req *apiv1.UnbindNetworkRequest) (string, string, error) {
-	q := s.DB.Queries()
-	binding, err := q.GetWorkloadBinding(ctx, req.GetEnvironmentId())
-	if err != nil {
-		return "", "", err
-	}
-	if binding.NetworkID != req.GetNetworkId() || binding.ProjectID != req.GetProjectId() {
-		return "", "", fmt.Errorf("binding does not match the request: %w", admission.ErrRejected)
-	}
-	live, err := q.CountLiveAttachments(ctx, sqlcgen.CountLiveAttachmentsParams{
-		EnvironmentID: req.GetEnvironmentId(), NetworkID: req.GetNetworkId(),
+	var binding sqlcgen.NetworkBinding
+	err := s.DB.WithImmediateTx(ctx, func(q *sqlcgen.Queries) error {
+		if err := store.RequireOpen(ctx, q); err != nil {
+			return err
+		}
+		got, err := q.GetWorkloadBinding(ctx, req.GetEnvironmentId())
+		if err != nil {
+			return err
+		}
+		binding = got
+		if binding.NetworkID != req.GetNetworkId() || binding.ProjectID != req.GetProjectId() {
+			return fmt.Errorf("binding does not match the request: %w", admission.ErrRejected)
+		}
+		live, err := q.CountLiveAttachments(ctx, sqlcgen.CountLiveAttachmentsParams{
+			EnvironmentID: req.GetEnvironmentId(), NetworkID: req.GetNetworkId(),
+		})
+		if err != nil {
+			return err
+		}
+		if live > 0 {
+			return fmt.Errorf("environment %s still has a live attachment: %w", req.GetEnvironmentId(), admission.ErrRejected)
+		}
+		return nil
 	})
 	if err != nil {
 		return "", "", err
-	}
-	if live > 0 {
-		return "", "", fmt.Errorf("environment %s still has a live attachment: %w", req.GetEnvironmentId(), admission.ErrRejected)
 	}
 	if s.Exposures != nil {
 		if err := s.Exposures.RetireNetwork(ctx, req.GetNetworkId(), "EMERGENCY", s.Now().Add(s.DrainDeadline)); err != nil {
 			return "", "", err
 		}
 	}
-	if _, err := q.UpdateNetworkBindingState(ctx, sqlcgen.UpdateNetworkBindingStateParams{State: "REVOKING", ID: binding.ID, State_2: binding.State}); err != nil {
-		return "", "", err
-	}
-	if _, err := q.UpdateNetworkBindingState(ctx, sqlcgen.UpdateNetworkBindingStateParams{State: "REMOVED", ID: binding.ID, State_2: "REVOKING"}); err != nil {
+	err = s.DB.WithImmediateTx(ctx, func(q *sqlcgen.Queries) error {
+		if err := store.RequireOpen(ctx, q); err != nil {
+			return err
+		}
+		if _, err := q.UpdateNetworkBindingState(ctx, sqlcgen.UpdateNetworkBindingStateParams{State: "REVOKING", ID: binding.ID, State_2: binding.State}); err != nil {
+			return err
+		}
+		_, err := q.UpdateNetworkBindingState(ctx, sqlcgen.UpdateNetworkBindingStateParams{State: "REMOVED", ID: binding.ID, State_2: "REVOKING"})
+		return err
+	})
+	if err != nil {
 		return "", "", err
 	}
 	return binding.ID, "REMOVED", nil
@@ -636,6 +661,9 @@ func (s *networkService) DeleteNetwork(ctx context.Context, id, key string) (*ap
 	}
 	if s.Bridges == nil || s.Timeout <= 0 {
 		return nil, fmt.Errorf("broker and removal timeout are required: %w", admission.ErrRejected)
+	}
+	if err := store.RequireOpen(ctx, s.DB.Queries()); err != nil {
+		return nil, err
 	}
 	q := s.DB.Queries()
 	res, err := q.GetNetworkResource(ctx, id)
@@ -737,6 +765,9 @@ func (s *networkService) DeclareService(ctx context.Context, req *apiv1.DeclareS
 	id := s.NewID()
 	stamp := s.Now().UTC().Format(time.RFC3339Nano)
 	err = s.DB.WithTx(ctx, func(q *sqlcgen.Queries) error {
+		if err := store.RequireOpen(ctx, q); err != nil {
+			return err
+		}
 		if err := q.InsertAliasReservation(ctx, sqlcgen.InsertAliasReservationParams{
 			ID: s.NewID(), ProjectID: req.GetProjectId(), NetworkID: req.GetNetworkId(), EnvironmentID: req.GetEnvironmentId(),
 			NormalizedAlias: alias, State: "RESERVED", CreatedAt: stamp,
@@ -761,6 +792,13 @@ func (s *networkService) inspectDrift(ctx context.Context) error {
 		return err
 	}
 	for _, row := range rows {
+		res, err := s.DB.Queries().GetNetworkResource(ctx, row.NetworkID)
+		if err != nil {
+			return err
+		}
+		if row.Generation != res.Generation {
+			continue
+		}
 		name := row.DockerID
 		if name == "" {
 			name = row.BridgeName

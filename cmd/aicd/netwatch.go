@@ -44,6 +44,10 @@ func watchNetworks(ctx context.Context, nets *networkService, docker *broker.Cli
 			}
 			last = now
 			_ = nets.inspectDrift(ctx)
+			closed, err := nets.DB.Closed(ctx)
+			if err != nil || closed {
+				continue
+			}
 			_ = nets.authorizePending(ctx)
 			_ = probeServices(ctx, nets, cfg)
 			if nets.Exposures != nil {

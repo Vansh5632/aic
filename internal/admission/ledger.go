@@ -11,6 +11,7 @@ import (
 
 	"github.com/vansh5632/aic/internal/journal"
 	"github.com/vansh5632/aic/internal/lifecycle"
+	"github.com/vansh5632/aic/internal/store"
 	"github.com/vansh5632/aic/internal/store/sqlcgen"
 )
 
@@ -142,6 +143,9 @@ func (s *Service) ReserveRuntime(ctx context.Context, projectID, environmentID s
 		return fmt.Errorf("runtime reservation is incomplete: %w", ErrRejected)
 	}
 	return s.DB.WithImmediateTx(ctx, func(q *sqlcgen.Queries) error {
+		if err := store.RequireOpen(ctx, q); err != nil {
+			return err
+		}
 		allowSuccessor, err := recreateExecuting(ctx, q, environmentID)
 		if err != nil {
 			return err

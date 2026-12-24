@@ -82,6 +82,18 @@ func (XFSQuota) ClearProject(dir string, projid uint32) error {
 	return setQuota(dir, projid, QuotaLimit{})
 }
 
+// ProjectInUse reports whether the filesystem already has a dquot for projid.
+func ProjectInUse(dir string, projid uint32) (bool, error) {
+	got, err := getQuota(dir, projid)
+	if err != nil {
+		if err == unix.ENOENT {
+			return false, nil
+		}
+		return false, err
+	}
+	return got.BlkHard != 0 || got.InoHard != 0 || got.Bcount != 0 || got.Icount != 0, nil
+}
+
 // setProjectTree stamps dir and the inodes already created under it.
 // Project inheritance does not move a child that existed before the flag.
 func setProjectTree(dir string, projid uint32) error {

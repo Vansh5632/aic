@@ -41,6 +41,7 @@ message OperationRequest {
   string service_path = 31;
   string alias = 32;
   string bridge_device = 33;
+  string restore_export_id = 44;
 }
 
 message EnvVar {

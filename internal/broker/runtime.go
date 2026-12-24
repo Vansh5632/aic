@@ -167,6 +167,26 @@ func (c *Client) Stop(ctx context.Context, containerID string, timeoutSeconds in
 	return err
 }
 
+// FindByLabelKey lists containers, including stopped ones, that carry the label key.
+func (c *Client) FindByLabelKey(ctx context.Context, key string) ([]Found, error) {
+	filters := make(client.Filters)
+	filters.Add("label", key)
+	res, err := c.cli.ContainerList(ctx, client.ContainerListOptions{All: true, Filters: filters})
+	if err != nil {
+		return nil, err
+	}
+	found := make([]Found, 0, len(res.Items))
+	for _, item := range res.Items {
+		found = append(found, Found{
+			ID:      item.ID,
+			Running: item.State == container.StateRunning,
+			Status:  item.Status,
+			Labels:  item.Labels,
+		})
+	}
+	return found, nil
+}
+
 // FindByLabels lists containers, including stopped ones, that carry every label.
 func (c *Client) FindByLabels(ctx context.Context, labels map[string]string) ([]Found, error) {
 	filters := make(client.Filters)

@@ -16,6 +16,21 @@ import (
 	"github.com/vansh5632/aic/internal/store/sqlcgen"
 )
 
+func TestFR66CreateWorkspaceRefusedWhenBarrierClosed(t *testing.T) {
+	svc := newSvc(t)
+	ctx := context.Background()
+	exportID := "exp1"
+	if _, err := svc.DB.Queries().CloseMaintenanceBarrier(ctx, sqlcgen.CloseMaintenanceBarrierParams{
+		ExportID: &exportID, UpdatedAt: "t",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := svc.CreateWorkspace(ctx, "k", "lab")
+	if !errors.Is(err, store.ErrMaintenance) {
+		t.Fatalf("got %v", err)
+	}
+}
+
 func TestCreateWorkspaceIdempotent(t *testing.T) {
 	svc := newSvc(t)
 	ctx := context.Background()

@@ -131,10 +131,11 @@ func (c *Client) Attach(ctx context.Context, containerID string) (*Attach, error
 
 // State is the inspected runtime, not a job observation.
 type State struct {
-	Running  bool
-	Status   string
-	Pid      int
-	ExitCode int
+	Running   bool
+	Status    string
+	Pid       int
+	ExitCode  int
+	StartedAt string
 }
 
 // Inspect reads the container from Docker.
@@ -150,7 +151,7 @@ func (c *Client) Inspect(ctx context.Context, containerID string) (State, error)
 	if st == nil {
 		return State{}, nil
 	}
-	return State{Running: st.Running, Status: string(st.Status), Pid: st.Pid, ExitCode: st.ExitCode}, nil
+	return State{Running: st.Running, Status: string(st.Status), Pid: st.Pid, ExitCode: st.ExitCode, StartedAt: st.StartedAt}, nil
 }
 
 // Remove force-removes the container.

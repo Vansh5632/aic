@@ -32,6 +32,7 @@ func newRoot() *cobra.Command {
 	addStorage(root, &socketPath)
 	addNetwork(root, &socketPath)
 	addExposure(root, &socketPath)
+	addBackup(root, &socketPath)
 	root.AddCommand(&cobra.Command{
 		Use:   "version",
 		Short: "Print the client version and the daemon version",

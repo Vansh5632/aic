@@ -39,6 +39,20 @@ type Attempt struct {
 	CreatedAt         string
 }
 
+type BackupExport struct {
+	ID            string
+	Name          string
+	State         string
+	OperationID   string
+	AcceptMissing string
+	CreatedAt     string
+	UpdatedAt     string
+	FinishedAt    *string
+	FileCount     int64
+	ByteCount     int64
+	Failure       string
+}
+
 type EnforcementVerdict struct {
 	ID                string
 	AllocationID      string
@@ -191,6 +205,13 @@ type ListenerReservation struct {
 	Published  int64
 	State      string
 	CreatedAt  string
+}
+
+type MaintenanceBarrier struct {
+	ID        int64
+	Closed    int64
+	ExportID  *string
+	UpdatedAt string
 }
 
 type MountInstance struct {
@@ -370,6 +391,13 @@ type RecoveryFinding struct {
 	Finding   string
 	Exhausted int64
 	CreatedAt string
+}
+
+type RestoreState struct {
+	ID        int64
+	Pending   int64
+	ExportID  *string
+	UpdatedAt string
 }
 
 type RuntimeAllocation struct {

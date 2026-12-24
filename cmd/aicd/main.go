@@ -21,6 +21,7 @@ import (
 	supervisorv1 "github.com/vansh5632/aic/gen/go/supervisor/v1"
 	"github.com/vansh5632/aic/internal/admission"
 	"github.com/vansh5632/aic/internal/api"
+	"github.com/vansh5632/aic/internal/backup"
 	"github.com/vansh5632/aic/internal/broker"
 	"github.com/vansh5632/aic/internal/buildinfo"
 	"github.com/vansh5632/aic/internal/gateway"
@@ -36,6 +37,13 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "restore" {
+		if err := runRestore(os.Args[2:]); err != nil {
+			fmt.Fprintf(os.Stderr, "aicd restore: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
 	socketPath := flag.String("socket", "/run/aic/aicd.sock", "Unix socket to listen on")
 	dbPath := flag.String("db", "/var/lib/aic/aic.db", "SQLite database path")
 	migrationsDir := flag.String("migrations", "migrations", "Directory of SQL migrations")
@@ -56,6 +64,7 @@ func main() {
 	caDir := flag.String("ca-dir", "", "Directory of the host certificate authority")
 	storageRoot := flag.String("storage-root", "", "Host directory that holds project storage")
 	importRoot := flag.String("import-root", "", "Host directory directory imports may copy from")
+	exportRoot := flag.String("export-root", "", "Host directory that holds whole-platform exports")
 	gitTimeout := flag.Duration("git-clone-timeout", 0, "Time limit for one anonymous git clone")
 	remapUser := flag.String("remap-user", "", "Subordinate user, or none")
 	uidBase := flag.Uint("project-uid-base", 0, "First container user id allocated to a project")
@@ -172,7 +181,7 @@ func main() {
 	if err := run(daemonConfig{
 		Socket: *socketPath, DB: *dbPath, Migrations: *migrationsDir, CADir: *caDir,
 		CertLifetime: *certLifetime, ControlPort: *controlPort,
-		StorageRoot: *storageRoot, ImportRoot: *importRoot, GitTimeout: *gitTimeout,
+		StorageRoot: *storageRoot, ImportRoot: *importRoot, ExportRoot: *exportRoot, GitTimeout: *gitTimeout,
 		RemapUser: *remapUser, UIDBase: uint32(*uidBase), GIDBase: uint32(*gidBase), IDCount: uint32(*idCount),
 		Pools: systemd.Pools{
 			HeadroomMemory: *headroomMemory,
@@ -233,6 +242,7 @@ type daemonConfig struct {
 	Policy               journal.Policy
 	StorageRoot          string
 	ImportRoot           string
+	ExportRoot           string
 	GitTimeout           time.Duration
 	RemapUser            string
 	UIDBase              uint32
@@ -274,6 +284,11 @@ func run(cfg daemonConfig) error {
 	if err := storage.PrepareRoots(cfg.StorageRoot, cfg.ImportRoot); err != nil {
 		return err
 	}
+	if cfg.ExportRoot != "" {
+		if err := backup.CheckExportRoot(cfg.ExportRoot, cfg.StorageRoot, cfg.ImportRoot); err != nil {
+			return err
+		}
+	}
 	if err := prepareSocket(socketPath); err != nil {
 		return err
 	}
@@ -297,6 +312,20 @@ func run(cfg daemonConfig) error {
 		return err
 	}
 	defer db.Close()
+	exports := &backup.Service{DB: db, Config: backup.Config{
+		ExportRoot: cfg.ExportRoot, StorageRoot: cfg.StorageRoot, ImportRoot: cfg.ImportRoot,
+		Version: buildinfo.Version, Commit: buildinfo.Commit,
+		UIDBase: cfg.UIDBase, GIDBase: cfg.GIDBase, IDCount: cfg.IDCount,
+		JobUID: cfg.Policy.UID, JobGID: cfg.Policy.GID, RemapUser: cfg.RemapUser,
+		Remap: storage.OwnerMap{
+			Enabled: remap.Enabled, SubuidStart: remap.SubuidStart, SubuidCount: remap.SubuidCount,
+			SubgidStart: remap.SubgidStart, SubgidCount: remap.SubgidCount,
+		},
+	}}
+	if err := exports.Recover(context.Background()); err != nil {
+		_ = lis.Close()
+		return err
+	}
 	catalog := admission.New(db)
 	if err := catalog.EnsurePolicy(context.Background(), cfg.Host); err != nil {
 		_ = lis.Close()
@@ -312,9 +341,16 @@ func run(cfg daemonConfig) error {
 	})
 	files.Quotas = storage.XFSQuota{}
 	files.Admission = catalog
-	if err := catalog.ReconcileIncomplete(context.Background()); err != nil {
+	pendingRestore, err := db.Queries().GetRestoreState(context.Background())
+	if err != nil {
 		_ = lis.Close()
 		return err
+	}
+	if pendingRestore.Pending == 0 {
+		if err := catalog.ReconcileIncomplete(context.Background()); err != nil {
+			_ = lis.Close()
+			return err
+		}
 	}
 	if err := catalog.DisconnectAllSupervisors(context.Background()); err != nil {
 		_ = lis.Close()
@@ -347,6 +383,7 @@ func run(cfg daemonConfig) error {
 		_ = lis.Close()
 		return err
 	}
+	exports.Docker = backupDocker{client: docker}
 	defer docker.Close()
 	driverName, driverVersion, err := docker.CgroupDriver(context.Background())
 	if err != nil {
@@ -393,6 +430,19 @@ func run(cfg daemonConfig) error {
 	if err != nil {
 		_ = lis.Close()
 		return err
+	}
+	if pendingRestore.Pending != 0 {
+		start := &backup.FirstStart{
+			DB: db, Docker: backupDocker{client: docker}, StorageRoot: cfg.StorageRoot,
+			Quotas: storage.XFSQuota{}, Now: time.Now, NewID: catalog.NewID,
+			EnsurePolicy: func(ctx context.Context) error {
+				return catalog.EnsurePolicy(ctx, cfg.Host)
+			},
+		}
+		if err := start.Run(context.Background()); err != nil {
+			_ = lis.Close()
+			return err
+		}
 	}
 	tlsConfig, err := authority.EnsureServer(controlGateway)
 	if err != nil {
@@ -453,6 +503,10 @@ func run(cfg daemonConfig) error {
 	nets.Exposures = exposures
 	loop.Exposures = exposures
 	loop.Attachments = nets
+	if err := nets.RestoreNetworks(context.Background()); err != nil {
+		_ = lis.Close()
+		return err
+	}
 	if err := bumpInstallation(db); err != nil {
 		_ = lis.Close()
 		return err
@@ -493,6 +547,7 @@ func run(cfg daemonConfig) error {
 	go watchNetworks(ctx, nets, docker, cfg.Network)
 	srv := api.NewGRPCServer(api.BuildInfo{Version: buildinfo.Version, Commit: buildinfo.Commit}, catalog, loop, files, nets)
 	apiv1.RegisterExposureServiceServer(srv, &api.ExposureAPI{Exposures: exposures})
+	apiv1.RegisterBackupServiceServer(srv, &api.BackupAPI{Exports: exports})
 	log.Printf("listening on %s and %s", socketPath, cfg.Policy.ControlEndpoint)
 	errCh := make(chan error, 3)
 	go func() {

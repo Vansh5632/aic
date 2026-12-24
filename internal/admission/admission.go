@@ -69,6 +69,9 @@ func New(db *store.DB) *Service {
 func (s *Service) tx() journal.Tx {
 	return func(ctx context.Context, fn func(journal.Queries) error) error {
 		return s.DB.WithTx(ctx, func(q *sqlcgen.Queries) error {
+			if err := store.RequireOpen(ctx, q); err != nil {
+				return err
+			}
 			return fn(q)
 		})
 	}
@@ -166,6 +169,9 @@ func (s *Service) SubmitJob(ctx context.Context, key, environmentID string, spec
 	}
 	var job sqlcgen.Job
 	err = s.DB.WithTx(ctx, func(q *sqlcgen.Queries) error {
+		if err := store.RequireOpen(ctx, q); err != nil {
+			return err
+		}
 		env, err := q.GetEnvironment(ctx, environmentID)
 		if err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
@@ -251,6 +257,9 @@ func (s *Service) AuthorizeLaunch(ctx context.Context, jobID, attemptID string) 
 	}
 	var attempt sqlcgen.Attempt
 	err := s.DB.WithTx(ctx, func(q *sqlcgen.Queries) error {
+		if err := store.RequireOpen(ctx, q); err != nil {
+			return err
+		}
 		job, err := q.GetJob(ctx, jobID)
 		if err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
@@ -300,6 +309,9 @@ func (s *Service) SetDesired(ctx context.Context, environmentID, desired string,
 		return fmt.Errorf("desired state %s: %w", desired, ErrRejected)
 	}
 	return s.DB.WithTx(ctx, func(q *sqlcgen.Queries) error {
+		if err := store.RequireOpen(ctx, q); err != nil {
+			return err
+		}
 		rows, err := q.UpdateEnvironmentDesired(ctx, sqlcgen.UpdateEnvironmentDesiredParams{
 			DesiredState: decision, ID: environmentID, DesiredRevision: revision,
 		})
@@ -347,6 +359,9 @@ func desiredChange(desired string) string {
 func (s *Service) AllocateGeneration(ctx context.Context, environmentID, projectID string) (int64, error) {
 	var generation int64
 	err := s.DB.WithTx(ctx, func(q *sqlcgen.Queries) error {
+		if err := store.RequireOpen(ctx, q); err != nil {
+			return err
+		}
 		raw, err := q.MaxRuntimeGeneration(ctx, environmentID)
 		if err != nil {
 			return err

@@ -18,6 +18,8 @@ When the roadmap and an ADR disagree, the ADR and the requirements win for behav
 
 Go for orchestration and Rust for `aic-launcher` are proposed in ADR-0009. Describe them as the proposed selection. ADR-0009 is not yet accepted.
 
+ADR-0015 is accepted for the M9 backup and restore decisions. It is not implemented and has no qualification run.
+
 ADR-0011 is accepted, including its executable contract. An unlisted transition is rejected. Its qualification run is not recorded.
 
 ## Read before editing
@@ -25,7 +27,7 @@ ADR-0011 is accepted, including its executable contract. An unlisted transition 
 - `PROJECT_VISION.MD` — purpose and deferred product scope
 - `ARCHITECTURE.MD` — model, authority boundaries, non-guarantees, open decisions
 - `REQUIREMENTS.MD` — FR-01 through FR-111
-- `docs/adr/0001-environments-and-jobs.md` through `docs/adr/0011-lifecycle-journal-and-crash-recovery.md`
+- `docs/adr/0001-environments-and-jobs.md` through `docs/adr/0015-backup-and-restore.md`
 - `docs/implementation-roadmap.md` — M0 through M9, the journal pattern, and the directory layout
 
 ## Repository shape
@@ -47,10 +49,11 @@ internal/
   network/        networks, IPAM, aliases, policy compiler
   admission/      capacity ledger, queues
   gateway/        route grants, gateway control
+  backup/         whole-platform export and offline restore (M9, not built)
   api/            gRPC handlers for the CLI (M0)
   buildinfo/      version strings stamped at link time (M0)
 launcher/         Rust crate for aic-launcher
-proto/            launcher/v1, supervisor/v1, gateway/v1, api/v1
+proto/            launcher/v1, supervisor/v1, gateway/v1, api/v1, backup/v1 (M9, not built)
 migrations/
 lab/              Vagrantfile, provisioning, pinned versions
 scripts/          demo-mN.sh
@@ -161,6 +164,7 @@ Each package changes for one reason:
 | `internal/admission` | The capacity ledger and queues |
 | `internal/supervisor` | The reverse gRPC session and its epoch |
 | `internal/gateway` | Route grants and loopback forwarding |
+| `internal/backup` | Whole-platform export, restore, and the manifest |
 | `cmd/aic-fw` | Applying, inspecting, and removing nftables rules |
 | `launcher/` | PID 1: reaping, credentials, and the one job process group |
 | `cmd/aic` | Parsing user commands and printing results |

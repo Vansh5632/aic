@@ -11,6 +11,7 @@ import (
 	"github.com/mattn/go-sqlite3"
 	"github.com/vansh5632/aic/internal/journal"
 	"github.com/vansh5632/aic/internal/lifecycle"
+	"github.com/vansh5632/aic/internal/store"
 	"github.com/vansh5632/aic/internal/store/sqlcgen"
 )
 
@@ -45,6 +46,9 @@ func (s *Service) admitNext(ctx context.Context) (bool, error) {
 	admitted := false
 	err := s.DB.WithImmediateTx(ctx, func(q *sqlcgen.Queries) error {
 		admitted = false
+		if err := store.RequireOpen(ctx, q); err != nil {
+			return err
+		}
 		policy, err := q.GetHostPolicy(ctx)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
@@ -342,6 +346,9 @@ func (s *Service) EnqueueStorage(ctx context.Context, projectID, resourceID, ope
 	}
 	resource := resourceID
 	return s.DB.WithImmediateTx(ctx, func(q *sqlcgen.Queries) error {
+		if err := store.RequireOpen(ctx, q); err != nil {
+			return err
+		}
 		return s.enqueue(ctx, q, QueueStorage, projectID, nil, &resource, operationID, key, Demand{Bytes: bytes, Inodes: inodes})
 	})
 }
@@ -353,6 +360,9 @@ func (s *Service) CancelWaiting(ctx context.Context, projectID, environmentID, r
 		return fmt.Errorf("project is required: %w", ErrRejected)
 	}
 	err := s.DB.WithImmediateTx(ctx, func(q *sqlcgen.Queries) error {
+		if err := store.RequireOpen(ctx, q); err != nil {
+			return err
+		}
 		var rows []sqlcgen.AdmissionRequest
 		var err error
 		switch {
@@ -416,6 +426,9 @@ func (s *Service) SetProjectBudget(ctx context.Context, projectID string, in Bud
 		}
 	}
 	err := s.DB.WithImmediateTx(ctx, func(q *sqlcgen.Queries) error {
+		if err := store.RequireOpen(ctx, q); err != nil {
+			return err
+		}
 		if _, err := q.GetProject(ctx, projectID); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return ErrNotFound

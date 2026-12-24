@@ -234,6 +234,13 @@ func (l *Loop) Pass(ctx context.Context) error {
 	if l.NewID == nil {
 		l.NewID = newID
 	}
+	closed, err := l.DB.Closed(ctx)
+	if err != nil {
+		return err
+	}
+	if closed {
+		return nil
+	}
 	if l.Mounts != nil {
 		if err := l.Mounts.Reconcile(ctx); err != nil {
 			return err
@@ -394,6 +401,9 @@ func recreateAction(env sqlcgen.Environment, hasRuntime, hasJob bool) lifecycle.
 }
 
 func (l *Loop) create(ctx context.Context, env sqlcgen.Environment, runtime sqlcgen.RuntimeInstance, hasRuntime bool, found []Container) error {
+	if err := l.requireOpen(ctx); err != nil {
+		return err
+	}
 	workloads, sidecars := splitRoles(found)
 	if len(workloads) > 1 || len(sidecars) > 1 {
 		return l.markUnknown(ctx, env)
@@ -717,6 +727,9 @@ func (l *Loop) absent(ctx context.Context, env sqlcgen.Environment, runtime sqlc
 }
 
 func (l *Loop) start(ctx context.Context, env sqlcgen.Environment, runtime sqlcgen.RuntimeInstance) error {
+	if err := l.requireOpen(ctx); err != nil {
+		return err
+	}
 	if runtime.ContainerID == nil || *runtime.ContainerID == "" {
 		return nil
 	}
@@ -769,6 +782,9 @@ func (l *Loop) start(ctx context.Context, env sqlcgen.Environment, runtime sqlcg
 }
 
 func (l *Loop) launch(ctx context.Context, env sqlcgen.Environment, runtime sqlcgen.RuntimeInstance, job sqlcgen.Job) error {
+	if err := l.requireOpen(ctx); err != nil {
+		return err
+	}
 	if runtime.ContainerID == nil || *runtime.ContainerID == "" {
 		return nil
 	}
@@ -1046,6 +1062,9 @@ func (l *Loop) stop(ctx context.Context, env sqlcgen.Environment, runtime sqlcge
 }
 
 func (l *Loop) remove(ctx context.Context, env sqlcgen.Environment, runtime sqlcgen.RuntimeInstance) error {
+	if err := l.requireOpen(ctx); err != nil {
+		return err
+	}
 	if l.Capacity != nil {
 		if err := l.reserveSuccessor(ctx, env, runtime); err != nil {
 			return err
@@ -1292,19 +1311,30 @@ func decodeLaunch(blob []byte) (apiv1.LaunchSpec, bool) {
 	return spec, true
 }
 
-func (l *Loop) applyEnv(ctx context.Context, environmentID string, kind lifecycle.EnvEventKind) error {
-	env, err := l.DB.Queries().GetEnvironment(ctx, environmentID)
-	if err != nil {
-		return err
-	}
-	decision := lifecycle.ApplyEnv(lifecycle.EnvState(env.ObservedState), lifecycle.EnvInput{Kind: kind})
-	if decision.Class != lifecycle.Valid || decision.Next == env.ObservedState {
-		return nil
-	}
-	_, err = l.DB.Queries().UpdateEnvironmentObserved(ctx, sqlcgen.UpdateEnvironmentObservedParams{
-		ObservedState: decision.Next, ID: environmentID,
+func (l *Loop) requireOpen(ctx context.Context) error {
+	return l.DB.WithTx(ctx, func(q *sqlcgen.Queries) error {
+		return store.RequireOpen(ctx, q)
 	})
-	return err
+}
+
+func (l *Loop) applyEnv(ctx context.Context, environmentID string, kind lifecycle.EnvEventKind) error {
+	return l.DB.WithTx(ctx, func(q *sqlcgen.Queries) error {
+		if err := store.RequireOpen(ctx, q); err != nil {
+			return err
+		}
+		env, err := q.GetEnvironment(ctx, environmentID)
+		if err != nil {
+			return err
+		}
+		decision := lifecycle.ApplyEnv(lifecycle.EnvState(env.ObservedState), lifecycle.EnvInput{Kind: kind})
+		if decision.Class != lifecycle.Valid || decision.Next == env.ObservedState {
+			return nil
+		}
+		_, err = q.UpdateEnvironmentObserved(ctx, sqlcgen.UpdateEnvironmentObservedParams{
+			ObservedState: decision.Next, ID: environmentID,
+		})
+		return err
+	})
 }
 
 func (l *Loop) forceObserved(ctx context.Context, environmentID string, from, to lifecycle.EnvState) error {
@@ -1343,6 +1373,9 @@ func (l *Loop) ensureAttempt(ctx context.Context, job sqlcgen.Job, generation in
 		ID: l.NewID(), JobID: job.ID, EnvironmentID: job.EnvironmentID, ProjectID: job.ProjectID, CreatedAt: now,
 	}
 	err = l.DB.WithTx(ctx, func(q *sqlcgen.Queries) error {
+		if err := store.RequireOpen(ctx, q); err != nil {
+			return err
+		}
 		rows, err := q.UpdateJobStatus(ctx, sqlcgen.UpdateJobStatusParams{
 			Status: decision.Next, TerminationReason: job.TerminationReason, ExitCode: job.ExitCode,
 			StartedAt: &now, FinishedAt: job.FinishedAt, ID: job.ID, Revision: job.Revision,

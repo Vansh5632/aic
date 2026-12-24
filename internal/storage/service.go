@@ -64,7 +64,12 @@ func New(db *store.DB, cfg Config) *Service {
 
 func (s *Service) tx() journal.Tx {
 	return func(ctx context.Context, fn func(journal.Queries) error) error {
-		return s.DB.WithTx(ctx, func(q *sqlcgen.Queries) error { return fn(q) })
+		return s.DB.WithTx(ctx, func(q *sqlcgen.Queries) error {
+			if err := store.RequireOpen(ctx, q); err != nil {
+				return err
+			}
+			return fn(q)
+		})
 	}
 }
 
@@ -256,6 +261,9 @@ func (s *Service) markDeleting(ctx context.Context, row sqlcgen.StorageResource,
 		return fmt.Errorf("resource generation: %w", journal.ErrStale)
 	}
 	return s.DB.WithImmediateTx(ctx, func(q *sqlcgen.Queries) error {
+		if err := store.RequireOpen(ctx, q); err != nil {
+			return err
+		}
 		bindings, err := q.CountLiveBindings(ctx, row.ID)
 		if err != nil {
 			return err

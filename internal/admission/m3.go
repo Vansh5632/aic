@@ -10,6 +10,7 @@ import (
 	apiv1 "github.com/vansh5632/aic/gen/go/api/v1"
 	"github.com/vansh5632/aic/internal/journal"
 	"github.com/vansh5632/aic/internal/lifecycle"
+	"github.com/vansh5632/aic/internal/store"
 	"github.com/vansh5632/aic/internal/store/sqlcgen"
 	"google.golang.org/protobuf/proto"
 )
@@ -357,6 +358,9 @@ func (s *Service) record(ctx context.Context, projectID, key, targetID string, r
 	}
 	operationID := s.NewID()
 	return s.DB.WithTx(ctx, func(q *sqlcgen.Queries) error {
+		if err := store.RequireOpen(ctx, q); err != nil {
+			return err
+		}
 		existing, err := q.GetOperationByKey(ctx, sqlcgen.GetOperationByKeyParams{
 			ScopeType: scopeProject, ScopeID: projectID, IdempotencyKey: key,
 		})

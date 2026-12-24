@@ -1,0 +1,46 @@
+syntax = "proto3";
+
+package api.v1;
+
+option go_package = "github.com/vansh5632/aic/gen/go/api/v1;apiv1";
+
+service BackupService {
+  rpc CreateBackup(CreateBackupRequest) returns (CreateBackupResponse);
+  rpc GetBackup(GetBackupRequest) returns (GetBackupResponse);
+  rpc ListBackups(ListBackupsRequest) returns (ListBackupsResponse);
+}
+
+message BackupExport {
+  string id = 1;
+  string name = 2;
+  string state = 3;
+  string created_at = 4;
+  string updated_at = 5;
+  string finished_at = 6;
+  int64 file_count = 7;
+  int64 byte_count = 8;
+  string failure = 9;
+}
+
+message CreateBackupRequest {
+  string name = 1;
+  repeated string accept_missing = 2;
+}
+
+message CreateBackupResponse {
+  BackupExport export = 1;
+}
+
+message GetBackupRequest {
+  string id = 1;
+}
+
+message GetBackupResponse {
+  BackupExport export = 1;
+}
+
+message ListBackupsRequest {}
+
+message ListBackupsResponse {
+  repeated BackupExport exports = 1;
+}

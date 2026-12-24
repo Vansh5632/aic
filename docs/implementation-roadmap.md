@@ -82,8 +82,9 @@ internal/
   network/      networks, IPAM, aliases, policy compiler
   admission/    capacity ledger, queues
   gateway/      route grants, gateway control
+  backup/       whole-platform export and offline restore (M9)
 launcher/       Rust crate for aic-launcher
-proto/          launcher/v1, supervisor/v1, api/v1
+proto/          launcher/v1, supervisor/v1, api/v1, backup/v1 (M9)
 migrations/
 lab/            Vagrantfile, provisioning scripts, pinned versions
 scripts/        demo-mN.sh scripts
@@ -363,15 +364,29 @@ M8 is complete. The closing run is `docs/qualification/m8-2026-12-24.md`, on a c
 
 ### M9 — Backup, restore, and full qualification
 
+**Prerequisite decision:** ADR-0015. M9 is unstarted. It has two stages, and it is complete when both have a passing record on a clean commit.
+
+#### M9a — Backup and restore
+
 **Build:**
-- Manual quiesced export: maintenance barrier, writer fencing, SQLite Online Backup API copy, payload copy including Git state, manifest with checksums.
-- Offline restore into a clean VM with a new installation epoch.
-- A full run of every gate in ADR-0006, ADR-0007 (FR-66), and ADR-0008 (FR-111) on one pinned VM.
+- `aic backup create`, `list`, and `get`. A durable maintenance barrier, the quiet check, an SQLite Online Backup API copy, a payload copy including Git state, and a manifest with checksums.
+- `aicd restore` into a clean installation, and the first start that creates a new certificate authority and checks the new host before admission.
 
 **Check yourself:**
-- Export, destroy the VM, create a new one, restore. File and Git checksums match. Every environment is stopped. Old sidecar certificates are rejected.
+- Export, move the export off the VM, destroy the VM, create a new one, restore. File and Git checksums match. Every environment is stopped. Old sidecar certificates are rejected.
+- `kill -9 aicd` during an export. After restart the export is `FAILED`, the platform accepts work, and a fresh export succeeds.
+- Restore with a waiting job in the export. The job is `CANCELED` and its command did not run.
+- The gates are BR-01 through BR-10 in ADR-0015.
 
-**Requirements covered:** FR-64, FR-65, FR-109, VG-12, VG-14.
+#### M9b — Full qualification
+
+**Run:**
+- Every gate in ADR-0006, ADR-0007 (FR-66), and ADR-0008 (FR-111) on one pinned VM configuration and one clean commit.
+- The checks no record has accepted, as listed in ADR-0015 D9.
+
+The VG-06 drift run needs a decision first. Detection is required within 10 seconds, and the lab reconcile period is 30 seconds.
+
+**Requirements covered:** FR-64, FR-65 except selective import, FR-109, VG-12, VG-14.
 
 ## Open items that block specific milestones
 
@@ -386,6 +401,8 @@ M8 is complete. The closing run is `docs/qualification/m8-2026-12-24.md`, on a c
 | M6 numeric configuration (pool sizes, `memory.low`, `cpu.weight`, PSI thresholds) | Compiling a default | FR-101, FR-105. The policy is decided. The numbers stay daemon configuration. `internal/systemd` and `github.com/coreos/go-systemd/v22/dbus` are the resolved D-Bus placement. |
 | Heartbeat timing and reconnect backoff | Launcher channel work beyond the M3 log read | ADR-0010 |
 | Log retention, and retrieval from a stopped container | Any work that keeps logs after the launcher exits | ADR-0010 |
+| Encryption scheme for an untrusted backup destination | Exporting to a destination the operator does not trust | ADR-0015 |
+| Drift detection faster than the 30-second lab reconcile period | The M9b VG-06 drift run | ADR-0008 section 18.6, ADR-0015 |
 
 ## Scope note
 

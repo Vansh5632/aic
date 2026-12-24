@@ -98,6 +98,9 @@ func (s *Service) Expose(ctx context.Context, req *apiv1.ExposeRequest) (*apiv1.
 	fp := fingerprint(req.GetProjectId(), alias, fmt.Sprintf("%d", req.GetContainerPort()), req.GetNetworkId(), fmt.Sprintf("%d", req.GetHostPort()))
 	var exposure sqlcgen.ServiceExposure
 	err = s.DB.WithImmediateTx(ctx, func(q *sqlcgen.Queries) error {
+		if err := store.RequireOpen(ctx, q); err != nil {
+			return err
+		}
 		stored, err := q.GetExposureRequest(ctx, sqlcgen.GetExposureRequestParams{
 			ProjectID: req.GetProjectId(), OperationType: opExpose, IdempotencyKey: req.GetIdempotencyKey(),
 		})
@@ -225,6 +228,32 @@ func (s *Service) realize(ctx context.Context, exposureID string) error {
 		return nil
 	}
 	listener, err := q.GetLiveListenerByExposure(ctx, exposureID)
+	if err != nil {
+		return err
+	}
+	if !s.Config.allowsPort(int(listener.HostPort)) {
+		if err := s.moveListener(ctx, listener, ListenerPortConflict); err != nil {
+			return err
+		}
+		return s.setObserved(ctx, exposure, ObservedPortConflict)
+	}
+	if listener.State == string(ListenerUnknown) && s.Inspect != nil {
+		occupied, err := s.Inspect.PortOccupied(int(listener.HostPort))
+		if err != nil {
+			return err
+		}
+		bound, err := s.Inspect.ListenerBound(int(listener.HostPort), s.Config.UID)
+		if err != nil {
+			return err
+		}
+		if occupied && !bound {
+			if err := s.moveListener(ctx, listener, ListenerPortConflict); err != nil {
+				return err
+			}
+			return s.setObserved(ctx, exposure, ObservedPortConflict)
+		}
+	}
+	listener, err = q.GetLiveListenerByExposure(ctx, exposureID)
 	if err != nil {
 		return err
 	}
@@ -518,6 +547,9 @@ func (s *Service) retire(ctx context.Context, id, key, opType string, desired Ex
 	fp := fingerprint(id, string(desired))
 	var exposure sqlcgen.ServiceExposure
 	err := s.DB.WithImmediateTx(ctx, func(q *sqlcgen.Queries) error {
+		if err := store.RequireOpen(ctx, q); err != nil {
+			return err
+		}
 		stored, err := q.GetExposureRequest(ctx, sqlcgen.GetExposureRequestParams{
 			ProjectID: "", OperationType: opType, IdempotencyKey: key,
 		})

@@ -74,6 +74,67 @@ func TestFR81PortAllocationAndPublishedConflict(t *testing.T) {
 	}
 }
 
+func TestBR08RestoredPortOutsideThePoolIsAConflict(t *testing.T) {
+	svc, seed := newService(t)
+	row, err := svc.Expose(context.Background(), &apiv1.ExposeRequest{
+		IdempotencyKey: "pool", ProjectId: seed.project, Alias: "web", ContainerPort: 3000,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener, err := svc.DB.Queries().GetLiveListenerByExposure(context.Background(), row.GetId())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.DB.Queries().UpdateListenerState(context.Background(), sqlcgen.UpdateListenerStateParams{
+		State: string(ListenerUnknown), ID: listener.ID, State_2: listener.State,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	svc.Config.PortMin = 21000
+	svc.Config.PortMax = 21010
+	if err := svc.Reconcile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	got, err := svc.Get(context.Background(), row.GetId())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.GetObservedState() != string(ObservedPortConflict) || got.GetHostPort() != row.GetHostPort() {
+		t.Fatalf("restored port was replaced: %+v", got)
+	}
+}
+
+func TestBR08RestoredPortInUseIsAConflict(t *testing.T) {
+	svc, seed := newService(t)
+	row, err := svc.Expose(context.Background(), &apiv1.ExposeRequest{
+		IdempotencyKey: "busy", ProjectId: seed.project, Alias: "web", ContainerPort: 3000,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener, err := svc.DB.Queries().GetLiveListenerByExposure(context.Background(), row.GetId())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.DB.Queries().UpdateListenerState(context.Background(), sqlcgen.UpdateListenerStateParams{
+		State: string(ListenerUnknown), ID: listener.ID, State_2: listener.State,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	svc.Inspect = &fakeInspect{occupied: true, bound: false}
+	if err := svc.Reconcile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	got, err := svc.Get(context.Background(), row.GetId())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.GetObservedState() != string(ObservedPortConflict) || got.GetHostPort() != row.GetHostPort() {
+		t.Fatalf("occupied restored port was replaced: %+v", got)
+	}
+}
+
 func TestFR81ConcurrentPortAllocation(t *testing.T) {
 	svc, seed := newService(t)
 	seedSecond(t, svc, seed)
