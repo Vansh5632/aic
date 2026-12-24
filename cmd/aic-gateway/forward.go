@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"io"
 	"net"
 	"sync"
 	"time"
@@ -52,22 +51,43 @@ func forward(ctx context.Context, client net.Conn, upstream string, connectTimeo
 		track.mu.Unlock()
 		_ = server.Close()
 	}()
-	_ = client.SetDeadline(time.Now().Add(idleTimeout))
-	_ = server.SetDeadline(time.Now().Add(idleTimeout))
+	refreshIdle(client, idleTimeout)
+	refreshIdle(server, idleTimeout)
 	var wg sync.WaitGroup
 	wg.Add(2)
-	go copyHalf(client, server, bufferBytes, &wg)
-	go copyHalf(server, client, bufferBytes, &wg)
+	go copyHalf(client, server, bufferBytes, idleTimeout, &wg)
+	go copyHalf(server, client, bufferBytes, idleTimeout, &wg)
 	wg.Wait()
 }
 
-func copyHalf(dst, src net.Conn, bufferBytes int, wg *sync.WaitGroup) {
+func copyHalf(dst, src net.Conn, bufferBytes int, idleTimeout time.Duration, wg *sync.WaitGroup) {
 	defer wg.Done()
 	buf := make([]byte, bufferBytes)
-	_, _ = io.CopyBuffer(dst, src, buf)
+	for {
+		refreshIdle(src, idleTimeout)
+		n, err := src.Read(buf)
+		if n > 0 {
+			refreshIdle(dst, idleTimeout)
+			if _, werr := dst.Write(buf[:n]); werr != nil {
+				break
+			}
+			refreshIdle(src, idleTimeout)
+			refreshIdle(dst, idleTimeout)
+		}
+		if err != nil {
+			break
+		}
+	}
 	if cw, ok := dst.(interface{ CloseWrite() error }); ok {
 		_ = cw.CloseWrite()
 	}
+}
+
+func refreshIdle(conn net.Conn, idleTimeout time.Duration) {
+	if idleTimeout <= 0 {
+		return
+	}
+	_ = conn.SetDeadline(time.Now().Add(idleTimeout))
 }
 
 func closeRoute(r *route) {
@@ -80,5 +100,19 @@ func closeRoute(r *route) {
 	r.mu.Unlock()
 	for _, conn := range conns {
 		_ = conn.Close()
+	}
+}
+
+func waitRouteEmpty(item *route, bound time.Duration) (int, int) {
+	deadline := time.Now().Add(bound)
+	for {
+		conns, dials, _ := item.snapshot()
+		if conns == 0 && dials == 0 {
+			return 0, 0
+		}
+		if bound <= 0 || !time.Now().Before(deadline) {
+			return conns, dials
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }

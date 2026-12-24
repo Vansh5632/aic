@@ -381,6 +381,10 @@ func TestProbeContract(t *testing.T) {
 	if err := (ProbeConfig{Interval: time.Second, Timeout: time.Second, SuccessThreshold: 2, FailureThreshold: 3, Freshness: time.Second, Concurrency: 1, BodyLimit: 32, Identity: "cgroupv2", Cgroup: "aic-probe"}).Validate(); err == nil {
 		t.Fatal("relative cgroup path was accepted")
 	}
+	stopped := Advance(Health{State: ObsStopped, Sequence: 3}, ProbeSuccess, 2, 3)
+	if stopped.State != ObsStopped || stopped.Sequence != 3 {
+		t.Fatalf("STOPPED changed to %+v", stopped)
+	}
 	h := Advance(Health{State: ObsUnknown}, ProbeSuccess, 2, 3)
 	if h.State != ObsUnknown || h.Success != 1 {
 		t.Fatalf("one success became %s", h.State)

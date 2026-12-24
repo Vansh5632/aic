@@ -80,3 +80,58 @@ func TestFR82ForwardHalfClose(t *testing.T) {
 	}
 	<-done
 }
+
+func TestIdleForwardStaysUpWhileBytesMove(t *testing.T) {
+	upstream, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer upstream.Close()
+	go func() {
+		conn, err := upstream.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		buf := make([]byte, 8)
+		for {
+			n, err := conn.Read(buf)
+			if n > 0 {
+				_, _ = conn.Write(buf[:n])
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	clientLn, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clientLn.Close()
+	go func() {
+		conn, err := clientLn.Accept()
+		if err != nil {
+			return
+		}
+		item := &route{accepting: true, conns: map[net.Conn]struct{}{}, leaseUntil: time.Now().Add(time.Second)}
+		forward(context.Background(), conn, upstream.Addr().String(), time.Second, 80*time.Millisecond, 64, item)
+	}()
+	cli, err := net.Dial("tcp4", clientLn.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cli.Close()
+	deadline := time.Now().Add(250 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		if _, err := cli.Write([]byte("ping")); err != nil {
+			t.Fatal(err)
+		}
+		_ = cli.SetReadDeadline(time.Now().Add(time.Second))
+		buf := make([]byte, 4)
+		if _, err := io.ReadFull(cli, buf); err != nil {
+			t.Fatalf("idle refresh failed: %v", err)
+		}
+		time.Sleep(40 * time.Millisecond)
+	}
+}

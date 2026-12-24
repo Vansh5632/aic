@@ -438,18 +438,19 @@ type ServiceEndpoint struct {
 }
 
 type ServiceExposure struct {
-	ID            string
-	ProjectID     string
-	EnvironmentID string
-	DefinitionID  string
-	NetworkID     string
-	Alias         string
-	Mode          string
-	Scope         string
-	DesiredState  string
-	ObservedState string
-	Generation    int64
-	CreatedAt     string
+	ID                string
+	ProjectID         string
+	EnvironmentID     string
+	DefinitionID      string
+	NetworkID         string
+	Alias             string
+	Mode              string
+	Scope             string
+	DesiredState      string
+	ObservedState     string
+	Generation        int64
+	CreatedAt         string
+	RequestedHostPort int64
 }
 
 type Session struct {

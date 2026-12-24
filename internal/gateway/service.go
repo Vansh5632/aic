@@ -42,6 +42,7 @@ type Commander interface {
 	SessionEpoch() uint64
 	InstallationEpoch() uint64
 	PeerPID() int32
+	PeerStartTime() uint64
 	Bind(ctx context.Context, req *gatewayv1.BindListener) (*gatewayv1.Ack, error)
 	Close(ctx context.Context, req *gatewayv1.CloseListener) (*gatewayv1.Ack, error)
 	Install(ctx context.Context, req *gatewayv1.InstallRoute) (*gatewayv1.Ack, error)
@@ -54,7 +55,7 @@ type Inspector interface {
 	ListenerBound(port int, uid uint32) (bool, error)
 	PortOccupied(port int) (bool, error)
 	ConnectionsRemain(port int, uid uint32) (bool, error)
-	Fence(pid int) error
+	Fence(pid int, uid uint32, startTime uint64) error
 }
 
 // Service commits exposure intent, then performs the gateway and firewall effects.
@@ -144,6 +145,7 @@ func (s *Service) Expose(ctx context.Context, req *apiv1.ExposeRequest) (*apiv1.
 			ID: id, ProjectID: def.ProjectID, EnvironmentID: def.EnvironmentID, DefinitionID: def.ID,
 			NetworkID: def.NetworkID, Alias: alias, Mode: "TCP_FORWARD", Scope: "LOCAL_ONLY",
 			DesiredState: string(DesiredEnabled), ObservedState: string(ObservedProvisioning), Generation: 1, CreatedAt: stamp,
+			RequestedHostPort: req.GetHostPort(),
 		}); err != nil {
 			return err
 		}
@@ -236,7 +238,9 @@ func (s *Service) realize(ctx context.Context, exposureID string) error {
 			return err
 		}
 		if occupied && !bound {
-			_ = s.moveListener(ctx, listener, ListenerPortConflict)
+			if err := s.moveListener(ctx, listener, ListenerPortConflict); err != nil {
+				return err
+			}
 			return s.setObserved(ctx, exposure, ObservedPortConflict)
 		}
 		if !bound {
@@ -275,7 +279,9 @@ func (s *Service) bind(ctx context.Context, exposure sqlcgen.ServiceExposure, li
 			return err
 		}
 		if occupied && !bound {
-			_ = s.moveListener(ctx, listener, ListenerPortConflict)
+			if err := s.moveListener(ctx, listener, ListenerPortConflict); err != nil {
+				return err
+			}
 			return s.setObserved(ctx, exposure, ObservedPortConflict)
 		}
 	}
@@ -288,26 +294,41 @@ func (s *Service) bind(ctx context.Context, exposure sqlcgen.ServiceExposure, li
 		BindAddr: "127.0.0.1", HostPort: listener.HostPort,
 	})
 	if err != nil {
-		_ = s.moveListener(ctx, sqlcgen.ListenerReservation{ID: listener.ID, State: string(ListenerBinding)}, ListenerUnknown)
+		if moveErr := s.moveListener(ctx, sqlcgen.ListenerReservation{ID: listener.ID, State: string(ListenerBinding)}, ListenerUnknown); moveErr != nil {
+			return moveErr
+		}
 		return err
 	}
 	if ack.GetStatus() == gatewayv1.AckStatus_ACK_STATUS_PORT_CONFLICT {
-		if listener.Published == 1 {
-			_ = s.moveListener(ctx, sqlcgen.ListenerReservation{ID: listener.ID, State: string(ListenerBinding)}, ListenerPortConflict)
+		if listener.Published == 1 || exposure.RequestedHostPort > 0 {
+			if err := s.moveListener(ctx, sqlcgen.ListenerReservation{ID: listener.ID, State: string(ListenerBinding)}, ListenerPortConflict); err != nil {
+				return err
+			}
 			return s.setObserved(ctx, exposure, ObservedPortConflict)
 		}
-		_ = s.moveListener(ctx, sqlcgen.ListenerReservation{ID: listener.ID, State: string(ListenerBinding)}, ListenerReleasing)
-		_ = s.moveListener(ctx, sqlcgen.ListenerReservation{ID: listener.ID, State: string(ListenerReleasing)}, ListenerReleased)
-		return s.reallocate(ctx, exposure)
+		if err := s.moveListener(ctx, sqlcgen.ListenerReservation{ID: listener.ID, State: string(ListenerBinding)}, ListenerPortConflict); err != nil {
+			return err
+		}
+		if err := s.moveListener(ctx, sqlcgen.ListenerReservation{ID: listener.ID, State: string(ListenerPortConflict)}, ListenerReleasing); err != nil {
+			return err
+		}
+		if err := s.moveListener(ctx, sqlcgen.ListenerReservation{ID: listener.ID, State: string(ListenerReleasing)}, ListenerReleased); err != nil {
+			return err
+		}
+		return s.reallocate(ctx, exposure, int(listener.HostPort))
 	}
 	if ack.GetStatus() != gatewayv1.AckStatus_ACK_STATUS_OK {
-		_ = s.moveListener(ctx, sqlcgen.ListenerReservation{ID: listener.ID, State: string(ListenerBinding)}, ListenerUnknown)
+		if err := s.moveListener(ctx, sqlcgen.ListenerReservation{ID: listener.ID, State: string(ListenerBinding)}, ListenerUnknown); err != nil {
+			return err
+		}
 		return fmt.Errorf("gateway bind failed: %s", ack.GetDetail())
 	}
 	if s.Inspect != nil {
 		bound, err := s.Inspect.ListenerBound(int(listener.HostPort), s.Config.UID)
 		if err != nil || !bound {
-			_ = s.moveListener(ctx, sqlcgen.ListenerReservation{ID: listener.ID, State: string(ListenerBinding)}, ListenerUnknown)
+			if moveErr := s.moveListener(ctx, sqlcgen.ListenerReservation{ID: listener.ID, State: string(ListenerBinding)}, ListenerUnknown); moveErr != nil {
+				return moveErr
+			}
 			if err != nil {
 				return err
 			}
@@ -317,16 +338,22 @@ func (s *Service) bind(ctx context.Context, exposure sqlcgen.ServiceExposure, li
 	if err := s.moveListener(ctx, sqlcgen.ListenerReservation{ID: listener.ID, State: string(ListenerBinding)}, ListenerBound); err != nil {
 		return err
 	}
-	_, _ = s.DB.Queries().MarkListenerPublished(ctx, listener.ID)
+	if _, err := s.DB.Queries().MarkListenerPublished(ctx, listener.ID); err != nil {
+		return err
+	}
 	return s.setObserved(ctx, exposure, ObservedListening)
 }
 
-func (s *Service) reallocate(ctx context.Context, exposure sqlcgen.ServiceExposure) error {
+func (s *Service) reallocate(ctx context.Context, exposure sqlcgen.ServiceExposure, conflicted int) error {
 	occupied, err := s.DB.Queries().ListOccupiedHostPorts(ctx)
 	if err != nil {
 		return err
 	}
-	port, err := ChoosePort(s.Config, 0, occupiedSet(occupied))
+	taken := occupiedSet(occupied)
+	if conflicted > 0 {
+		taken[conflicted] = true
+	}
+	port, err := ChoosePort(s.Config, 0, taken)
 	if err != nil {
 		return err
 	}
@@ -414,8 +441,12 @@ func (s *Service) activate(ctx context.Context, exposure sqlcgen.ServiceExposure
 	}
 	if s.Policy != nil {
 		if err := s.Policy.ReapplyPolicy(ctx); err != nil {
-			_ = s.moveGrant(ctx, grantID, GrantPending, GrantUnknown)
-			_ = s.moveRoute(ctx, routeID, RoutePending, RouteUnknown)
+			if moveErr := s.moveGrant(ctx, grantID, GrantPending, GrantUnknown); moveErr != nil {
+				return moveErr
+			}
+			if moveErr := s.moveRoute(ctx, routeID, RoutePending, RouteUnknown); moveErr != nil {
+				return moveErr
+			}
 			return err
 		}
 	}
@@ -434,7 +465,9 @@ func (s *Service) activate(ctx context.Context, exposure sqlcgen.ServiceExposure
 		LeaseMs: s.Config.GrantLease.Milliseconds(),
 	})
 	if err != nil || ack.GetStatus() != gatewayv1.AckStatus_ACK_STATUS_OK {
-		_ = s.moveRoute(ctx, routeID, RouteInstalling, RouteUnknown)
+		if moveErr := s.moveRoute(ctx, routeID, RouteInstalling, RouteUnknown); moveErr != nil {
+			return moveErr
+		}
 		if err != nil {
 			return err
 		}
@@ -581,84 +614,174 @@ func (s *Service) retireExposure(ctx context.Context, exposure sqlcgen.ServiceEx
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return false, err
 	}
+	listener, listenerErr := q.GetLiveListenerByExposure(ctx, exposure.ID)
+	if listenerErr != nil && !errors.Is(listenerErr, sql.ErrNoRows) {
+		return false, listenerErr
+	}
+	port := 0
+	if listenerErr == nil {
+		port = int(listener.HostPort)
+	}
 	if err == nil {
-		if mode != "EMERGENCY" && s.Gateway != nil && s.Gateway.Connected() && (route.State == string(RouteActive) || route.State == string(RouteInstalling)) {
+		if mode != "EMERGENCY" && s.Gateway != nil && s.Gateway.Connected() && (route.State == string(RouteActive) || route.State == string(RouteInstalling) || route.State == string(RouteDraining)) {
 			if route.State == string(RouteActive) {
-				_ = s.moveRoute(ctx, route.ID, RouteActive, RouteDraining)
+				if err := s.moveRoute(ctx, route.ID, RouteActive, RouteDraining); err != nil {
+					return false, err
+				}
+				route, err = q.GetLiveRouteByExposure(ctx, exposure.ID)
+				if err != nil {
+					return false, err
+				}
 			}
 			remain := deadline.Sub(s.now())
 			if remain < 0 {
 				remain = 0
 			}
-			_, _ = s.Gateway.Drain(ctx, &gatewayv1.DrainRoute{
+			ack, drainErr := s.Gateway.Drain(ctx, &gatewayv1.DrainRoute{
 				RequestId: s.id(), OperationId: route.ID, InstallationEpoch: s.Gateway.InstallationEpoch(),
 				GatewaySessionEpoch: s.Gateway.SessionEpoch(), RouteId: route.ID, DrainDeadlineMs: remain.Milliseconds(),
 			})
-			if s.now().Before(deadline) && route.ActiveConnections+route.InFlightDials > 0 {
+			if drainErr == nil && ack.GetStatus() == gatewayv1.AckStatus_ACK_STATUS_OK && s.now().Before(deadline) && ack.GetActiveConnections()+ack.GetInFlightDials() > 0 {
 				return false, nil
 			}
 		}
-		if s.Gateway != nil && s.Gateway.Connected() {
+		uncertain := s.Gateway == nil || !s.Gateway.Connected()
+		if !uncertain {
 			ack, revokeErr := s.Gateway.Revoke(ctx, &gatewayv1.RevokeRoute{
 				RequestId: s.id(), OperationId: route.ID, InstallationEpoch: s.Gateway.InstallationEpoch(),
 				GatewaySessionEpoch: s.Gateway.SessionEpoch(), RouteId: route.ID,
 			})
 			if revokeErr != nil || ack.GetStatus() != gatewayv1.AckStatus_ACK_STATUS_OK || ack.GetActiveConnections()+ack.GetInFlightDials() > 0 {
-				if fenceErr := s.fence(ctx); fenceErr != nil {
-					_ = s.moveRoute(ctx, route.ID, RouteState(route.State), RouteUnknown)
-					return false, fenceErr
-				}
+				uncertain = true
 			}
-		} else if err := s.fence(ctx); err != nil {
+		}
+		remain, inspectErr := s.connectionsRemain(port)
+		if inspectErr != nil {
+			uncertain = true
+		}
+		if remain {
+			uncertain = true
+		}
+		if uncertain {
+			if fenceErr := s.fence(ctx); fenceErr != nil {
+				if moveErr := s.moveRoute(ctx, route.ID, RouteState(route.State), RouteUnknown); moveErr != nil {
+					return false, moveErr
+				}
+				return false, fenceErr
+			}
+			remain, inspectErr = s.connectionsRemain(port)
+			if inspectErr != nil {
+				return false, inspectErr
+			}
+			if remain {
+				return false, fmt.Errorf("gateway connections remain on port %d", port)
+			}
+		}
+		route, err = q.GetExposureRoute(ctx, route.ID)
+		if err != nil {
 			return false, err
 		}
 		if route.State != string(RouteRevoking) && route.State != string(RouteRevoked) {
 			from := RouteState(route.State)
-			if from == RouteActive {
-				_ = s.moveRoute(ctx, route.ID, RouteActive, RouteRevoking)
-			} else if from == RouteDraining {
-				_ = s.moveRoute(ctx, route.ID, RouteDraining, RouteRevoking)
-			} else if from == RoutePending || from == RouteInstalling || from == RouteUnknown {
-				_ = s.moveRoute(ctx, route.ID, from, RouteRevoking)
+			if from == RouteActive || from == RouteDraining || from == RoutePending || from == RouteInstalling || from == RouteUnknown {
+				if err := s.moveRoute(ctx, route.ID, from, RouteRevoking); err != nil {
+					return false, err
+				}
 			}
 		}
-		_ = s.moveRoute(ctx, route.ID, RouteRevoking, RouteRevoked)
+		if err := s.moveRoute(ctx, route.ID, RouteRevoking, RouteRevoked); err != nil {
+			current, getErr := q.GetExposureRoute(ctx, route.ID)
+			if getErr != nil {
+				return false, getErr
+			}
+			if current.State != string(RouteRevoked) {
+				return false, err
+			}
+		}
 		grant, gerr := q.GetLiveGrantByRoute(ctx, route.ID)
 		if gerr == nil {
 			if grant.State == string(GrantPending) || grant.State == string(GrantVerified) || grant.State == string(GrantUnknown) {
-				_ = s.moveGrant(ctx, grant.ID, GrantState(grant.State), GrantRevoking)
+				if err := s.moveGrant(ctx, grant.ID, GrantState(grant.State), GrantRevoking); err != nil {
+					return false, err
+				}
 			}
 			if s.Policy != nil {
 				if err := s.Policy.ReapplyPolicy(ctx); err != nil {
 					return false, err
 				}
 			}
-			_ = s.moveGrant(ctx, grant.ID, GrantRevoking, GrantRemoved)
+			if err := s.moveGrant(ctx, grant.ID, GrantRevoking, GrantRemoved); err != nil {
+				current, getErr := q.GetGatewayGrant(ctx, grant.ID)
+				if getErr != nil {
+					return false, getErr
+				}
+				if current.State != string(GrantRemoved) {
+					return false, err
+				}
+			}
+		} else if !errors.Is(gerr, sql.ErrNoRows) {
+			return false, gerr
 		}
 	}
 	if exposure.DesiredState == string(DesiredDeleteRequested) {
-		listener, lerr := q.GetLiveListenerByExposure(ctx, exposure.ID)
-		if lerr == nil {
+		if listenerErr == nil {
 			if s.Gateway != nil && s.Gateway.Connected() {
-				_, _ = s.Gateway.Close(ctx, &gatewayv1.CloseListener{
+				ack, closeErr := s.Gateway.Close(ctx, &gatewayv1.CloseListener{
 					RequestId: s.id(), OperationId: listener.ID, InstallationEpoch: s.Gateway.InstallationEpoch(),
 					GatewaySessionEpoch: s.Gateway.SessionEpoch(), ReservationId: listener.ID, HostPort: listener.HostPort,
 				})
+				if closeErr != nil || ack.GetStatus() != gatewayv1.AckStatus_ACK_STATUS_OK {
+					if fenceErr := s.fence(ctx); fenceErr != nil {
+						return false, fenceErr
+					}
+				}
+			} else if err := s.fence(ctx); err != nil {
+				return false, err
+			}
+			if s.Inspect == nil {
+				return false, fmt.Errorf("gateway inspection is missing")
+			}
+			bound, err := s.Inspect.ListenerBound(int(listener.HostPort), s.Config.UID)
+			if err != nil {
+				return false, err
+			}
+			if bound {
+				return false, fmt.Errorf("listener %d is still bound", listener.HostPort)
 			}
 			if listener.State != string(ListenerReleasing) {
-				_ = s.moveListener(ctx, listener, ListenerReleasing)
+				if err := s.moveListener(ctx, listener, ListenerReleasing); err != nil {
+					return false, err
+				}
 			}
-			_ = s.moveListener(ctx, sqlcgen.ListenerReservation{ID: listener.ID, State: string(ListenerReleasing)}, ListenerReleased)
+			if err := s.moveListener(ctx, sqlcgen.ListenerReservation{ID: listener.ID, State: string(ListenerReleasing)}, ListenerReleased); err != nil {
+				return false, err
+			}
 		}
 		if exposure.ObservedState != string(ObservedClosing) && exposure.ObservedState != string(ObservedClosed) {
-			_ = s.setObserved(ctx, exposure, ObservedClosing)
+			if err := s.setObserved(ctx, exposure, ObservedClosing); err != nil {
+				return false, err
+			}
 			exposure.ObservedState = string(ObservedClosing)
 		}
-		_ = s.setObserved(ctx, exposure, ObservedClosed)
+		if err := s.setObserved(ctx, exposure, ObservedClosed); err != nil {
+			return false, err
+		}
 	} else if exposure.DesiredState == string(DesiredDisabled) || exposure.DesiredState == string(DesiredEnabled) {
-		_ = s.setObserved(ctx, exposure, ObservedUnavailable)
+		if err := s.setObserved(ctx, exposure, ObservedUnavailable); err != nil {
+			return false, err
+		}
 	}
 	return true, nil
+}
+
+func (s *Service) connectionsRemain(port int) (bool, error) {
+	if s.Inspect == nil {
+		return true, fmt.Errorf("gateway inspection is missing")
+	}
+	if port <= 0 {
+		return false, nil
+	}
+	return s.Inspect.ConnectionsRemain(port, s.Config.UID)
 }
 
 func (s *Service) fence(ctx context.Context) error {
@@ -666,7 +789,7 @@ func (s *Service) fence(ctx context.Context) error {
 		return fmt.Errorf("gateway revocation is uncertain")
 	}
 	pid := int(s.Gateway.PeerPID())
-	if err := s.Inspect.Fence(pid); err != nil {
+	if err := s.Inspect.Fence(pid, s.Config.UID, s.Gateway.PeerStartTime()); err != nil {
 		return err
 	}
 	return nil
@@ -716,7 +839,13 @@ func MaterializeEndpoint(ctx context.Context, db *store.DB, newID func() string,
 		return err
 	}
 	if current.Generation >= attachment.Generation && current.AttachmentID == attachment.ID && current.Address == attachment.Ipv4 {
-		return nil
+		if current.Observation != "STOPPED" {
+			return nil
+		}
+		_, err = db.Queries().UpdateServiceEndpointObservationState(ctx, sqlcgen.UpdateServiceEndpointObservationStateParams{
+			Observation: "UNKNOWN", UpdatedAt: stamp, ID: current.ID,
+		})
+		return err
 	}
 	_, err = db.Queries().UpdateServiceEndpointCurrent(ctx, sqlcgen.UpdateServiceEndpointCurrentParams{
 		Generation: attachment.Generation, Address: attachment.Ipv4, Observation: "UNKNOWN", UpdatedAt: stamp,
@@ -806,10 +935,16 @@ func (s *Service) setObserved(ctx context.Context, exposure sqlcgen.ServiceExpos
 	if !ApplyObserved(ExposureObserved(current.ObservedState), next) {
 		return fmt.Errorf("exposure observed %s cannot become %s", current.ObservedState, next)
 	}
-	_, err = s.DB.Queries().UpdateExposureObserved(ctx, sqlcgen.UpdateExposureObservedParams{
+	rows, err := s.DB.Queries().UpdateExposureObserved(ctx, sqlcgen.UpdateExposureObservedParams{
 		ObservedState: string(next), ID: current.ID, ObservedState_2: current.ObservedState,
 	})
-	return err
+	if err != nil {
+		return err
+	}
+	if rows != 1 {
+		return fmt.Errorf("exposure %s was not moved to %s", current.ID, next)
+	}
+	return nil
 }
 
 func (s *Service) moveListener(ctx context.Context, listener sqlcgen.ListenerReservation, next ListenerState) error {
@@ -819,25 +954,44 @@ func (s *Service) moveListener(ctx context.Context, listener sqlcgen.ListenerRes
 	if !ApplyListener(ListenerState(listener.State), next) {
 		return fmt.Errorf("listener %s cannot become %s", listener.State, next)
 	}
-	_, err := s.DB.Queries().UpdateListenerState(ctx, sqlcgen.UpdateListenerStateParams{
+	rows, err := s.DB.Queries().UpdateListenerState(ctx, sqlcgen.UpdateListenerStateParams{
 		State: string(next), ID: listener.ID, State_2: listener.State,
 	})
-	return err
+	if err != nil {
+		return err
+	}
+	if rows != 1 {
+		return fmt.Errorf("listener %s was not moved to %s", listener.ID, next)
+	}
+	return nil
 }
 
 func (s *Service) moveRoute(ctx context.Context, id string, from, to RouteState) error {
 	if from == to {
 		return nil
 	}
+	current := from
 	if !ApplyRoute(from, to) {
-		from = RouteUnknown
-		if !ApplyRoute(from, to) {
+		if !ApplyRoute(RouteUnknown, to) {
 			return fmt.Errorf("route cannot become %s", to)
 		}
-		_, _ = s.DB.Queries().UpdateRouteState(ctx, sqlcgen.UpdateRouteStateParams{State: string(RouteUnknown), ID: id, State_2: string(from)})
+		rows, err := s.DB.Queries().UpdateRouteState(ctx, sqlcgen.UpdateRouteStateParams{State: string(RouteUnknown), ID: id, State_2: string(current)})
+		if err != nil {
+			return err
+		}
+		if rows != 1 {
+			return fmt.Errorf("route %s was not moved to %s", id, RouteUnknown)
+		}
+		from = RouteUnknown
 	}
-	_, err := s.DB.Queries().UpdateRouteState(ctx, sqlcgen.UpdateRouteStateParams{State: string(to), ID: id, State_2: string(from)})
-	return err
+	rows, err := s.DB.Queries().UpdateRouteState(ctx, sqlcgen.UpdateRouteStateParams{State: string(to), ID: id, State_2: string(from)})
+	if err != nil {
+		return err
+	}
+	if rows != 1 {
+		return fmt.Errorf("route %s was not moved to %s", id, to)
+	}
+	return nil
 }
 
 func (s *Service) moveGrant(ctx context.Context, id string, from, to GrantState) error {
@@ -847,8 +1001,14 @@ func (s *Service) moveGrant(ctx context.Context, id string, from, to GrantState)
 	if !ApplyGrant(from, to) {
 		return fmt.Errorf("grant %s cannot become %s", from, to)
 	}
-	_, err := s.DB.Queries().UpdateGrantState(ctx, sqlcgen.UpdateGrantStateParams{State: string(to), ID: id, State_2: string(from)})
-	return err
+	rows, err := s.DB.Queries().UpdateGrantState(ctx, sqlcgen.UpdateGrantStateParams{State: string(to), ID: id, State_2: string(from)})
+	if err != nil {
+		return err
+	}
+	if rows != 1 {
+		return fmt.Errorf("grant %s was not moved to %s", id, to)
+	}
+	return nil
 }
 
 func fingerprint(parts ...string) []byte {

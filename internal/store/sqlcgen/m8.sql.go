@@ -208,7 +208,7 @@ func (q *Queries) GetListenerReservation(ctx context.Context, id string) (Listen
 
 const getLiveExposureByDefinition = `-- name: GetLiveExposureByDefinition :one
 SELECT id, project_id, environment_id, definition_id, network_id, alias, mode, scope,
-  desired_state, observed_state, generation, created_at
+  desired_state, observed_state, generation, created_at, requested_host_port
 FROM service_exposures
 WHERE definition_id = ? AND desired_state != 'DELETE_REQUESTED' AND observed_state != 'CLOSED'
 `
@@ -229,6 +229,7 @@ func (q *Queries) GetLiveExposureByDefinition(ctx context.Context, definitionID 
 		&i.ObservedState,
 		&i.Generation,
 		&i.CreatedAt,
+		&i.RequestedHostPort,
 	)
 	return i, err
 }
@@ -491,7 +492,7 @@ func (q *Queries) GetServiceEndpointByDefinition(ctx context.Context, definition
 
 const getServiceExposure = `-- name: GetServiceExposure :one
 SELECT id, project_id, environment_id, definition_id, network_id, alias, mode, scope,
-  desired_state, observed_state, generation, created_at
+  desired_state, observed_state, generation, created_at, requested_host_port
 FROM service_exposures WHERE id = ?
 `
 
@@ -511,6 +512,7 @@ func (q *Queries) GetServiceExposure(ctx context.Context, id string) (ServiceExp
 		&i.ObservedState,
 		&i.Generation,
 		&i.CreatedAt,
+		&i.RequestedHostPort,
 	)
 	return i, err
 }
@@ -756,23 +758,24 @@ func (q *Queries) InsertServiceEndpointFull(ctx context.Context, arg InsertServi
 const insertServiceExposure = `-- name: InsertServiceExposure :exec
 INSERT INTO service_exposures (
   id, project_id, environment_id, definition_id, network_id, alias, mode, scope,
-  desired_state, observed_state, generation, created_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  desired_state, observed_state, generation, created_at, requested_host_port
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type InsertServiceExposureParams struct {
-	ID            string
-	ProjectID     string
-	EnvironmentID string
-	DefinitionID  string
-	NetworkID     string
-	Alias         string
-	Mode          string
-	Scope         string
-	DesiredState  string
-	ObservedState string
-	Generation    int64
-	CreatedAt     string
+	ID                string
+	ProjectID         string
+	EnvironmentID     string
+	DefinitionID      string
+	NetworkID         string
+	Alias             string
+	Mode              string
+	Scope             string
+	DesiredState      string
+	ObservedState     string
+	Generation        int64
+	CreatedAt         string
+	RequestedHostPort int64
 }
 
 func (q *Queries) InsertServiceExposure(ctx context.Context, arg InsertServiceExposureParams) error {
@@ -789,6 +792,7 @@ func (q *Queries) InsertServiceExposure(ctx context.Context, arg InsertServiceEx
 		arg.ObservedState,
 		arg.Generation,
 		arg.CreatedAt,
+		arg.RequestedHostPort,
 	)
 	return err
 }
@@ -848,7 +852,7 @@ func (q *Queries) ListLiveExposureRoutes(ctx context.Context) ([]ExposureRoute, 
 
 const listLiveExposures = `-- name: ListLiveExposures :many
 SELECT id, project_id, environment_id, definition_id, network_id, alias, mode, scope,
-  desired_state, observed_state, generation, created_at
+  desired_state, observed_state, generation, created_at, requested_host_port
 FROM service_exposures
 WHERE observed_state != 'CLOSED'
 `
@@ -875,6 +879,7 @@ func (q *Queries) ListLiveExposures(ctx context.Context) ([]ServiceExposure, err
 			&i.ObservedState,
 			&i.Generation,
 			&i.CreatedAt,
+			&i.RequestedHostPort,
 		); err != nil {
 			return nil, err
 		}
@@ -891,7 +896,7 @@ func (q *Queries) ListLiveExposures(ctx context.Context) ([]ServiceExposure, err
 
 const listLiveExposuresByEnvironment = `-- name: ListLiveExposuresByEnvironment :many
 SELECT id, project_id, environment_id, definition_id, network_id, alias, mode, scope,
-  desired_state, observed_state, generation, created_at
+  desired_state, observed_state, generation, created_at, requested_host_port
 FROM service_exposures
 WHERE environment_id = ? AND observed_state != 'CLOSED'
 `
@@ -918,6 +923,7 @@ func (q *Queries) ListLiveExposuresByEnvironment(ctx context.Context, environmen
 			&i.ObservedState,
 			&i.Generation,
 			&i.CreatedAt,
+			&i.RequestedHostPort,
 		); err != nil {
 			return nil, err
 		}
@@ -934,7 +940,7 @@ func (q *Queries) ListLiveExposuresByEnvironment(ctx context.Context, environmen
 
 const listLiveExposuresByNetwork = `-- name: ListLiveExposuresByNetwork :many
 SELECT id, project_id, environment_id, definition_id, network_id, alias, mode, scope,
-  desired_state, observed_state, generation, created_at
+  desired_state, observed_state, generation, created_at, requested_host_port
 FROM service_exposures
 WHERE network_id = ? AND observed_state != 'CLOSED'
 `
@@ -961,6 +967,7 @@ func (q *Queries) ListLiveExposuresByNetwork(ctx context.Context, networkID stri
 			&i.ObservedState,
 			&i.Generation,
 			&i.CreatedAt,
+			&i.RequestedHostPort,
 		); err != nil {
 			return nil, err
 		}
@@ -1142,7 +1149,7 @@ func (q *Queries) ListServiceDefinitionsByAlias(ctx context.Context, arg ListSer
 
 const listServiceExposuresByProject = `-- name: ListServiceExposuresByProject :many
 SELECT id, project_id, environment_id, definition_id, network_id, alias, mode, scope,
-  desired_state, observed_state, generation, created_at
+  desired_state, observed_state, generation, created_at, requested_host_port
 FROM service_exposures WHERE project_id = ? ORDER BY created_at
 `
 
@@ -1168,6 +1175,7 @@ func (q *Queries) ListServiceExposuresByProject(ctx context.Context, projectID s
 			&i.ObservedState,
 			&i.Generation,
 			&i.CreatedAt,
+			&i.RequestedHostPort,
 		); err != nil {
 			return nil, err
 		}

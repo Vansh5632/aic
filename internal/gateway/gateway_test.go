@@ -196,6 +196,215 @@ func TestFR108StaleSessionEpochIsRejected(t *testing.T) {
 	}
 }
 
+func TestFR83PlannedRetirementReachesRevoked(t *testing.T) {
+	svc, seed := newService(t)
+	row, err := svc.Expose(context.Background(), &apiv1.ExposeRequest{
+		IdempotencyKey: "retire", ProjectId: seed.project, Alias: "web", ContainerPort: 3000,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done, err := svc.RetireEnvironment(context.Background(), seed.env, 1, "PLANNED", time.Now().Add(time.Second))
+	if err != nil || !done {
+		t.Fatalf("retire %v %v", done, err)
+	}
+	if _, err := svc.DB.Queries().GetLiveRouteByExposure(context.Background(), row.GetId()); err == nil {
+		t.Fatal("planned retirement left a live route")
+	}
+	routes, err := svc.DB.Queries().ListLiveExposureRoutes(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(routes) != 0 {
+		t.Fatalf("live routes %+v", routes)
+	}
+}
+
+func TestFR83DrainRemainDoesNotReleaseRoute(t *testing.T) {
+	svc, seed := newService(t)
+	row, err := svc.Expose(context.Background(), &apiv1.ExposeRequest{
+		IdempotencyKey: "drain", ProjectId: seed.project, Alias: "web", ContainerPort: 3000,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.Gateway.(*fakeGateway).drainRemain = 1
+	done, err := svc.RetireEnvironment(context.Background(), seed.env, 1, "PLANNED", time.Now().Add(time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if done {
+		t.Fatal("drain with remaining connections finished early")
+	}
+	live, err := svc.DB.Queries().GetLiveRouteByExposure(context.Background(), row.GetId())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if live.State != string(RouteDraining) {
+		t.Fatalf("route state %s", live.State)
+	}
+}
+
+func TestFR83DeleteKeepsBoundListener(t *testing.T) {
+	svc, seed := newService(t)
+	row, err := svc.Expose(context.Background(), &apiv1.ExposeRequest{
+		IdempotencyKey: "del", ProjectId: seed.project, Alias: "web", ContainerPort: 3000,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.Gateway.(*fakeGateway).closeLeavesBound = true
+	if _, err := svc.Delete(context.Background(), row.GetId(), "delete-bound"); err == nil {
+		t.Fatal("delete released a still-bound listener")
+	}
+	listener, err := svc.DB.Queries().GetLiveListenerByExposure(context.Background(), row.GetId())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if listener.State == string(ListenerReleased) {
+		t.Fatal("bound listener was marked released")
+	}
+}
+
+func TestFR83FenceMissingPIDIsGone(t *testing.T) {
+	insp := KernelInspector{ProcRoot: t.TempDir()}
+	if err := insp.Fence(4242, 1001, 99); err != nil {
+		t.Fatalf("missing pid: %v", err)
+	}
+}
+
+func TestFR83FenceRefusesMismatchedIdentity(t *testing.T) {
+	dir := t.TempDir()
+	writeProcIdentity(t, dir, 42, 1001, 77)
+	killed := false
+	insp := KernelInspector{ProcRoot: dir, Kill: func(int) error {
+		killed = true
+		return nil
+	}}
+	if err := insp.Fence(42, 1001, 88); err == nil {
+		t.Fatal("mismatched start time was fenced")
+	}
+	if killed {
+		t.Fatal("mismatched pid was killed")
+	}
+	if err := insp.Fence(42, 1002, 77); err == nil {
+		t.Fatal("mismatched uid was fenced")
+	}
+}
+
+func TestFR78StoppedEndpointStaysStopped(t *testing.T) {
+	svc, seed := newService(t)
+	row, err := svc.Expose(context.Background(), &apiv1.ExposeRequest{
+		IdempotencyKey: "stop", ProjectId: seed.project, Alias: "web", ContainerPort: 3000,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.RetireEnvironment(context.Background(), seed.env, 1, "EMERGENCY", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	endpoint, err := svc.DB.Queries().GetServiceEndpointByDefinition(context.Background(), "def")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if endpoint.Observation != "STOPPED" {
+		t.Fatalf("observation %s", endpoint.Observation)
+	}
+	n, err := svc.DB.Queries().UpdateServiceObservation(context.Background(), sqlcgen.UpdateServiceObservationParams{
+		Observation: "READY", UpdatedAt: time.Now().UTC().Format(time.RFC3339Nano),
+		SuccessStreak: 2, FailureStreak: 0, ProbeSequence: endpoint.ProbeSequence + 1,
+		ID: endpoint.ID, Generation: endpoint.Generation, ProbeSequence_2: endpoint.ProbeSequence,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatal("probe update changed a STOPPED endpoint")
+	}
+	targets, err := svc.DB.Queries().ListProbeTargets(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(targets) != 0 {
+		t.Fatalf("stopped endpoint remained a probe target: %+v", targets)
+	}
+	if err := svc.Reconcile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.DB.Queries().GetLiveRouteByExposure(context.Background(), row.GetId()); err == nil {
+		t.Fatal("reconcile reinstalled a route for a STOPPED endpoint")
+	}
+	got, err := svc.Get(context.Background(), row.GetId())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.GetObservedState() == string(ObservedActive) {
+		t.Fatal("stopped exposure became ACTIVE")
+	}
+	attachment, err := svc.DB.Queries().GetNetworkAttachment(context.Background(), seed.attachment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := MaterializeEndpoint(context.Background(), svc.DB, svc.NewID, attachment, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	endpoint, err = svc.DB.Queries().GetServiceEndpointByDefinition(context.Background(), "def")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if endpoint.Observation != "UNKNOWN" {
+		t.Fatalf("authorized attach left observation %s", endpoint.Observation)
+	}
+}
+
+func TestFR81ExplicitHostPortIsNotReallocated(t *testing.T) {
+	svc, seed := newService(t)
+	svc.Gateway.(*fakeGateway).bindConflict = true
+	row, err := svc.Expose(context.Background(), &apiv1.ExposeRequest{
+		IdempotencyKey: "explicit", ProjectId: seed.project, Alias: "web", ContainerPort: 3000, HostPort: 20005,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.GetHostPort() != 20005 {
+		t.Fatalf("explicit port became %d", row.GetHostPort())
+	}
+	if row.GetObservedState() != string(ObservedPortConflict) {
+		t.Fatalf("explicit conflict observed %s", row.GetObservedState())
+	}
+}
+
+func TestFR81AutomaticHostPortMayReallocate(t *testing.T) {
+	svc, seed := newService(t)
+	svc.Gateway.(*fakeGateway).bindConflictOnce = true
+	row, err := svc.Expose(context.Background(), &apiv1.ExposeRequest{
+		IdempotencyKey: "auto", ProjectId: seed.project, Alias: "web", ContainerPort: 3000,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.GetHostPort() == 20000 {
+		t.Fatal("automatic conflict kept the conflicted port")
+	}
+}
+
+func TestFR83ConcurrentGatewaySendsDoNotOverlap(t *testing.T) {
+	srv := &Server{}
+	stream := &overlapStream{}
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_ = srv.sendStream(stream, &gatewayv1.BrokerMessage{})
+		}()
+	}
+	wg.Wait()
+	if stream.overlap {
+		t.Fatal("concurrent gateway sends overlapped")
+	}
+}
+
 func TestParseProcNetTCP(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, "net"), 0o755); err != nil {
@@ -237,9 +446,10 @@ func newService(t *testing.T) (*Service, seedIDs) {
 	t.Cleanup(func() { _ = db.Close() })
 	ids := seedCatalog(t, db, "web", 3000)
 	policy := &fakePolicy{}
-	cmd := &fakeGateway{policy: policy}
+	inspect := &fakeInspect{bound: true}
+	cmd := &fakeGateway{policy: policy, inspect: inspect}
 	svc := &Service{
-		DB: db, Config: testConfig(), Policy: policy, Gateway: cmd, Inspect: &fakeInspect{bound: true},
+		DB: db, Config: testConfig(), Policy: policy, Gateway: cmd, Inspect: inspect,
 		Now: time.Now, NewID: newSeq(),
 	}
 	return svc, ids
@@ -431,21 +641,37 @@ func (f *fakePolicy) ReapplyPolicy(context.Context) error {
 
 type fakeGateway struct {
 	policy              *fakePolicy
+	inspect             *fakeInspect
 	installs            int
 	drains              int
 	revokes             int
 	grantsBeforeInstall int
 	revokeFail          bool
+	bindConflict        bool
+	bindConflictOnce    bool
+	drainRemain         int64
+	revokeRemain        int64
+	closeLeavesBound    bool
 }
 
 func (f *fakeGateway) Connected() bool           { return true }
 func (f *fakeGateway) SessionEpoch() uint64      { return 1 }
 func (f *fakeGateway) InstallationEpoch() uint64 { return 1 }
 func (f *fakeGateway) PeerPID() int32            { return 42 }
+func (f *fakeGateway) PeerStartTime() uint64     { return 1 }
 func (f *fakeGateway) Bind(context.Context, *gatewayv1.BindListener) (*gatewayv1.Ack, error) {
+	if f.bindConflict || f.bindConflictOnce {
+		f.bindConflictOnce = false
+		ack := okAck()
+		ack.Status = gatewayv1.AckStatus_ACK_STATUS_PORT_CONFLICT
+		return ack, nil
+	}
 	return okAck(), nil
 }
 func (f *fakeGateway) Close(context.Context, *gatewayv1.CloseListener) (*gatewayv1.Ack, error) {
+	if f.inspect != nil && !f.closeLeavesBound {
+		f.inspect.bound = false
+	}
 	return okAck(), nil
 }
 func (f *fakeGateway) Install(context.Context, *gatewayv1.InstallRoute) (*gatewayv1.Ack, error) {
@@ -457,14 +683,21 @@ func (f *fakeGateway) Install(context.Context, *gatewayv1.InstallRoute) (*gatewa
 }
 func (f *fakeGateway) Drain(context.Context, *gatewayv1.DrainRoute) (*gatewayv1.Ack, error) {
 	f.drains++
-	return okAck(), nil
+	ack := okAck()
+	ack.ActiveConnections = f.drainRemain
+	return ack, nil
 }
 func (f *fakeGateway) Revoke(context.Context, *gatewayv1.RevokeRoute) (*gatewayv1.Ack, error) {
 	f.revokes++
 	if f.revokeFail {
 		return nil, errors.New("revoke uncertain")
 	}
-	return okAck(), nil
+	ack := okAck()
+	ack.ActiveConnections = f.revokeRemain
+	if f.inspect != nil && f.revokeRemain == 0 {
+		f.inspect.remain = false
+	}
+	return ack, nil
 }
 
 func okAck() *gatewayv1.Ack {
@@ -472,16 +705,55 @@ func okAck() *gatewayv1.Ack {
 }
 
 type fakeInspect struct {
-	bound, occupied bool
-	fenced          int
+	bound, occupied, remain bool
+	fenced                  int
 }
 
 func (f *fakeInspect) ListenerBound(int, uint32) (bool, error) { return f.bound, nil }
 func (f *fakeInspect) PortOccupied(int) (bool, error)          { return f.occupied || f.bound, nil }
 func (f *fakeInspect) ConnectionsRemain(int, uint32) (bool, error) {
-	return false, nil
+	return f.remain, nil
 }
-func (f *fakeInspect) Fence(int) error {
+func (f *fakeInspect) Fence(int, uint32, uint64) error {
 	f.fenced++
+	f.remain = false
+	f.bound = false
+	return nil
+}
+
+func writeProcIdentity(t *testing.T, root string, pid int, uid uint32, start uint64) {
+	t.Helper()
+	dir := filepath.Join(root, itoa(pid))
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stat := itoa(pid) + " (aic-gateway) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 0 0 1 0 " + itoa(int(start)) + " 0\n"
+	if err := os.WriteFile(filepath.Join(dir, "stat"), []byte(stat), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	status := "Name:\taic-gateway\nUid:\t" + itoa(int(uid)) + "\t" + itoa(int(uid)) + "\t" + itoa(int(uid)) + "\t" + itoa(int(uid)) + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "status"), []byte(status), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+type overlapStream struct {
+	gatewayv1.GatewayControlService_ConnectServer
+	mu      sync.Mutex
+	inSend  int
+	overlap bool
+}
+
+func (s *overlapStream) Send(*gatewayv1.BrokerMessage) error {
+	s.mu.Lock()
+	s.inSend++
+	if s.inSend > 1 {
+		s.overlap = true
+	}
+	s.mu.Unlock()
+	time.Sleep(5 * time.Millisecond)
+	s.mu.Lock()
+	s.inSend--
+	s.mu.Unlock()
 	return nil
 }

@@ -100,13 +100,14 @@ INSERT INTO service_endpoints (
 -- name: UpdateServiceObservation :execrows
 UPDATE service_endpoints
 SET observation = ?, updated_at = ?, success_streak = ?, failure_streak = ?, probe_sequence = ?
-WHERE id = ? AND generation = ? AND probe_sequence = ?;
+WHERE id = ? AND generation = ? AND probe_sequence = ? AND observation != 'STOPPED';
 
 -- name: ListProbeTargets :many
 SELECT e.id, e.generation, e.address, e.observation, e.success_streak, e.failure_streak,
   e.probe_sequence, e.attachment_id, d.port, d.protocol, d.path, d.revision, d.success_status
 FROM service_endpoints e
-JOIN service_definitions d ON d.id = e.definition_id;
+JOIN service_definitions d ON d.id = e.definition_id
+WHERE e.observation NOT IN ('STOPPED', 'UNBOUND');
 
 -- name: GetNetworkRequest :one
 SELECT project_id, operation_type, idempotency_key, fingerprint, resource_id, operation_id, created_at

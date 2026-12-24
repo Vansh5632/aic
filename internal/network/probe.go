@@ -77,6 +77,9 @@ type Health struct {
 // Advance applies one probe result. Below the operator threshold the previous
 // state remains. An inconclusive result is UNKNOWN and clears both streaks.
 func Advance(h Health, result ProbeResult, successNeed, failureNeed int) Health {
+	if h.State == ObsStopped {
+		return h
+	}
 	h.Sequence++
 	switch result {
 	case ProbeSuccess:

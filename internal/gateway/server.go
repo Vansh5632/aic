@@ -28,12 +28,14 @@ type Server struct {
 	// delivered by that same stream.
 	OnConnect func()
 
-	mu      sync.Mutex
-	stream  gatewayv1.GatewayControlService_ConnectServer
-	epoch   uint64
-	install uint64
-	peerPID int32
-	pending map[string]chan *gatewayv1.Ack
+	mu        sync.Mutex
+	sendMu    sync.Mutex
+	stream    gatewayv1.GatewayControlService_ConnectServer
+	epoch     uint64
+	install   uint64
+	peerPID   int32
+	peerStart uint64
+	pending   map[string]chan *gatewayv1.Ack
 }
 
 func (s *Server) now() time.Time {
@@ -61,23 +63,29 @@ func (s *Server) Connect(stream gatewayv1.GatewayControlService_ConnectServer) e
 	if !ok {
 		return fmt.Errorf("gateway peer credentials are missing")
 	}
+	start, err := readProcessStartTime("/proc", int(cred.PID))
+	if err != nil {
+		return fmt.Errorf("gateway start time: %w", err)
+	}
 	install, epoch, err := s.acceptHello(stream.Context(), hello.GetGatewayInstanceId(), cred.PID)
 	if err != nil {
 		return err
 	}
 	s.mu.Lock()
-	if s.stream != nil {
-		_ = s.stream.Send(&gatewayv1.BrokerMessage{Body: &gatewayv1.BrokerMessage_Superseded{Superseded: &gatewayv1.Superseded{}}})
-	}
+	previous := s.stream
 	s.stream = stream
 	s.epoch = epoch
 	s.install = install
 	s.peerPID = cred.PID
+	s.peerStart = start
 	if s.pending == nil {
 		s.pending = map[string]chan *gatewayv1.Ack{}
 	}
 	s.mu.Unlock()
-	if err := stream.Send(&gatewayv1.BrokerMessage{Body: &gatewayv1.BrokerMessage_HelloReply{HelloReply: &gatewayv1.HelloReply{
+	if previous != nil {
+		_ = s.sendStream(previous, &gatewayv1.BrokerMessage{Body: &gatewayv1.BrokerMessage_Superseded{Superseded: &gatewayv1.Superseded{}}})
+	}
+	if err := s.sendStream(stream, &gatewayv1.BrokerMessage{Body: &gatewayv1.BrokerMessage_HelloReply{HelloReply: &gatewayv1.HelloReply{
 		SessionId: s.NewID(), InstallationEpoch: install, GatewaySessionEpoch: epoch,
 		ConnectTimeoutMs: s.Config.ConnectTimeout.Milliseconds(), IdleTimeoutMs: s.Config.IdleTimeout.Milliseconds(),
 		BufferBytes: int64(s.Config.BufferBytes), GrantLeaseMs: s.Config.GrantLease.Milliseconds(),
@@ -185,6 +193,19 @@ func (s *Server) PeerPID() int32 {
 	return s.peerPID
 }
 
+// PeerStartTime is the authenticated gateway process start time.
+func (s *Server) PeerStartTime() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.peerStart
+}
+
+func (s *Server) sendStream(stream gatewayv1.GatewayControlService_ConnectServer, msg *gatewayv1.BrokerMessage) error {
+	s.sendMu.Lock()
+	defer s.sendMu.Unlock()
+	return stream.Send(msg)
+}
+
 func (s *Server) send(ctx context.Context, requestID string, msg *gatewayv1.BrokerMessage) (*gatewayv1.Ack, error) {
 	s.mu.Lock()
 	stream := s.stream
@@ -202,7 +223,7 @@ func (s *Server) send(ctx context.Context, requestID string, msg *gatewayv1.Brok
 		delete(s.pending, requestID)
 		s.mu.Unlock()
 	}()
-	if err := stream.Send(msg); err != nil {
+	if err := s.sendStream(stream, msg); err != nil {
 		return nil, err
 	}
 	select {

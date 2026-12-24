@@ -109,6 +109,9 @@ func probeServices(ctx context.Context, nets *networkService, cfg network.Daemon
 }
 
 func probeOne(ctx context.Context, nets *networkService, cfg network.ProbeConfig, row sqlcgen.ListProbeTargetsRow, allowed bool) {
+	if row.Observation == string(network.ObsStopped) {
+		return
+	}
 	result := network.ProbeInconclusive
 	if allowed && row.AttachmentID != "" && row.SuccessStatus > 0 && row.Address != "" && row.Port > 0 {
 		attempt, cancel := context.WithTimeout(ctx, cfg.Timeout)

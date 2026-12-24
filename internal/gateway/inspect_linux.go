@@ -4,6 +4,7 @@ package gateway
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -74,32 +75,119 @@ func (k KernelInspector) ConnectionsRemain(port int, uid uint32) (bool, error) {
 	return false, nil
 }
 
-// Fence kills pid and reports whether that process is gone.
-func (k KernelInspector) Fence(pid int) error {
+// Fence kills pid only when it still names the authenticated gateway process.
+func (k KernelInspector) Fence(pid int, uid uint32, startTime uint64) error {
 	if pid <= 0 {
 		return fmt.Errorf("gateway pid is missing")
+	}
+	gone, err := k.processGone(pid)
+	if err != nil {
+		return err
+	}
+	if gone {
+		return nil
+	}
+	match, err := k.identityMatch(pid, uid, startTime)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	if !match {
+		return fmt.Errorf("gateway pid %d identity does not match", pid)
 	}
 	kill := k.Kill
 	if kill == nil {
 		kill = func(pid int) error { return syscall.Kill(pid, syscall.SIGKILL) }
 	}
-	if err := kill(pid); err != nil && !os.IsNotExist(err) {
+	if err := kill(pid); err != nil && !processAlreadyGone(err) {
 		return err
 	}
 	deadline := time.Now().Add(2 * time.Second)
 	for {
-		_, err := os.Stat(filepath.Join(k.root(), strconv.Itoa(pid)))
-		if os.IsNotExist(err) {
-			return nil
-		}
+		gone, err := k.processGone(pid)
 		if err != nil {
 			return err
+		}
+		if gone {
+			return nil
 		}
 		if time.Now().After(deadline) {
 			return fmt.Errorf("gateway pid %d is still present", pid)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+}
+
+func processAlreadyGone(err error) bool {
+	return os.IsNotExist(err) || errors.Is(err, syscall.ESRCH)
+}
+
+func (k KernelInspector) processGone(pid int) (bool, error) {
+	_, err := os.Stat(filepath.Join(k.root(), strconv.Itoa(pid)))
+	if os.IsNotExist(err) {
+		return true, nil
+	}
+	return false, err
+}
+
+func (k KernelInspector) identityMatch(pid int, uid uint32, startTime uint64) (bool, error) {
+	gotUID, err := k.processUID(pid)
+	if err != nil {
+		return false, err
+	}
+	gotStart, err := k.processStartTime(pid)
+	if err != nil {
+		return false, err
+	}
+	return gotUID == uid && startTime > 0 && gotStart == startTime, nil
+}
+
+func (k KernelInspector) processUID(pid int) (uint32, error) {
+	body, err := os.ReadFile(filepath.Join(k.root(), strconv.Itoa(pid), "status"))
+	if err != nil {
+		return 0, err
+	}
+	for _, line := range strings.Split(string(body), "\n") {
+		if !strings.HasPrefix(line, "Uid:") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			return 0, fmt.Errorf("gateway pid %d uid is missing", pid)
+		}
+		parsed, err := strconv.ParseUint(fields[1], 10, 32)
+		if err != nil {
+			return 0, err
+		}
+		return uint32(parsed), nil
+	}
+	return 0, fmt.Errorf("gateway pid %d uid is missing", pid)
+}
+
+func (k KernelInspector) processStartTime(pid int) (uint64, error) {
+	return readProcessStartTime(k.root(), pid)
+}
+
+func readProcessStartTime(procRoot string, pid int) (uint64, error) {
+	if procRoot == "" {
+		procRoot = "/proc"
+	}
+	body, err := os.ReadFile(filepath.Join(procRoot, strconv.Itoa(pid), "stat"))
+	if err != nil {
+		return 0, err
+	}
+	text := string(body)
+	end := strings.LastIndex(text, ")")
+	if end < 0 || end+2 >= len(text) {
+		return 0, fmt.Errorf("gateway pid %d stat is malformed", pid)
+	}
+	fields := strings.Fields(text[end+2:])
+	if len(fields) < 20 {
+		return 0, fmt.Errorf("gateway pid %d stat is short", pid)
+	}
+	return strconv.ParseUint(fields[19], 10, 64)
 }
 
 type tcpRow struct {

@@ -249,7 +249,11 @@ func (s *session) drain(stream gatewayv1.GatewayControlService_ConnectClient, re
 		conns, dials, _ := item.snapshot()
 		if conns > 0 || dials > 0 {
 			closeRoute(item)
-			conns, dials, _ = item.snapshot()
+			remain := time.Until(deadline)
+			if remain < 0 {
+				remain = s.connect
+			}
+			conns, dials = waitRouteEmpty(item, remain)
 		}
 		ack.ActiveConnections = int64(conns)
 		ack.InFlightDials = int64(dials)
@@ -270,6 +274,9 @@ func (s *session) revoke(stream gatewayv1.GatewayControlService_ConnectClient, r
 	s.mu.Unlock()
 	if item != nil {
 		closeRoute(item)
+		conns, dials := waitRouteEmpty(item, s.connect)
+		ack.ActiveConnections = int64(conns)
+		ack.InFlightDials = int64(dials)
 	}
 	ack.Status = gatewayv1.AckStatus_ACK_STATUS_OK
 	return stream.Send(&gatewayv1.GatewayMessage{Body: &gatewayv1.GatewayMessage_Ack{Ack: ack}})

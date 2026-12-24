@@ -25,40 +25,40 @@ WHERE id = 1 AND session_epoch = ? AND connected = 1;
 -- name: InsertServiceExposure :exec
 INSERT INTO service_exposures (
   id, project_id, environment_id, definition_id, network_id, alias, mode, scope,
-  desired_state, observed_state, generation, created_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+  desired_state, observed_state, generation, created_at, requested_host_port
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: GetServiceExposure :one
 SELECT id, project_id, environment_id, definition_id, network_id, alias, mode, scope,
-  desired_state, observed_state, generation, created_at
+  desired_state, observed_state, generation, created_at, requested_host_port
 FROM service_exposures WHERE id = ?;
 
 -- name: GetLiveExposureByDefinition :one
 SELECT id, project_id, environment_id, definition_id, network_id, alias, mode, scope,
-  desired_state, observed_state, generation, created_at
+  desired_state, observed_state, generation, created_at, requested_host_port
 FROM service_exposures
 WHERE definition_id = ? AND desired_state != 'DELETE_REQUESTED' AND observed_state != 'CLOSED';
 
 -- name: ListServiceExposuresByProject :many
 SELECT id, project_id, environment_id, definition_id, network_id, alias, mode, scope,
-  desired_state, observed_state, generation, created_at
+  desired_state, observed_state, generation, created_at, requested_host_port
 FROM service_exposures WHERE project_id = ? ORDER BY created_at;
 
 -- name: ListLiveExposures :many
 SELECT id, project_id, environment_id, definition_id, network_id, alias, mode, scope,
-  desired_state, observed_state, generation, created_at
+  desired_state, observed_state, generation, created_at, requested_host_port
 FROM service_exposures
 WHERE observed_state != 'CLOSED';
 
 -- name: ListLiveExposuresByEnvironment :many
 SELECT id, project_id, environment_id, definition_id, network_id, alias, mode, scope,
-  desired_state, observed_state, generation, created_at
+  desired_state, observed_state, generation, created_at, requested_host_port
 FROM service_exposures
 WHERE environment_id = ? AND observed_state != 'CLOSED';
 
 -- name: ListLiveExposuresByNetwork :many
 SELECT id, project_id, environment_id, definition_id, network_id, alias, mode, scope,
-  desired_state, observed_state, generation, created_at
+  desired_state, observed_state, generation, created_at, requested_host_port
 FROM service_exposures
 WHERE network_id = ? AND observed_state != 'CLOSED';
 
