@@ -3,6 +3,9 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
 	"flag"
 	"fmt"
 	"net"
@@ -22,7 +25,17 @@ func main() {
 	runtimeID := flag.String("runtime-id", "", "Runtime instance id")
 	generation := flag.Int64("generation", 0, "Runtime generation")
 	overlap := flag.Bool("overlap", false, "Hold two sessions and reject the older epoch")
+	probeCA := flag.String("tls-probe-ca", "", "Trust this CA, present the client certificate, and print the server's TLS verdict")
 	flag.Parse()
+	if *probeCA != "" {
+		verdict, err := tlsVerdict(*endpoint, *certs, *probeCA)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println(verdict)
+		return
+	}
 	if *endpoint == "" || *certs == "" || *environmentID == "" || *runtimeID == "" || *generation < 1 {
 		fmt.Fprintln(os.Stderr, "endpoint, certs, environment-id, runtime-id, and generation are required")
 		os.Exit(2)
@@ -66,6 +79,61 @@ func register(endpoint, certDir, environmentID, runtimeID string, generation int
 		return "accepted", nil
 	}
 	return msg.GetError().GetCode().String(), nil
+}
+
+// tlsVerdict reports whether the server accepted the client certificate. The
+// client trusts caFile, so a rejection cannot come from the client side. With
+// TLS 1.3 the client handshake finishes before the server judges the client
+// certificate, so the verdict is the first read. It never registers a session.
+func tlsVerdict(endpoint, certDir, caFile string) (string, error) {
+	cfg, err := supervisor.LoadClientTLS(certDir)
+	if err != nil {
+		return "", err
+	}
+	pem, err := os.ReadFile(caFile)
+	if err != nil {
+		return "", err
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(pem) {
+		return "", fmt.Errorf("no certificate in %s", caFile)
+	}
+	host, _, err := net.SplitHostPort(endpoint)
+	if err != nil {
+		return "", err
+	}
+	// GetClientCertificate sends the certificate even when its issuer is not
+	// in the server's list. Certificates alone would silently send none.
+	leaf := cfg.Certificates[0]
+	cfg.Certificates = nil
+	sent := false
+	cfg.GetClientCertificate = func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
+		sent = true
+		return &leaf, nil
+	}
+	cfg.RootCAs = pool
+	cfg.ServerName = host
+	cfg.NextProtos = []string{"h2"}
+	conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 5 * time.Second}, "tcp", endpoint, cfg)
+	if err == nil {
+		defer conn.Close()
+		if err := conn.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+			return "", err
+		}
+		_, err = conn.Read(make([]byte, 1))
+	}
+	if !sent {
+		return "", fmt.Errorf("the server did not ask for a client certificate: %v", err)
+	}
+	if err == nil {
+		return "accepted", nil
+	}
+	// A remote alert is the server's decision. Any other error is not evidence.
+	var op *net.OpError
+	if errors.As(err, &op) && op.Op == "remote error" {
+		return "rejected: " + op.Err.Error(), nil
+	}
+	return "", err
 }
 
 func overlapSessions(endpoint, certDir, environmentID, runtimeID string, generation int64) (string, error) {

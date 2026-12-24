@@ -108,6 +108,7 @@ if docker info --format '{{json .SecurityOptions}}' 2>/dev/null | grep -q userns
   remap=(--remap-user dockremap --project-uid-base 1 --project-gid-base 1 --project-id-count 65534)
 fi
 
+restore_from="$(date +%s.%N)"
 if ! "$aicd" restore \
   --from "$bundle/export" --db "$db" --migrations "$migrations" \
   --storage-root "$storage" --ca-dir "$ca" --socket "$socket" \
@@ -117,6 +118,7 @@ if ! "$aicd" restore \
   echo "m9 br07 restore: ${fails} failed"
   exit 1
 fi
+echo "m9 br07 restore_seconds $(python3 -c 'import sys,time; print("%.2f" % (time.time()-float(sys.argv[1])))' "$restore_from")"
 pass "BR-07 restore published onto the clean installation"
 
 got="$storage/resources/$DATA/payload"
@@ -204,16 +206,20 @@ if ! cli env start web --project "$PROJ" --idempotency-key br07-restore-start >/
   cat /tmp/aic-br07-daemon.log >&2 || true
 else
   new_runtime="$(sql "$db" "SELECT id FROM runtime_instances WHERE environment_id = '$ENV_ID' ORDER BY generation DESC LIMIT 1")"
-  new_gen="$(sql "$db" "SELECT generation FROM runtime_instances WHERE environment_id = '$ENV_ID' ORDER BY generation DESC LIMIT 1")"
   endpoint="$(control_endpoint || true)"
   if [[ -z "$endpoint" ]]; then
     fail "BR-07 control network gateway was not found"
   else
-    result="$("$claim" --endpoint "$endpoint" --certs "$bundle/old-certs" --environment-id "$ENV_ID" --runtime-id "$new_runtime" --generation "$new_gen" 2>/tmp/aic-br07-claim.err || true)"
-    if [[ "$result" == "accepted" ]]; then
-      fail "BR-07 old sidecar certificate authenticated the new installation"
+    # Both probes trust the new authority, so only the server can refuse.
+    # The new certificate is the control for the same path.
+    control="$("$claim" --endpoint "$endpoint" --certs "$ca/runtimes/$new_runtime" --tls-probe-ca "$ca/ca.crt" 2>/tmp/aic-br07-control.err || true)"
+    result="$("$claim" --endpoint "$endpoint" --certs "$bundle/old-certs" --tls-probe-ca "$ca/ca.crt" 2>/tmp/aic-br07-claim.err || true)"
+    if [[ "$control" != "accepted" ]]; then
+      fail "BR-07 the new sidecar certificate was not accepted: ${control:-$(cat /tmp/aic-br07-control.err)}"
+    elif [[ "$result" == rejected:* ]]; then
+      pass "BR-07 the server refused the old sidecar certificate (${result}) and accepted the new one"
     else
-      pass "BR-07 an old sidecar certificate was rejected"
+      fail "BR-07 old sidecar certificate verdict: ${result:-$(cat /tmp/aic-br07-claim.err)}"
     fi
   fi
   job="$(cli job run --project "$PROJ" --env web --idempotency-key br07-read --log-max-bytes 4096 -- cat /data/hello.txt | awk '{print $1}')"

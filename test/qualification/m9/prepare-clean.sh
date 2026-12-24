@@ -91,7 +91,7 @@ install -d -m 0700 /var/lib/aic/fw
 install -m 0600 -o root -g root "$dir/boot.nft" /var/lib/aic/fw/boot.nft
 nft -f /var/lib/aic/fw/boot.nft || true
 docker ps -aq --filter "label=aic.environment_id" | xargs -r docker rm -f >/dev/null 2>&1 || true
-docker network ls --format '{{.Name}}' | grep -E '^(aicbr|aic-control)' | xargs -r docker network rm >/dev/null 2>&1 || true
+docker network ls --format '{{.Name}}' | grep -E '^(aicbr|br07-net|aic-control)' | xargs -r docker network rm >/dev/null 2>&1 || true
 
 remap=(--remap-user none --project-uid-base 1 --project-gid-base 1 --project-id-count 65534)
 if docker info --format '{{json .SecurityOptions}}' 2>/dev/null | grep -q userns; then
@@ -211,7 +211,9 @@ if ! wait_env "$env_id" STOPPED; then
   fail "BR-07 source environment did not stop"
 fi
 
+export_from="$(date +%s.%N)"
 if cli backup create clean >/tmp/aic-br07-export.txt 2>&1; then
+  echo "m9 br07 export_seconds $(python3 -c 'import sys,time; print("%.2f" % (time.time()-float(sys.argv[1])))' "$export_from")"
   pass "BR-07 source export became AVAILABLE"
 else
   fail "BR-07 source export failed"

@@ -71,8 +71,9 @@ kill_daemon() {
 cleanup() {
   stop_daemon
   docker ps -aq --filter "label=aic.environment_id" | xargs -r docker rm -f >/dev/null 2>&1 || true
-  docker network ls --format '{{.Name}}' | grep -E '^(aicbr|m9-net|br07-net|aic-control)' | xargs -r docker network rm >/dev/null 2>&1 || true
+  docker network ls --format '{{.Name}}' | grep -E '^(aicbr|m9-net|m9-other|br07-net|aic-control)' | xargs -r docker network rm >/dev/null 2>&1 || true
   "$fw" remove --inet-table "${FW_INET_TABLE:-aic_filter}" --bridge-table "${FW_BRIDGE_TABLE:-aic_guard}" >/dev/null 2>&1 || true
+  ip link delete aicm9ovl >/dev/null 2>&1 || true
   umount "$restore_mnt" >/dev/null 2>&1 || true
   rm -f "$restore_img"
   rm -rf /var/lib/aic/m9 /var/tmp/aic-m9-exports /tmp/aic-m9-full "$restore_mnt"
@@ -127,7 +128,7 @@ install -d -m 0700 /var/lib/aic/fw
 install -m 0600 -o root -g root "$dir/boot.nft" /var/lib/aic/fw/boot.nft
 nft -f /var/lib/aic/fw/boot.nft || true
 docker ps -aq --filter "label=aic.environment_id" | xargs -r docker rm -f >/dev/null 2>&1 || true
-docker network ls --format '{{.Name}}' | grep -E '^(aicbr|m9-net|br07-net|aic-control)' | xargs -r docker network rm >/dev/null 2>&1 || true
+docker network ls --format '{{.Name}}' | grep -E '^(aicbr|m9-net|m9-other|br07-net|aic-control)' | xargs -r docker network rm >/dev/null 2>&1 || true
 
 remap=(--remap-user none --project-uid-base 1 --project-gid-base 1 --project-id-count 65534)
 if docker info --format '{{json .SecurityOptions}}' 2>/dev/null | grep -q userns; then
@@ -174,6 +175,26 @@ start_daemon() {
   done
   unset AIC_FAILPOINT
   [[ "$ready" == "1" ]]
+}
+
+start_gateway() {
+  stop_gateway
+  runuser -u aic-gateway -- "$gateway_bin" \
+    --control-socket "$gw_sock" \
+    --connect-timeout "$EXPOSURE_CONNECT_TIMEOUT" \
+    --idle-timeout "$EXPOSURE_IDLE_TIMEOUT" \
+    --buffer-bytes "$EXPOSURE_BUFFER_BYTES" >/tmp/aic-m9-gateway.log 2>&1 &
+  gpid="$!"
+  for _ in $(seq 1 50); do
+    kill -0 "$gpid" 2>/dev/null || return 1
+    [[ "$(sql "$db" "SELECT connected FROM gateway_sessions" 2>/dev/null)" == *1* ]] && return 0
+    sleep 0.1
+  done
+  return 1
+}
+
+elapsed() {
+  python3 -c 'import sys,time; print("%.2f" % (time.time()-float(sys.argv[1])))' "$1"
 }
 
 cli() { "$aic" --socket "$socket" "$@"; }
@@ -277,6 +298,15 @@ if ! cli network bind --project "$proj" --env "$env_id" --network "$net" --role 
   fail "BR-01 network bind failed"
   echo "m9 gates: ${fails} failed"
   exit 1
+fi
+
+other_net="$(cli network create --project "$proj" --name m9-other --profile INTERNAL --idempotency-key m9-other | awk '{print $1}')"
+for _ in $(seq 1 30); do
+  [[ "$(cli network inspect "$other_net" | awk '{print $3}')" == "READY" ]] && break
+  sleep 1
+done
+if [[ "$(cli network inspect "$other_net" | awk '{print $3}')" != "READY" ]]; then
+  fail "BR-08 the second network did not become READY"
 fi
 
 # BR-01 quiet refusals
@@ -435,7 +465,9 @@ else
   pass "BR-04 a FIFO refused the export"
 fi
 rm -f "$payload/pipe"
+export_from="$(date +%s.%N)"
 if cli backup create fidelity >/tmp/aic-m9-br04.txt 2>&1; then
+  echo "m9 export_seconds $(elapsed "$export_from")"
   pass "BR-04 fidelity export became AVAILABLE"
 else
   fail "BR-04 fidelity export failed"
@@ -561,6 +593,30 @@ export_root=/var/tmp/aic-m9-exports
 if ! start_daemon; then
   fail "BR-03 daemon did not return to the export root"
 fi
+
+# BR-08 fixtures for the waiting export: a published port and an owner inside
+# the subordinate range.
+exp_id=""
+saved_port=""
+cli network service --project "$proj" --env "$env_id" --network "$net" --port 3000 --protocol tcp --path / --alias web --success-status 200 >/tmp/aic-m9-svc.txt 2>&1 || true
+if ! start_gateway; then
+  fail "BR-08 the gateway did not connect to the source daemon"
+  cat /tmp/aic-m9-gateway.log >&2 || true
+else
+  exp_id="$(cli expose web 3000 --project "$proj" --idempotency-key m9-expose 2>/tmp/aic-m9-expose.err | awk '{print $1}')"
+  saved_port="$(sql "$db" "SELECT host_port FROM listener_reservations WHERE exposure_id = '$exp_id' AND published = 1 AND state = 'BOUND'")"
+  if [[ -z "$exp_id" || -z "$saved_port" ]]; then
+    fail "BR-08 the source exposure did not publish a port"
+    cat /tmp/aic-m9-svc.txt /tmp/aic-m9-expose.err >&2 || true
+  fi
+fi
+stop_gateway
+data_gen="$(cli storage get "$data" | awk '{print $4}')"
+if ! cli storage chown "$data" --project "$proj" --generation "$data_gen" --idempotency-key m9-chown >/tmp/aic-m9-chown.txt 2>&1; then
+  fail "BR-08 the source payload chown failed"
+  cat /tmp/aic-m9-chown.txt >&2 || true
+fi
+source_uid="$(stat -c %u "$payload")"
 
 # BR-09 waiting job, taken before the payload is damaged
 cli job run --project "$proj" --env web --idempotency-key m9-pending --log-max-bytes 65536 -- /bin/true >/tmp/aic-m9-pending.txt 2>&1 || true
@@ -745,13 +801,13 @@ fi
 # Occupied port: check the restored listener path on the live restore before
 # the XFS image is remade for the next restore.
 stop_daemon
-python3 - <<'PY' &
-import socket, time
+python3 - "${saved_port:-20000}" <<'PY' &
+import socket, sys, time
 s = socket.socket()
 s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-s.bind(("127.0.0.1", 20000))
+s.bind(("127.0.0.1", int(sys.argv[1])))
 s.listen(1)
-time.sleep(20)
+time.sleep(120)
 PY
 hold_pid="$!"
 db="$restore_mnt/live/aic.db"
@@ -759,21 +815,31 @@ storage="$restore_mnt/live/storage"
 ca="$restore_mnt/live/ca"
 socket=/tmp/aic-m9-live.sock
 gw_sock=/tmp/aic-m9-live-gw.sock
-if start_daemon; then
-  ports="$(sql "$db" "SELECT host_port FROM listener_reservations WHERE state != 'RELEASED'")"
-  if [[ -z "$ports" ]]; then
-    note "BR-08 no exposure was in the waiting export; occupied-port check used the unit test"
-    pass "BR-08 occupied-port handling is covered when a saved port is present"
+if ! start_daemon; then
+  fail "BR-08 the restored daemon did not start with the saved port occupied"
+elif ! start_gateway; then
+  fail "BR-08 the gateway did not connect to the restored daemon"
+  cat /tmp/aic-m9-gateway.log >&2 || true
+else
+  obs=""
+  for _ in $(seq 1 40); do
+    obs="$(sql "$db" "SELECT observed_state FROM service_exposures WHERE id = '$exp_id'")"
+    [[ "$obs" == "PORT_CONFLICT" ]] && break
+    sleep 1
+  done
+  ports="$(sql "$db" "SELECT host_port FROM listener_reservations WHERE exposure_id = '$exp_id' AND state != 'RELEASED'")"
+  if [[ -n "$saved_port" && "$obs" == "PORT_CONFLICT" && "$ports" == "$saved_port" ]]; then
+    pass "BR-08 an occupied saved port became PORT_CONFLICT and kept its port"
   else
-    obs="$(sql "$db" "SELECT observed_state FROM service_exposures LIMIT 1")"
-    if [[ "$obs" == "PORT_CONFLICT" ]]; then
-      pass "BR-08 an occupied saved port became PORT_CONFLICT"
-    else
-      fail "BR-08 occupied port left exposure ${obs:-missing}"
-    fi
+    fail "BR-08 occupied port left exposure ${obs:-missing} on port ${ports:-missing}, saved ${saved_port:-missing}"
   fi
-  stop_daemon
+  if cli workspace create occupied --idempotency-key m9-occupied >/tmp/aic-m9-occupied.txt 2>&1; then
+    pass "BR-08 unrelated objects stayed usable with the port occupied"
+  else
+    fail "BR-08 a workspace create failed with the port occupied"
+  fi
 fi
+stop_daemon
 kill "$hold_pid" >/dev/null 2>&1 || true
 
 # BR-05 resource stays RECOVERY_REQUIRED after restore of the accepted omission
@@ -798,8 +864,24 @@ fi
 stop_daemon
 fresh_restore_fs
 restore_clean "$restore_mnt/fidelity"
+restore_from="$(date +%s.%N)"
 if do_restore "$export_root/fidelity" "$restore_mnt/fidelity" /tmp/aic-m9-fid.sock >/tmp/aic-m9-br04-restore.txt 2>&1; then
+  echo "m9 restore_seconds $(elapsed "$restore_from")"
   got="$restore_mnt/fidelity/storage/resources/$data/payload"
+  if python3 - "$got" <<'PY'
+import os, sys
+root = sys.argv[1]
+with open(os.path.join(root, "odd-\udcff")) as f:
+    ok = f.read() == "x"
+ok = ok and os.path.samefile(os.path.join(root, "hello.txt"), os.path.join(root, "hard"))
+ok = ok and os.readlink(os.path.join(root, "link")) == "hello.txt"
+sys.exit(0 if ok else 1)
+PY
+  then
+    pass "BR-04 restore kept the non-UTF-8 name, the hard link, and the symlink target"
+  else
+    fail "BR-04 restore lost the non-UTF-8 name, the hard link, or the symlink target"
+  fi
   if [[ -L "$got/link" && -f "$got/hard" && -d "$got/empty" && -S "$got/sock" ]] && getfattr -n user.m9 "$got/hello.txt" 2>/dev/null | grep -q kept; then
     if git -C "$got/repo" status --porcelain | grep -q untracked && git -C "$got/repo" log --oneline | grep -q one; then
       pass "BR-04 restore kept Git state, links, socket, empty directory, and xattr"
@@ -837,6 +919,19 @@ if do_restore "$export_root/waiting" "$restore_mnt/changed" /tmp/aic-m9-changed.
   ca="$restore_mnt/changed/ca"
   socket=/tmp/aic-m9-changed.sock
   gw_sock=/tmp/aic-m9-changed-gw.sock
+  if [[ -n "$saved_subuid" ]]; then
+    old_base="$(echo "$saved_subuid" | cut -d: -f2)"
+    want_uid=$((source_uid - old_base + 300000))
+    got_uid="$(stat -c %u "$storage/resources/$data/payload")"
+    file_uid="$(stat -c %u "$storage/resources/$data/payload/hello.txt")"
+    if [[ "$source_uid" -ge "$old_base" && "$got_uid" == "$want_uid" && "$file_uid" == "$want_uid" ]]; then
+      pass "BR-08 owners moved into the changed subordinate range"
+    else
+      fail "BR-08 source owner $source_uid restored as $got_uid and $file_uid, want $want_uid"
+    fi
+  else
+    fail "BR-08 the guest has no dockremap range to change"
+  fi
   if start_daemon "" "10.211.0.0/16"; then
     net_state="$(sql "$db" "SELECT state FROM network_resources WHERE id = '$net'")"
     if [[ "$net_state" == "RECOVERY_REQUIRED" ]]; then
@@ -860,11 +955,57 @@ else
   fail "BR-08 restore onto the changed host failed"
   cat /tmp/aic-m9-br08-restore.txt >&2 || true
 fi
+
 if [[ -n "$saved_subuid" ]]; then
   sed -i "s/^dockremap:.*/${saved_subuid}/" /etc/subuid
   sed -i "s/^dockremap:.*/${saved_subgid}/" /etc/subgid
   systemctl reset-failed docker.service docker.socket >/dev/null 2>&1 || true
   systemctl restart docker
+  for _ in $(seq 1 30); do
+    docker info >/dev/null 2>&1 && break
+    sleep 1
+  done
+fi
+
+# BR-08 overlapping subnet. A host route takes the first saved subnet. The
+# second network is the control: it must be provisioned again.
+# Docker used another data root while the range was changed, so bridges it no
+# longer knows are deleted by link name.
+stop_daemon
+docker network ls --format '{{.Name}}' | grep -E '^(aicbr|m9-net|m9-other)' | xargs -r docker network rm >/dev/null 2>&1 || true
+ip -o link show type bridge | awk -F': ' '{print $2}' | grep '^aicbr' | xargs -r -n1 ip link delete
+fresh_restore_fs
+restore_clean "$restore_mnt/overlap"
+if do_restore "$export_root/waiting" "$restore_mnt/overlap" /tmp/aic-m9-overlap.sock >/tmp/aic-m9-br08-overlap.txt 2>&1; then
+  db="$restore_mnt/overlap/aic.db"
+  storage="$restore_mnt/overlap/storage"
+  ca="$restore_mnt/overlap/ca"
+  socket=/tmp/aic-m9-overlap.sock
+  gw_sock=/tmp/aic-m9-overlap-gw.sock
+  saved_subnet="$(sql "$db" "SELECT subnet FROM network_instances WHERE network_id = '$net' ORDER BY generation DESC LIMIT 1")"
+  ip link add aicm9ovl type dummy
+  ip link set aicm9ovl up
+  if ! ip route add "$saved_subnet" dev aicm9ovl; then
+    fail "BR-08 the overlapping host route was not added for ${saved_subnet:-missing}"
+  fi
+  if start_daemon; then
+    net_state="$(sql "$db" "SELECT state FROM network_resources WHERE id = '$net'")"
+    other_state="$(sql "$db" "SELECT state FROM network_resources WHERE id = '$other_net'")"
+    if [[ "$net_state" == "RECOVERY_REQUIRED" && "$other_state" == "READY" ]]; then
+      pass "BR-08 an overlapping subnet stayed RECOVERY_REQUIRED and the other network became READY"
+    else
+      fail "BR-08 overlapping network ${net_state:-missing}, other network ${other_state:-missing}"
+      cat /tmp/aic-m9-daemon.log >&2 || true
+    fi
+    stop_daemon
+  else
+    fail "BR-08 restored daemon did not start with an overlapping host route"
+    cat /tmp/aic-m9-daemon.log >&2 || true
+  fi
+  ip link delete aicm9ovl
+else
+  fail "BR-08 restore for the overlapping subnet failed"
+  cat /tmp/aic-m9-br08-overlap.txt >&2 || true
 fi
 
 echo "m9 data_bytes $(du -sb "$export_root/fidelity" 2>/dev/null | awk '{print $1}')"
