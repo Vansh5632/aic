@@ -66,8 +66,8 @@ if [[ "${M9_DESTROY_VM:-}" == "yes" ]]; then
     else
       echo "m9: copy the export off the VM"
       (cd "$lab" && vagrant ssh-config) > "$ssh_config"
-      (cd "$lab" && vagrant ssh -c "sudo tar -C /var/tmp -czf /tmp/aic-br07-bundle.tgz aic-br07-bundle && sudo chown vagrant:vagrant /tmp/aic-br07-bundle.tgz")
-      scp -F "$ssh_config" default:/tmp/aic-br07-bundle.tgz "$host_bundle/aic-br07-bundle.tgz"
+      (cd "$lab" && vagrant ssh -c "sudo rm -f /var/tmp/aic-br07-bundle.tgz && sudo tar -C /var/tmp -czf /var/tmp/aic-br07-bundle.tgz aic-br07-bundle && sudo chown vagrant:vagrant /var/tmp/aic-br07-bundle.tgz")
+      scp -F "$ssh_config" default:/var/tmp/aic-br07-bundle.tgz "$host_bundle/aic-br07-bundle.tgz"
       tar -C "$host_bundle" -xzf "$host_bundle/aic-br07-bundle.tgz"
       if [[ ! -f "$host_bundle/aic-br07-bundle/export/manifest.json" ]]; then
         echo "m9: BR-07 export did not arrive on this machine; the VM was not destroyed"
@@ -80,9 +80,9 @@ if [[ "${M9_DESTROY_VM:-}" == "yes" ]]; then
         echo "m9: BR-07 restore on the new VM"
         copy_stage
         (cd "$lab" && vagrant ssh-config) > "$ssh_config"
-        scp -F "$ssh_config" "$host_bundle/aic-br07-bundle.tgz" default:/tmp/aic-br07-bundle.tgz
+        scp -F "$ssh_config" "$host_bundle/aic-br07-bundle.tgz" default:/var/tmp/aic-br07-bundle.tgz
         set +e
-        (cd "$lab" && vagrant ssh -c "sudo rm -rf /var/tmp/aic-br07-bundle && sudo tar -C /var/tmp -xzf /tmp/aic-br07-bundle.tgz && cd /tmp/aic-m9 && sudo ./clean-install.sh") | tee "$restore_log"
+        (cd "$lab" && vagrant ssh -c "sudo rm -rf /var/tmp/aic-br07-bundle && sudo tar -C /var/tmp -xzf /var/tmp/aic-br07-bundle.tgz && cd /tmp/aic-m9 && sudo ./clean-install.sh") | tee "$restore_log"
         br07_status="${PIPESTATUS[0]}"
         set -e
       fi
