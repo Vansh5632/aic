@@ -300,7 +300,7 @@ M5 is two stages. M5a runs on the current Docker daemon. M5b enables `userns-rem
 
 ### M6 — Resource enforcement, host capacity, and scheduling
 
-M6 is in V1. The contract is ADR-0014. M7 is complete. The closing run is `docs/qualification/m7-2026-12-12.md`. M8 and M9 stay unstarted. No pool size, PSI threshold, or overcommit factor is compiled in. The first CPU overcommit experiment uses 1.0. A 4 GB workload pool is a lab fixture for one check, not a platform default.
+M6 is in V1. The contract is ADR-0014. M7 is complete. The closing run is `docs/qualification/m7-2026-12-12.md`. M8 is complete. The closing run is `docs/qualification/m8-2026-12-24.md`. M9 stays unstarted. No pool size, PSI threshold, or overcommit factor is compiled in. The first CPU overcommit experiment uses 1.0. A 4 GB workload pool is a lab fixture for one check, not a platform default.
 
 **Build, in order:**
 
@@ -359,6 +359,8 @@ M7 is complete. The closing run is `docs/qualification/m7-2026-12-12.md`, on a c
 
 **Requirements covered:** FR-81 through FR-86, gate VG-05.
 
+M8 is complete. The closing run is `docs/qualification/m8-2026-12-24.md`, on a clean tree at `bc49eeb`. The stronger FR-84 no-misdelivery claim is not accepted.
+
 ### M9 — Backup, restore, and full qualification
 
 **Build:**
@@ -380,11 +382,11 @@ M7 is complete. The closing run is `docs/qualification/m7-2026-12-12.md`, on a c
 | Host reboot across Docker socket activation, unplanned interface reuse, and the measured cgroupv2 level 2 match | A claim that those passed | Level 2 is the lab fixture for `/aic.slice/aic-probe.service`. It is not compiled in. The M7 record did not reboot the guest. |
 | The VG-06 drift measurement | A claim that the window passed | ADR-0008 section 18.6 records 10 seconds to detect, 15 seconds from the change to contain, and 60 seconds after containment to recover. The measurement has not been run. |
 | Live profile restriction, an ICMP type list, and probe timing | Still unqualified | The internal-network DNS check is in the M7 record. `INTERNET_ENABLED` resolver confinement, live restriction, and an ICMP allow-list were not accepted. |
-| Subnet prefix, port pool, and exposure drain deadline | Compiling any of them, and starting M8 | The prefix stays per-pool operator configuration. The port pool and drain deadline are required daemon configuration. The lab fixture is 20000–29999 and 10 seconds. VG-05 has not been run. |
+| Subnet prefix, port pool, and exposure drain deadline | Compiling any of them | The prefix stays per-pool operator configuration. The port pool and drain deadline are required daemon configuration. The lab fixture is 20000–29999 and 10 seconds. VG-05 is recorded in `docs/qualification/m8-2026-12-24.md`. |
 | M6 numeric configuration (pool sizes, `memory.low`, `cpu.weight`, PSI thresholds) | Compiling a default | FR-101, FR-105. The policy is decided. The numbers stay daemon configuration. `internal/systemd` and `github.com/coreos/go-systemd/v22/dbus` are the resolved D-Bus placement. |
 | Heartbeat timing and reconnect backoff | Launcher channel work beyond the M3 log read | ADR-0010 |
 | Log retention, and retrieval from a stopped container | Any work that keeps logs after the launcher exits | ADR-0010 |
 
 ## Scope note
 
-The requirements contain 111 functional requirements. M3 is the first slice that is usable day to day. M6 is in V1 and its gates are recorded in `docs/qualification/m6-2026-12-10.md`. M7 is complete. The closing run is `docs/qualification/m7-2026-12-12.md`. Writing ADR-0008 section 17 did not complete it. VG-05 is M8. The drift measurement is later work. M8 and M9 stay unstarted. M6 is not complete when ADR-0014 is accepted.
+The requirements contain 111 functional requirements. M3 is the first slice that is usable day to day. M6 is in V1 and its gates are recorded in `docs/qualification/m6-2026-12-10.md`. M7 is complete. The closing run is `docs/qualification/m7-2026-12-12.md`. Writing ADR-0008 section 17 did not complete it. M8 is complete. The closing run is `docs/qualification/m8-2026-12-24.md`. The stronger FR-84 no-misdelivery claim is not accepted. The drift measurement is later work. M9 stays unstarted. M6 is not complete when ADR-0014 is accepted.
