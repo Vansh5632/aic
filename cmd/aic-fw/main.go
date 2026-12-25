@@ -29,6 +29,8 @@ func main() {
 		code = remove(os.Args[2:])
 	case "retire-boot":
 		code = retireBoot(os.Args[2:])
+	case "boot-state":
+		code = bootState(os.Args[2:])
 	case "boot":
 		code = writeBoot(os.Args[2:])
 	default:
@@ -39,7 +41,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: aic-fw apply|inspect|quarantine|remove|retire-boot|boot")
+	fmt.Fprintln(os.Stderr, "usage: aic-fw apply|inspect|quarantine|remove|retire-boot|boot-state|boot")
 }
 
 func apply(args []string) int {
@@ -102,10 +104,33 @@ func quarantine(args []string) int {
 	bridgeTable := fs.String("bridge-table", "", "bridge table name")
 	priority := fs.String("priority", "", "hook priority expression")
 	prefix := fs.String("prefix", "", "bridge name prefix")
+	var scope network.QuarantineScope
+	fs.BoolVar(&scope.All, "all", false, "block every managed network")
+	fs.Func("target", "blocked network as BRIDGE or BRIDGE=SUBNET; repeatable", func(value string) error {
+		bridge, subnet, _ := strings.Cut(value, "=")
+		scope.Targets = append(scope.Targets, network.QuarantineTarget{Bridge: bridge, Subnet: subnet})
+		return nil
+	})
+	clear := fs.Bool("clear", false, "remove the quarantine tables")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	body, err := quarantineBody(*inetTable, *bridgeTable, *priority, *prefix)
+	if *clear != scope.Empty() {
+		fmt.Fprintln(os.Stderr, "quarantine needs either a scope or --clear")
+		return 2
+	}
+	if *clear {
+		if *inetTable == "" || *bridgeTable == "" {
+			fmt.Fprintln(os.Stderr, "inet table and bridge table are required")
+			return 2
+		}
+		if code := deleteTables(*inetTable, *bridgeTable); code != 0 {
+			return code
+		}
+		fmt.Println(`{"nftables":[]}`)
+		return 0
+	}
+	body, err := network.QuarantineGuard(*inetTable, *bridgeTable, *priority, *prefix, scope)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 2
@@ -121,10 +146,6 @@ func quarantine(args []string) int {
 	}
 	os.Stdout.Write(out)
 	return 0
-}
-
-func quarantineBody(inetTable, bridgeTable, priority, prefix string) (string, error) {
-	return network.QuarantineGuard(inetTable, bridgeTable, priority, prefix, nil)
 }
 
 func remove(args []string) int {
@@ -151,15 +172,7 @@ func remove(args []string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	if err := deleteTable("inet", *inetTable); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
-	}
-	if err := deleteTable("bridge", *bridgeTable); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
-	}
-	return 0
+	return deleteTables(*inetTable, *bridgeTable)
 }
 
 func retireBoot(args []string) int {
@@ -173,14 +186,43 @@ func retireBoot(args []string) int {
 		fmt.Fprintln(os.Stderr, "boot inet table and bridge table are required")
 		return 2
 	}
-	if err := deleteTable("inet", *inetTable); err != nil {
+	return deleteTables(*inetTable, *bridgeTable)
+}
+
+// bootState prints whether any boot guard table is loaded.
+func bootState(args []string) int {
+	fs := flag.NewFlagSet("boot-state", flag.ContinueOnError)
+	inetTable := fs.String("inet-table", "", "boot inet table name")
+	bridgeTable := fs.String("bridge-table", "", "boot bridge table name")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *inetTable == "" || *bridgeTable == "" {
+		fmt.Fprintln(os.Stderr, "boot inet table and bridge table are required")
+		return 2
+	}
+	loaded, err := nft("-j", "list", "tables")
+	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	if err := deleteTable("bridge", *bridgeTable); err != nil {
+	var doc struct {
+		NFTables []struct {
+			Table struct{ Family, Name string }
+		}
+	}
+	if err := json.Unmarshal([]byte(loaded), &doc); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
+	state := "absent"
+	for _, item := range doc.NFTables {
+		if (item.Table.Family == "inet" && item.Table.Name == *inetTable) ||
+			(item.Table.Family == "bridge" && item.Table.Name == *bridgeTable) {
+			state = "present"
+		}
+	}
+	fmt.Println(state)
 	return 0
 }
 
@@ -219,16 +261,15 @@ func refuseProtected(name string, protected []string) error {
 	return nil
 }
 
-func deleteTable(family, name string) error {
-	_, err := nft("delete", "table", family, name)
-	if err == nil {
-		return nil
+// deleteTables removes both tables in one transaction. Declaring a table first
+// makes the delete succeed when it is not loaded.
+func deleteTables(inetTable, bridgeTable string) int {
+	body := fmt.Sprintf("table inet %[1]s\ndelete table inet %[1]s\ntable bridge %[2]s\ndelete table bridge %[2]s\n", inetTable, bridgeTable)
+	if err := nftStdin([]byte(body), "-f", "-"); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
 	}
-	text := err.Error()
-	if strings.Contains(text, "does not exist") || strings.Contains(text, "No such file") {
-		return nil
-	}
-	return err
+	return 0
 }
 
 func observed(inetTable, bridgeTable string) ([]byte, error) {

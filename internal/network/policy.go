@@ -52,23 +52,23 @@ type GatewayGrant struct {
 
 // PolicySnapshot is one deterministic ruleset input.
 type PolicySnapshot struct {
-	Hooks                 Hooks
-	BridgePrefix          string
-	Untouchable           []string
-	Managed               []ManagedNet
-	Protected             []string
-	Endpoints             []EndpointIdentity
-	Resolver              string
-	ControlIP             string
-	ControlPort           int
-	ProbePath             string
-	ProbePort             int
-	ProbeAddress          string
-	ProbeLevel            int
-	GatewayUID            uint32
-	GatewayPorts          []int
-	GatewayGrants         []GatewayGrant
-	BridgeOutputIdentity  bool
+	Hooks                Hooks
+	BridgePrefix         string
+	Untouchable          []string
+	Managed              []ManagedNet
+	Protected            []string
+	Endpoints            []EndpointIdentity
+	Resolver             string
+	ControlIP            string
+	ControlPort          int
+	ProbePath            string
+	ProbePort            int
+	ProbeAddress         string
+	ProbeLevel           int
+	GatewayUID           uint32
+	GatewayPorts         []int
+	GatewayGrants        []GatewayGrant
+	BridgeOutputIdentity bool
 }
 
 // Rule is one compiled or observed firewall rule. Tests and the kernel
@@ -731,7 +731,10 @@ func BootGuard(inetTable, bridgeTable, priority, prefix string) (string, error) 
 	if err := ValidBridgePrefix(prefix); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf(`table inet %s {
+	// A frame between two containers enters on a veth, so only ibrname matches
+	// it. The declare-then-delete lines let the file be loaded again without
+	// duplicating rules.
+	return replaceTables(inetTable, bridgeTable) + fmt.Sprintf(`table inet %s {
   chain boot_fwd {
     type filter hook forward priority %s; policy accept;
     iifname "%s*" counter drop comment "boot_fwd"
@@ -745,16 +748,76 @@ func BootGuard(inetTable, bridgeTable, priority, prefix string) (string, error) 
 table bridge %s {
   chain boot_pre {
     type filter hook prerouting priority %s; policy accept;
-    iifname "%s*" ether type ip6 counter drop comment "boot_v6"
-    iifname "%s*" counter drop comment "boot_l2"
+    ibrname "%s*" counter drop comment "boot_l2"
   }
 }
-`, inetTable, priority, prefix, prefix, priority, prefix, bridgeTable, priority, prefix, prefix), nil
+`, inetTable, priority, prefix, prefix, priority, prefix, bridgeTable, priority, prefix), nil
 }
 
-// QuarantineGuard drops managed identities without a host-wide policy drop
-// and without flushing any other table.
-func QuarantineGuard(inetTable, bridgeTable, priority, prefix string, ifIndexes []int) (string, error) {
+// replaceTables starts a transaction that replaces both tables.
+func replaceTables(inetTable, bridgeTable string) string {
+	return fmt.Sprintf("table inet %[1]s\ndelete table inet %[1]s\ntable bridge %[2]s\ndelete table bridge %[2]s\n", inetTable, bridgeTable)
+}
+
+// QuarantineTarget is one blocked network. The bridge name still matches after
+// the bridge is recreated, and the subnet matches a foreign bridge that took it.
+type QuarantineTarget struct {
+	Bridge string
+	Subnet string
+}
+
+// QuarantineScope is everything the quarantine tables block.
+type QuarantineScope struct {
+	All     bool
+	Targets []QuarantineTarget
+}
+
+// Empty reports that nothing is quarantined.
+func (q QuarantineScope) Empty() bool { return !q.All && len(q.Targets) == 0 }
+
+type quarantineChain struct {
+	name, family, hook string
+	rules              []Rule
+}
+
+func quarantineChains(prefix string, scope QuarantineScope) []quarantineChain {
+	fwd := quarantineChain{name: "q_fwd", family: "inet", hook: "forward"}
+	in := quarantineChain{name: "q_in", family: "inet", hook: "input"}
+	out := quarantineChain{name: "q_out", family: "inet", hook: "output"}
+	pre := quarantineChain{name: "q_pre", family: "bridge", hook: "prerouting"}
+	drop := func(chain *quarantineChain, rule Rule) {
+		rule.Verdict = "drop"
+		chain.rules = append(chain.rules, rule)
+	}
+	names := []string{}
+	if scope.All {
+		names = append(names, prefix+"*")
+	}
+	for _, target := range scope.Targets {
+		names = append(names, target.Bridge)
+		if target.Subnet == "" {
+			continue
+		}
+		drop(&fwd, Rule{Saddr: target.Subnet, Comment: "q_fwd_saddr"})
+		drop(&fwd, Rule{Daddr: target.Subnet, Comment: "q_fwd_daddr"})
+		drop(&in, Rule{Saddr: target.Subnet, Comment: "q_in_saddr"})
+		drop(&out, Rule{Daddr: target.Subnet, Comment: "q_out_daddr"})
+		drop(&pre, Rule{Saddr: target.Subnet, Comment: "q_l2_saddr"})
+	}
+	for _, name := range names {
+		drop(&fwd, Rule{IifName: name, Comment: "q_fwd_in"})
+		drop(&fwd, Rule{OifName: name, Comment: "q_fwd_out"})
+		drop(&in, Rule{IifName: name, Comment: "q_in"})
+		drop(&out, Rule{OifName: name, Comment: "q_out"})
+		drop(&pre, Rule{IifName: name, Comment: "q_l2"})
+	}
+	return []quarantineChain{fwd, in, out, pre}
+}
+
+// QuarantineGuard renders the whole quarantine set. Loading it replaces the
+// previous set in one transaction. It has no host-wide policy drop and touches
+// no other table.
+func QuarantineGuard(inetTable, bridgeTable, priority, prefix string, scope QuarantineScope) (string, error) {
 	if err := validateIdent(inetTable, "quarantine inet table"); err != nil {
 		return "", err
 	}
@@ -767,25 +830,68 @@ func QuarantineGuard(inetTable, bridgeTable, priority, prefix string, ifIndexes 
 	if err := ValidBridgePrefix(prefix); err != nil {
 		return "", err
 	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "table inet %s {\n  chain q_fwd {\n    type filter hook forward priority %s; policy accept;\n", inetTable, priority)
-	fmt.Fprintf(&b, "    iifname \"%s*\" counter drop comment \"quarantine_prefix\"\n", prefix)
-	fmt.Fprintf(&b, "    oifname \"%s*\" counter drop comment \"quarantine_prefix\"\n", prefix)
-	for _, idx := range ifIndexes {
-		if idx <= 0 {
-			return "", fmt.Errorf("quarantine interface index must be positive")
-		}
-		fmt.Fprintf(&b, "    meta iif %d counter drop comment \"quarantine_iif\"\n", idx)
-		fmt.Fprintf(&b, "    meta oif %d counter drop comment \"quarantine_oif\"\n", idx)
+	if scope.Empty() {
+		return "", fmt.Errorf("quarantine scope is empty")
 	}
-	b.WriteString("  }\n}\n")
-	fmt.Fprintf(&b, "table bridge %s {\n  chain q_pre {\n    type filter hook prerouting priority %s; policy accept;\n", bridgeTable, priority)
-	fmt.Fprintf(&b, "    iifname \"%s*\" counter drop comment \"quarantine_l2\"\n", prefix)
-	b.WriteString("  }\n}\n")
-	if strings.Contains(b.String(), "policy drop") {
-		return "", fmt.Errorf("quarantine used a host-wide policy drop")
+	for _, target := range scope.Targets {
+		if !strings.HasPrefix(target.Bridge, prefix) || validateIdent(target.Bridge, "quarantine bridge") != nil {
+			return "", fmt.Errorf("quarantine bridge %q is not a managed bridge name", target.Bridge)
+		}
+		if target.Subnet != "" {
+			if _, err := ParseCIDR(target.Subnet); err != nil {
+				return "", err
+			}
+		}
+	}
+	var b strings.Builder
+	b.WriteString(replaceTables(inetTable, bridgeTable))
+	for _, family := range []string{"inet", "bridge"} {
+		table := inetTable
+		if family == "bridge" {
+			table = bridgeTable
+		}
+		fmt.Fprintf(&b, "table %s %s {\n", family, table)
+		for _, chain := range quarantineChains(prefix, scope) {
+			if chain.family != family {
+				continue
+			}
+			fmt.Fprintf(&b, "  chain %s {\n    type filter hook %s priority %s; policy accept;\n", chain.name, chain.hook, priority)
+			for _, rule := range chain.rules {
+				b.WriteString("    " + quarantineMatch(family, rule) + fmt.Sprintf(" counter drop comment \"%s\"\n", rule.Comment))
+			}
+			b.WriteString("  }\n")
+		}
+		b.WriteString("}\n")
 	}
 	return b.String(), nil
+}
+
+func quarantineMatch(family string, rule Rule) string {
+	switch {
+	case rule.IifName != "" && family == "bridge":
+		return fmt.Sprintf("ibrname \"%s\"", rule.IifName)
+	case rule.IifName != "":
+		return fmt.Sprintf("iifname \"%s\"", rule.IifName)
+	case rule.OifName != "":
+		return fmt.Sprintf("oifname \"%s\"", rule.OifName)
+	case rule.Saddr != "":
+		return "ip saddr " + rule.Saddr
+	default:
+		return "ip daddr " + rule.Daddr
+	}
+}
+
+// QuarantineCovers reports whether the listed kernel rules hold every drop the
+// scope needs.
+func QuarantineCovers(prefix string, scope QuarantineScope, observed []Rule) error {
+	for _, chain := range quarantineChains(prefix, scope) {
+		for _, want := range chain.rules {
+			if !hasRule(observed, func(r Rule) bool { return r == want }) {
+				return fmt.Errorf("quarantine drop %s for %s%s%s%s is not in the kernel", want.Comment, want.IifName, want.OifName, want.Saddr, want.Daddr)
+			}
+		}
+	}
+	return nil
 }
 
 func validateHooks(hooks Hooks) error {

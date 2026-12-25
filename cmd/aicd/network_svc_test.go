@@ -416,7 +416,7 @@ func TestSnapshotKeepsEveryLiveBridge(t *testing.T) {
 }
 
 func testNetwork(db *store.DB, bridges journal.Bridges, pool network.Interval, apply func(string) ([]byte, error), n *int) *networkService {
-	return &networkService{
+	svc := &networkService{
 		DB: db, Bridges: bridges, Pool: pool, Prefix: 26, BridgePrefix: "aicbr", Timeout: time.Second,
 		BootInet: "aic_boot", BootBridge: "aic_boot_br", QuarantineInet: "aic_quarantine", QuarantineBridge: "aic_quarantine_br",
 		Hooks:    network.Hooks{InetTable: "aic_filter", InetChain: "c_fwd", InetPriority: "filter - 10", BridgeTable: "aic_guard", BridgeChain: "br_pre", BridgePriority: "dstnat"},
@@ -426,6 +426,8 @@ func testNetwork(db *store.DB, bridges journal.Bridges, pool network.Interval, a
 			return fmt.Sprintf("id-%d", *n)
 		},
 	}
+	svc.firewallReady.Store(true)
+	return svc
 }
 
 func openNetworkDB(t *testing.T) *store.DB {

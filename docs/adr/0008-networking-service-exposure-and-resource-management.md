@@ -642,6 +642,8 @@ Three platform-owned nftables object sets exist: boot, quarantine, and operation
 
 The boot set matches the operator bridge-name prefix, because an interface index does not exist before Docker creates the bridge. The operational set drops that same prefix and drops each managed source prefix. The boot set is removed only in a later transaction, after the operational rules have been listed and checked. Until that check passes, connected admission stays closed.
 
+The boot and quarantine sets match the bridge itself (`ibrname`) in the bridge family. In that hook the input interface is the container's port, so a match on the input interface name does not see a frame between two containers on one bridge. Each load of a platform set replaces the earlier one in a single transaction, so loading it twice gives the same rules. The quarantine set also covers host input and output.
+
 An accept for a workload or sidecar is emitted only for a current interface index, source MAC, and IPv4. A later interface that reuses the name gets a new index, so the old accept does not match. That is the fail-closed reuse rule. It is not a passed VG-04 result until the pinned lab shows unplanned removal and reuse.
 
 Same-bridge workload peers may use any TCP or UDP port, including 22, 25, and UDP 443. Those ports stay denied for external traffic. Protected destinations are matched before external accepts and before any established-state accept. `INTERNAL` uses Docker's create-time internal flag. Live `docker network update --internal` is not available, so a profile change is the generation replacement in section 18.2.
@@ -724,6 +726,17 @@ The ruleset comparison is exact. It covers hooks, priorities, chain policies, an
 While a backup holds the barrier, detection and quarantine continue. Repair waits.
 
 **Host boot.** Open quarantines are installed again and the operational policy is rebuilt and verified before the boot guard is removed. If either step fails, the boot guard stays and connected environments do not start.
+
+The step was implemented on 2026-12-25 with this order. It runs each time `aicd` starts, and again when the boot guard returns under a running `aicd`:
+
+1. Every settled network is inspected. A missing or different bridge is drift, and that network is quarantined. No answer from Docker stops the step.
+2. Every saved endpoint is compared with the live interface. An endpoint whose interface index, bridge, MAC address, or address differs gets no accept, and neither does its gateway grant. After a reboot no saved endpoint matches. After an `aicd` restart the running ones do, so they keep their connections.
+3. The open quarantines are installed and read back. If the narrow block is not confirmed, every managed network is blocked and the step fails.
+4. The operational policy is applied and read back.
+5. Quarantines caused by the platform's own rules (`policy_unverified`, `boot_guard`, `endpoint_unverified`) are released. Those about the bridge (`drift`, `bridge_mismatch`, `bridge_unverified`) stay until `aic network recover`.
+6. The boot guard is removed.
+
+After a failure `aicd` keeps running and repeats the step on the reconcile period. Environments without a network start. `aic env status` reports that a connected environment waits for the firewall. With no managed network the guard stays until the first one is verified. A stored `VERIFIED` policy does not open a start by itself.
 
 **Approved resolver.** Every workload container is created with the approved resolver as its only upstream and without the host's search domains. Both are read back before the container starts. A container created with another resolver is not started and needs a recreate. A loopback, unspecified, or multicast resolver is refused. The firewall rule for the resolver stays as the second layer. DNS over permitted HTTPS is still not prevented.
 

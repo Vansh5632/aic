@@ -68,7 +68,7 @@ func (c DaemonConfig) Validate() (Interval, error) {
 	if _, err := BootGuard(c.BootInetTable, c.BootBridgeTable, c.BootPriority, c.BridgePrefix); err != nil {
 		return Interval{}, err
 	}
-	if _, err := QuarantineGuard(c.QuarantineInet, c.QuarantineBridge, c.QuarantinePriority, c.BridgePrefix, nil); err != nil {
+	if _, err := QuarantineGuard(c.QuarantineInet, c.QuarantineBridge, c.QuarantinePriority, c.BridgePrefix, QuarantineScope{All: true}); err != nil {
 		return Interval{}, err
 	}
 	return pool, nil

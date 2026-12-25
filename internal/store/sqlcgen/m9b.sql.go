@@ -45,6 +45,44 @@ func (q *Queries) GetEnvironmentStart(ctx context.Context, environmentID string)
 	return i, err
 }
 
+const listOpenQuarantines = `-- name: ListOpenQuarantines :many
+SELECT id, scope, resource_id, generation, reason, state, detected_at, verified_at, resolved_at
+FROM quarantine_records WHERE state != 'RELEASED' ORDER BY detected_at, id
+`
+
+func (q *Queries) ListOpenQuarantines(ctx context.Context) ([]QuarantineRecord, error) {
+	rows, err := q.db.QueryContext(ctx, listOpenQuarantines)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []QuarantineRecord
+	for rows.Next() {
+		var i QuarantineRecord
+		if err := rows.Scan(
+			&i.ID,
+			&i.Scope,
+			&i.ResourceID,
+			&i.Generation,
+			&i.Reason,
+			&i.State,
+			&i.DetectedAt,
+			&i.VerifiedAt,
+			&i.ResolvedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const putEnvironmentStart = `-- name: PutEnvironmentStart :exec
 INSERT INTO environment_starts (
   environment_id, boot_id, desired_revision, generation, prior_started_at, ended_reason, created_at

@@ -37,12 +37,21 @@ func watchNetworks(ctx context.Context, nets *networkService, docker *broker.Cli
 		case <-hints:
 			// A hint inspects now. It does not move the periodic deadline, or
 			// a busy monitor would keep authorization and probes from running.
+			nets.checkGuard(ctx)
 			_ = nets.inspectDrift(ctx)
 		case now := <-ticker.C:
 			if !network.Due(last, now, cfg.Reconcile, false) {
 				continue
 			}
 			last = now
+			switch {
+			case !nets.firewallReady.Load():
+				nets.retryFirewall(ctx)
+			case nets.quarantineWide.Load():
+				_ = nets.syncQuarantine(ctx, nil)
+			default:
+				nets.checkGuard(ctx)
+			}
 			_ = nets.inspectDrift(ctx)
 			closed, err := nets.DB.Closed(ctx)
 			if err != nil || closed {

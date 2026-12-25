@@ -156,36 +156,19 @@ func (s *networkService) finishProvision(ctx context.Context, res sqlcgen.Networ
 	} else if err != nil {
 		return err
 	}
-	observed, err := s.Apply(body)
+	digests, err := s.applyPolicy(ctx)
 	if err != nil {
-		_ = s.rejectPolicy(ctx, policy, source, digestHex([]byte(err.Error())))
+		_ = s.rejectPolicy(ctx, policy, source, digests.observed)
 		_ = s.noteQuarantine(ctx, res.ID, res.Generation, "policy_unverified")
 		return err
 	}
-	parsed, err := network.ParseNFTJSON(observed)
-	if err != nil {
-		_ = s.rejectPolicy(ctx, policy, source, digestHex(observed))
-		return err
-	}
-	snap, err := s.snapshot(ctx, res.Profile, spec.Subnet, spec.Bridge, nil)
-	if err != nil {
-		return err
-	}
-	if err := network.RulesCover(snap, parsed); err != nil {
-		_ = s.rejectPolicy(ctx, policy, source, digestHex(observed))
-		return err
-	}
-	if s.RetireBoot == nil {
-		_ = s.rejectPolicy(ctx, policy, source, digestHex(observed))
-		return fmt.Errorf("boot guard was not retired")
-	}
-	if err := s.RetireBoot(); err != nil {
-		_ = s.rejectPolicy(ctx, policy, source, digestHex(observed))
+	if err := s.openGuard(); err != nil {
+		_ = s.rejectPolicy(ctx, policy, source, digests.observed)
 		return err
 	}
 	stamp := s.Now().UTC().Format(time.RFC3339Nano)
 	if _, err := q.UpdatePolicyVerification(ctx, sqlcgen.UpdatePolicyVerificationParams{
-		State: "VERIFIED", Digest: source, SourceDigest: source, ObservedDigest: digestHex(observed),
+		State: "VERIFIED", Digest: digests.source, SourceDigest: digests.source, ObservedDigest: digests.observed,
 		VerifiedAt: stamp, ID: policy.ID, State_2: policy.State,
 	}); err != nil {
 		return err

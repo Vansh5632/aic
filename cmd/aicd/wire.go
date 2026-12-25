@@ -17,6 +17,7 @@ import (
 	"github.com/vansh5632/aic/internal/broker"
 	"github.com/vansh5632/aic/internal/journal"
 	"github.com/vansh5632/aic/internal/launcherclient"
+	"github.com/vansh5632/aic/internal/network"
 	"github.com/vansh5632/aic/internal/supervisor"
 )
 
@@ -63,6 +64,43 @@ func retireBoot(helper, inetTable, bridgeTable string) func() error {
 		}
 		return nil
 	}
+}
+
+func quarantineFirewall(cfg network.DaemonConfig) func(network.QuarantineScope) ([]byte, error) {
+	return func(scope network.QuarantineScope) ([]byte, error) {
+		args := []string{"quarantine", "--inet-table", cfg.QuarantineInet, "--bridge-table", cfg.QuarantineBridge,
+			"--priority", cfg.QuarantinePriority, "--prefix", cfg.BridgePrefix}
+		if scope.Empty() {
+			args = append(args, "--clear")
+		}
+		if scope.All {
+			args = append(args, "--all")
+		}
+		for _, target := range scope.Targets {
+			args = append(args, "--target", target.Bridge+"="+target.Subnet)
+		}
+		return runFirewall(cfg.Helper, args...)
+	}
+}
+
+func guardLoaded(helper, inetTable, bridgeTable string) func() (bool, error) {
+	return func() (bool, error) {
+		out, err := runFirewall(helper, "boot-state", "--inet-table", inetTable, "--bridge-table", bridgeTable)
+		return strings.TrimSpace(string(out)) == "present", err
+	}
+}
+
+func runFirewall(helper string, args ...string) ([]byte, error) {
+	firewallMu.Lock()
+	defer firewallMu.Unlock()
+	cmd := exec.Command(helper, args...)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return nil, fmt.Errorf("%w: %s", err, stderr.String())
+	}
+	return stdout.Bytes(), nil
 }
 
 type bridgeAdapter struct {

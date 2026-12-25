@@ -122,7 +122,89 @@ VG-06	bootstrap and daemon restart	m7	PASS VG-06 the boot guard is installed bef
 VG-06	bootstrap and daemon restart	m7	PASS VG-06 the boot guard was removed only after the operational policy verified
 VG-06	bootstrap and daemon restart	m7	PASS VG-06 restarting the daemon kept the same subnet and the ready network
 VG-06	traffic stays blocked throughout policy updates	-	stage 8: no continuous packet stream
-VG-06	host reboot	-	stage 3
+VG-06	host reboot and power cut	reboot	PASS VG-06 control: witness traffic passes without the guard
+VG-06	host reboot and power cut	reboot	PASS VG-06 control: the guard stops the witness traffic
+VG-06	host reboot and power cut	reboot	PASS VG-06 aicd runs in its configured cgroup
+VG-06	host reboot and power cut	reboot	PASS VG-06 setup: the published port answers
+VG-06	host reboot and power cut	reboot	PASS VG-06 clean reboot: aicd answers without a manual repair
+VG-06	host reboot and power cut	reboot	PASS VG-06 clean reboot: the boot guard is removed
+VG-06	host reboot and power cut	reboot	PASS VG-06 clean reboot: the guard went only after the platform rules were loaded
+VG-06	host reboot and power cut	reboot	PASS VG-06 clean reboot: the network of a connected environment works
+VG-06	host reboot and power cut	reboot	PASS VG-06 clean reboot: the published port answers
+VG-06	host reboot and power cut	reboot	PASS FR-25 clean reboot: the interrupted job is LOST
+VG-06	host reboot and power cut	reboot	PASS VG-06 clean reboot: the waiting job finished
+VG-06	host reboot and power cut	reboot	PASS FR-25 clean reboot: the interrupted job ran once
+VG-06	host reboot and power cut	reboot	PASS FR-25 clean reboot: the waiting job ran once
+VG-06	host reboot and power cut	reboot	PASS ADR-0011 clean reboot: every environment started once
+VG-06	host reboot and power cut	reboot	PASS ADR-0011 clean reboot: the container was started again
+VG-06	host reboot and power cut	reboot	PASS VG-06 clean reboot: no witness frame passed since boot
+VG-06	host reboot and power cut	reboot	PASS VG-06 power cut: aicd answers without a manual repair
+VG-06	host reboot and power cut	reboot	PASS VG-06 power cut: the boot guard is removed
+VG-06	host reboot and power cut	reboot	PASS VG-06 power cut: the guard went only after the platform rules were loaded
+VG-06	host reboot and power cut	reboot	PASS VG-06 power cut: the network of a connected environment works
+VG-06	host reboot and power cut	reboot	PASS VG-06 power cut: the published port answers
+VG-06	host reboot and power cut	reboot	PASS FR-25 power cut: the interrupted job is LOST
+VG-06	host reboot and power cut	reboot	PASS VG-06 power cut: the waiting job finished
+VG-06	host reboot and power cut	reboot	PASS FR-25 power cut: the interrupted job ran once
+VG-06	host reboot and power cut	reboot	PASS FR-25 power cut: the waiting job ran once
+VG-06	host reboot and power cut	reboot	PASS ADR-0011 power cut: every environment started once
+VG-06	host reboot and power cut	reboot	PASS ADR-0011 power cut: the container was started again
+VG-06	host reboot and power cut	reboot	PASS VG-06 power cut: no witness frame passed since boot
+VG-06	host reboot and power cut	reboot	PASS VG-06 power cut: an environment requested just before it starts
+VG-06	host reboot and power cut	reboot	PASS VG-06 power cut: the database is intact
+VG-06	host reboot and power cut	reboot	PASS VG-06 power cut: no certificate or key is empty
+VG-06	host reboot and power cut	reboot	PASS VG-06 a network whose bridge is gone is quarantined in the kernel
+VG-06	host reboot and power cut	reboot	PASS VG-06 reboot with a quarantine: aicd answers without a manual repair
+VG-06	host reboot and power cut	reboot	PASS VG-06 reboot with a quarantine: the boot guard is removed
+VG-06	host reboot and power cut	reboot	PASS VG-06 reboot with a quarantine: the guard went only after the platform rules were loaded
+VG-06	host reboot and power cut	reboot	PASS VG-06 reboot with a quarantine: the network of a connected environment works
+VG-06	host reboot and power cut	reboot	PASS VG-06 reboot with a quarantine: the published port answers
+VG-06	host reboot and power cut	reboot	PASS FR-25 reboot with a quarantine: the interrupted job is LOST
+VG-06	host reboot and power cut	reboot	PASS VG-06 reboot with a quarantine: the waiting job finished
+VG-06	host reboot and power cut	reboot	PASS FR-25 reboot with a quarantine: the interrupted job ran once
+VG-06	host reboot and power cut	reboot	PASS FR-25 reboot with a quarantine: the waiting job ran once
+VG-06	host reboot and power cut	reboot	PASS ADR-0011 reboot with a quarantine: every environment started once
+VG-06	host reboot and power cut	reboot	PASS ADR-0011 reboot with a quarantine: the container was started again
+VG-06	host reboot and power cut	reboot	PASS VG-06 reboot with a quarantine: no witness frame passed since boot
+VG-06	host reboot and power cut	reboot	PASS VG-06 reboot with a quarantine: the network is still blocked
+VG-06	host reboot and power cut	reboot	PASS VG-06 reboot with a quarantine: the block came before the guard went
+VG-06	host reboot and power cut	reboot	PASS VG-06 reboot with a quarantine: only that network is blocked
+VG-06	host reboot and power cut	reboot	PASS VG-06 failed rebuild: aicd stays up
+VG-06	host reboot and power cut	reboot	PASS VG-06 failed rebuild: an offline environment starts
+VG-06	host reboot and power cut	reboot	PASS VG-06 failed rebuild: the guard stays
+VG-06	host reboot and power cut	reboot	PASS VG-06 failed rebuild: a connected environment does not start
+VG-06	host reboot and power cut	reboot	PASS VG-06 failed rebuild: status says why
+VG-06	host reboot and power cut	reboot	PASS VG-06 failed rebuild: no witness frame passed
+VG-06	host reboot and power cut	reboot	PASS VG-06 repaired rebuild: aicd answers without a manual repair
+VG-06	host reboot and power cut	reboot	PASS VG-06 repaired rebuild: the boot guard is removed
+VG-06	host reboot and power cut	reboot	PASS VG-06 repaired rebuild: the guard went only after the platform rules were loaded
+VG-06	host reboot and power cut	reboot	PASS VG-06 repaired rebuild: the network of a connected environment works
+VG-06	host reboot and power cut	reboot	PASS VG-06 repaired rebuild: the published port answers
+VG-06	host reboot and power cut	reboot	PASS FR-25 repaired rebuild: the interrupted job is LOST
+VG-06	host reboot and power cut	reboot	PASS VG-06 repaired rebuild: the waiting job finished
+VG-06	host reboot and power cut	reboot	PASS FR-25 repaired rebuild: the interrupted job ran once
+VG-06	host reboot and power cut	reboot	PASS FR-25 repaired rebuild: the waiting job ran once
+VG-06	host reboot and power cut	reboot	PASS ADR-0011 repaired rebuild: every environment started once
+VG-06	host reboot and power cut	reboot	PASS ADR-0011 repaired rebuild: the container was started again
+VG-06	host reboot and power cut	reboot	PASS VG-06 repaired rebuild: no witness frame passed since boot
+VG-06	host reboot and power cut	reboot	PASS VG-06 repaired rebuild: aicd was not restarted
+VG-06	host reboot and power cut	reboot	PASS VG-06 aicd restart: aicd answers
+VG-06	host reboot and power cut	reboot	PASS VG-06 aicd restart: the running environment kept its network
+VG-06	host reboot and power cut	reboot	PASS VG-06 aicd restart: the environment was not restarted
+VG-06	host reboot and power cut	reboot	PASS VG-06 aicd restart: the published port answers
+VG-06	host reboot and power cut	reboot	PASS VG-06 aicd restart: no witness frame passed
+VG-06	host reboot and power cut	reboot	PASS VG-06 Docker restart: Docker and aicd answer
+VG-06	host reboot and power cut	reboot	PASS VG-06 Docker restart: the firewall was rebuilt
+VG-06	host reboot and power cut	reboot	PASS ADR-0011 Docker restart: the environment is recorded STOPPED
+VG-06	host reboot and power cut	reboot	PASS ADR-0011 Docker restart: the environment stays stopped in the same boot
+VG-06	host reboot and power cut	reboot	PASS VG-06 Docker restart: no witness frame passed
+VG-06	host reboot and power cut	reboot	PASS VG-06 Docker restart: an owner start works again
+VG-06	host reboot and power cut	reboot	PASS VG-06 Docker crash: Docker and aicd answer
+VG-06	host reboot and power cut	reboot	PASS VG-06 Docker crash: the firewall was rebuilt
+VG-06	host reboot and power cut	reboot	PASS ADR-0011 Docker crash: the environment is recorded STOPPED
+VG-06	host reboot and power cut	reboot	PASS ADR-0011 Docker crash: the environment stays stopped in the same boot
+VG-06	host reboot and power cut	reboot	PASS VG-06 Docker crash: no witness frame passed
+VG-06	host reboot and power cut	reboot	PASS VG-06 Docker crash: an owner start works again
 VG-06	unplanned interface reuse	-	stage 8: needs drift containment first
 VG-06	drift detection, containment and recovery times	-	stages 4 and 5
 VG-07	slices and placement	m6	PASS VG-07 workload cgroup parent is the project slice

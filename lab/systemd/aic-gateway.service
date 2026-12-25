@@ -1,0 +1,20 @@
+# The timeouts are the lab fixture. They are not compiled into aic-gateway.
+[Unit]
+Description=AIC exposure gateway
+After=network.target
+StartLimitIntervalSec=0
+[Service]
+Type=simple
+User=aic-gateway
+Group=aic-gateway
+Slice=platform-control.slice
+ExecStart=/usr/lib/aic/aic-gateway --control-socket /run/aic/gateway.sock --connect-timeout 2s --idle-timeout 30s --buffer-bytes 32768
+Restart=on-failure
+RestartSec=1s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+InaccessiblePaths=/var/lib/aic
+[Install]
+WantedBy=multi-user.target

@@ -28,7 +28,8 @@ func TestCheckRejectsAMissingController(t *testing.T) {
 	}
 }
 
-func TestCheckRejectsAChildSliceWithoutControllers(t *testing.T) {
+// systemd creates the parents of aicd.service at boot, before EnsureParents.
+func TestVG07SliceControllersAreRequiredAfterSetup(t *testing.T) {
 	root := t.TempDir()
 	writeCgroupFiles(t, root, "cpu memory pids", "cpu memory pids")
 	child := filepath.Join(root, PlatformSlice)
@@ -36,7 +37,10 @@ func TestCheckRejectsAChildSliceWithoutControllers(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeCgroupFiles(t, child, "cpu pids", "cpu")
-	if err := Check(root, Driver{Name: "systemd", Version: "2"}); err == nil {
+	if err := Check(root, Driver{Name: "systemd", Version: "2"}); err != nil {
+		t.Fatalf("startup refused a slice it has not set up yet: %v", err)
+	}
+	if err := RequireDelegation(child); err == nil {
 		t.Fatal("child slice without memory accepted")
 	}
 }

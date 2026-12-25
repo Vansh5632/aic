@@ -86,13 +86,12 @@ setup)
   exit 1
   ;;
 recover)
-  for name in ca.crt ca.key server.crt server.key; do
-    file="$base/ca/$name"
-    if [[ -f "$file" && ! -s "$file" ]]; then
-      echo "NOTE $name was empty after the power cut"
-      mv "$file" "$file.torn"
+  while read -r file; do
+    if [[ ! -s "$file" ]]; then
+      echo "FAIL $file was empty after the power cut"
+      exit 1
     fi
-  done
+  done < <(find "$base/ca" -type f \( -name '*.crt' -o -name '*.key' \))
   if ! start_daemon; then
     echo "FAIL aicd did not listen after power loss"
     cat "$base/aicd.out"

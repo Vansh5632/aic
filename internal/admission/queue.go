@@ -530,9 +530,16 @@ func (s *Service) StorageAdmitted(ctx context.Context, resourceID string) (bool,
 	return rows[len(rows)-1].Class == ClassAdmitted, nil
 }
 
-// StoppedReason explains an environment that should be running and is not,
-// because its runtime ended without a stop request.
+// StoppedReason explains an environment that should be running and is not:
+// the host firewall is not ready, or its runtime ended without a stop request.
 func (s *Service) StoppedReason(ctx context.Context, env sqlcgen.Environment) (string, error) {
+	if env.DesiredState == lifecycle.DesiredRunning && env.ObservedState != string(lifecycle.EnvRunning) && !s.firewallReady() {
+		if _, err := s.DB.Queries().GetWorkloadBinding(ctx, env.ID); err == nil {
+			return "waiting for the host firewall to be rebuilt", nil
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return "", err
+		}
+	}
 	if env.DesiredState != lifecycle.DesiredRunning || env.ObservedState != string(lifecycle.EnvStopped) {
 		return "", nil
 	}

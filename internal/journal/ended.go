@@ -112,29 +112,39 @@ func (l *Loop) commitEndedLost(ctx context.Context, job sqlcgen.Job, attempt sql
 	})
 }
 
-// recordEnded releases what pointed at the dead container and records STOPPED.
-// The sidecar keeps running, as it does after an ADR-0014 container stop.
-func (l *Loop) recordEnded(ctx context.Context, env sqlcgen.Environment, runtime sqlcgen.RuntimeInstance, reason string) error {
+// releaseEnded retires what pointed at a container that is verified not running.
+// It reports false while a route is still draining.
+func (l *Loop) releaseEnded(ctx context.Context, env sqlcgen.Environment, runtime sqlcgen.RuntimeInstance) (bool, error) {
 	if l.Exposures != nil {
 		done, err := l.Exposures.RetireEnvironment(ctx, env.ID, runtime.Generation, "EMERGENCY", l.Now())
 		if err != nil || !done {
-			return err
+			return false, err
 		}
 	}
-	if err := l.releaseEndpoint(ctx, env, runtime); err != nil {
-		return err
+	return true, l.releaseEndpoint(ctx, env, runtime)
+}
+
+// recordEnded releases what pointed at the dead container and records STOPPED.
+// The sidecar keeps running, as it does after an ADR-0014 container stop. The
+// container is dead whether or not the firewall can be changed, so a failed
+// release is still recorded as STOPPED. start repeats the release and refuses to
+// continue without it.
+func (l *Loop) recordEnded(ctx context.Context, env sqlcgen.Environment, runtime sqlcgen.RuntimeInstance, reason string) error {
+	released, releaseErr := l.releaseEnded(ctx, env, runtime)
+	if errors.Is(releaseErr, ErrCrashed) || (releaseErr == nil && !released) {
+		return releaseErr
 	}
 	if err := l.noteEnded(ctx, env, runtime, reason); err != nil {
-		return err
+		return errors.Join(releaseErr, err)
 	}
 	observed := lifecycle.EnvState(env.ObservedState)
 	if observed == lifecycle.EnvRunning || observed == lifecycle.EnvStarting {
 		if err := l.applyEnv(ctx, env.ID, lifecycle.EnvDefinitiveFailure); err != nil {
-			return err
+			return errors.Join(releaseErr, err)
 		}
 		observed = lifecycle.EnvError
 	}
-	return l.forceObserved(ctx, env.ID, observed, lifecycle.EnvStopped)
+	return errors.Join(releaseErr, l.forceObserved(ctx, env.ID, observed, lifecycle.EnvStopped))
 }
 
 // noteEnded stores the reason that status reports.

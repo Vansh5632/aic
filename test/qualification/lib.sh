@@ -51,6 +51,7 @@ lab_clear_scratch() {
 # lab_reset removes what an earlier suite left on this VM. It touches only
 # platform-labelled containers, managed bridges, and platform-owned tables.
 lab_reset() {
+  systemctl disable --now aicd.service aic-gateway.service >/dev/null 2>&1 || true
   pkill -9 -x aicd 2>/dev/null || true
   pkill -9 -x aic-gateway 2>/dev/null || true
   docker ps -aq --filter label=aic.environment_id | xargs -r docker rm -f >/dev/null 2>&1 || true

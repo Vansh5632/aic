@@ -1,3 +1,7 @@
+table inet aic_boot
+delete table inet aic_boot
+table bridge aic_boot_br
+delete table bridge aic_boot_br
 table inet aic_boot {
   chain boot_fwd {
     type filter hook forward priority filter - 20; policy accept;
@@ -12,7 +16,6 @@ table inet aic_boot {
 table bridge aic_boot_br {
   chain boot_pre {
     type filter hook prerouting priority filter - 20; policy accept;
-    iifname "aicbr*" ether type ip6 counter drop comment "boot_v6"
-    iifname "aicbr*" counter drop comment "boot_l2"
+    ibrname "aicbr*" counter drop comment "boot_l2"
   }
 }

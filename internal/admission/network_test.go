@@ -95,6 +95,26 @@ func TestNetworkReadyGate(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("verified attachment ready=%v %v", ok, err)
 	}
+	// VG-06: the saved policy says nothing about this boot.
+	open := false
+	svc.FirewallReady = func() bool { return open }
+	env := sqlcgen.Environment{ID: "e", DesiredState: "RUNNING", ObservedState: "STARTING"}
+	if ok, err := svc.NetworkReady(ctx, "e", 1); err != nil || ok {
+		t.Fatalf("admitted before the firewall was rebuilt ready=%v %v", ok, err)
+	}
+	if ok, err := svc.NetworkPolicyReady(ctx, "e", 1); err != nil || ok {
+		t.Fatalf("start allowed before the firewall was rebuilt ready=%v %v", ok, err)
+	}
+	if reason, err := svc.StoppedReason(ctx, env); err != nil || reason == "" {
+		t.Fatalf("no reason was reported: %v", err)
+	}
+	if ok, err := svc.NetworkPolicyReady(ctx, "offline", 1); err != nil || !ok {
+		t.Fatalf("an offline environment waits for the firewall ready=%v %v", ok, err)
+	}
+	open = true
+	if ok, err := svc.NetworkPolicyReady(ctx, "e", 1); err != nil || !ok {
+		t.Fatalf("ready firewall was refused ready=%v %v", ok, err)
+	}
 	if _, err := q.SetNetworkQuarantine(ctx, sqlcgen.SetNetworkQuarantineParams{Quarantined: 1, ID: "n"}); err != nil {
 		t.Fatal(err)
 	}

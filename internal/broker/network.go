@@ -2,6 +2,7 @@ package broker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/netip"
 	"os"
@@ -186,6 +187,43 @@ func (c *Client) InspectEndpoint(ctx context.Context, networkID, containerID str
 	}
 	view.IfIndex = index
 	return view, nil
+}
+
+// EndpointCurrent reports whether a saved endpoint is still this container's
+// interface on the bridge. It reads the saved device by name, because an idle
+// container drops out of the forwarding table that InspectEndpoint reads.
+func (c *Client) EndpointCurrent(ctx context.Context, networkID, containerID string, saved EndpointView) (bool, error) {
+	res, err := c.cli.NetworkInspect(ctx, networkID, client.NetworkInspectOptions{})
+	if err != nil {
+		if cerrdefs.IsNotFound(err) {
+			return false, nil
+		}
+		return false, ErrUnknown
+	}
+	ep, ok := res.Network.Containers[containerID]
+	if !ok || ep.IPv4Address.Addr().String() != saved.IP || !strings.EqualFold(ep.MacAddress.String(), saved.MAC) {
+		return false, nil
+	}
+	return portMatches("/sys/class/net", res.Network.Options["com.docker.network.bridge.name"], saved.Veth, saved.IfIndex)
+}
+
+// portMatches reports whether the device has this index and is a port of bridge.
+func portMatches(sysRoot, bridge, name string, index int) (bool, error) {
+	if bridge == "" || name == "" || filepath.Base(name) != name {
+		return false, nil
+	}
+	got, err := readIfIndex(sysRoot, name)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	master, err := os.Readlink(filepath.Join(sysRoot, name, "master"))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil && got == index && filepath.Base(master) == bridge, err
 }
 
 func readIfIndex(sysRoot, name string) (int, error) {

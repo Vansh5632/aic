@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	apiv1 "github.com/vansh5632/aic/gen/go/api/v1"
@@ -54,7 +55,20 @@ type networkService struct {
 	BridgeOutputIdentity bool
 	Exposures            exposureRetirer
 	DrainDeadline        time.Duration
-	policyMu             sync.Mutex
+	// Quarantine replaces the kernel quarantine set and returns its listing.
+	Quarantine func(network.QuarantineScope) ([]byte, error)
+	// GuardLoaded reports whether the boot guard is in the kernel.
+	GuardLoaded func() (bool, error)
+	// EndpointCurrent reports whether a saved endpoint is still that container's
+	// interface. An error means unknown.
+	EndpointCurrent func(ctx context.Context, networkID, containerID string, saved journal.Endpoint) (bool, error)
+
+	policyMu       sync.Mutex
+	quarantineMu   sync.Mutex
+	startMu        sync.Mutex
+	firewallReady  atomic.Bool
+	quarantineWide atomic.Bool
+	stale          atomic.Pointer[map[string]network.EndpointIdentity]
 }
 
 type exposureRetirer interface {
@@ -261,40 +275,20 @@ func (s *networkService) finishNetwork(ctx context.Context, req sqlcgen.NetworkR
 			return nil, err
 		}
 	}
-	observed, err := s.Apply(body)
+	digests, err := s.applyPolicy(ctx)
 	if err != nil {
-		_ = s.rejectPolicy(ctx, policy, source, digestHex([]byte(err.Error())))
+		_ = s.rejectPolicy(ctx, policy, source, digests.observed)
 		_ = s.noteQuarantine(ctx, res.ID, res.Generation, "policy_unverified")
-		return nil, fmt.Errorf("policy was not verified: %w", err)
-	}
-	parsed, err := network.ParseNFTJSON(observed)
-	if err != nil {
-		_ = s.rejectPolicy(ctx, policy, source, digestHex(observed))
-		_ = s.noteQuarantine(ctx, res.ID, res.Generation, "policy_unverified")
-		return nil, fmt.Errorf("policy observation was not parsed: %w", err)
-	}
-	snap, err := s.snapshot(ctx, res.Profile, spec.Subnet, spec.Bridge, nil)
-	if err != nil {
 		return nil, err
 	}
-	if err := network.RulesCover(snap, parsed); err != nil {
-		_ = s.rejectPolicy(ctx, policy, source, digestHex(observed))
-		_ = s.noteQuarantine(ctx, res.ID, res.Generation, "policy_unverified")
-		return nil, fmt.Errorf("policy observation does not cover the network: %w", err)
-	}
-	if s.RetireBoot == nil {
-		_ = s.rejectPolicy(ctx, policy, source, digestHex(observed))
-		_ = s.noteQuarantine(ctx, res.ID, res.Generation, "boot_guard")
-		return nil, fmt.Errorf("boot guard was not retired: %w", admission.ErrRejected)
-	}
-	if err := s.RetireBoot(); err != nil {
-		_ = s.rejectPolicy(ctx, policy, source, digestHex(observed))
+	if err := s.openGuard(); err != nil {
+		_ = s.rejectPolicy(ctx, policy, source, digests.observed)
 		_ = s.noteQuarantine(ctx, res.ID, res.Generation, "boot_guard")
 		return nil, fmt.Errorf("boot guard was not retired: %w", err)
 	}
 	stamp := s.Now().UTC().Format(time.RFC3339Nano)
 	rows, err := q.UpdatePolicyVerification(ctx, sqlcgen.UpdatePolicyVerificationParams{
-		State: "VERIFIED", Digest: source, SourceDigest: source, ObservedDigest: digestHex(observed),
+		State: "VERIFIED", Digest: digests.source, SourceDigest: digests.source, ObservedDigest: digests.observed,
 		VerifiedAt: stamp, ID: policy.ID, State_2: policy.State,
 	})
 	if err != nil || rows != 1 {
@@ -379,70 +373,12 @@ func (s *networkService) loadGatewayPolicy(ctx context.Context, snap *network.Po
 		if row.State != "PENDING" && row.State != "VERIFIED" {
 			continue
 		}
-		snap.GatewayGrants = append(snap.GatewayGrants, network.GatewayGrant{
+		grant := network.GatewayGrant{
 			Bridge: row.Bridge, IfIndex: int(row.VethIndex), MAC: row.Mac, IP: row.Ipv4, Port: int(row.Port),
-		})
-	}
-	return nil
-}
-
-// ReapplyPolicy compiles every live network plus the current gateway grants,
-// applies the ruleset, and verifies the observed kernel policy.
-func (s *networkService) ReapplyPolicy(ctx context.Context) error {
-	s.policyMu.Lock()
-	defer s.policyMu.Unlock()
-	if s.Apply == nil {
-		return fmt.Errorf("firewall helper is required")
-	}
-	instances, err := s.DB.Queries().ListNetworkInstances(ctx)
-	if err != nil {
-		return err
-	}
-	var profile, cidr, bridge string
-	var endpoints []network.EndpointIdentity
-	for _, inst := range instances {
-		res, err := s.DB.Queries().GetNetworkResource(ctx, inst.NetworkID)
-		if err != nil {
-			return err
 		}
-		if res.State == string(network.Deleted) || inst.Generation != res.Generation {
-			continue
+		if !s.staleGrant(grant) {
+			snap.GatewayGrants = append(snap.GatewayGrants, grant)
 		}
-		if cidr == "" {
-			profile, cidr, bridge = res.Profile, inst.Subnet, inst.BridgeName
-			rows, err := s.DB.Queries().ListNetworkEndpoints(ctx, inst.NetworkID)
-			if err != nil {
-				return err
-			}
-			for _, row := range rows {
-				endpoints = append(endpoints, network.EndpointIdentity{
-					IfIndex: int(row.VethIndex), MAC: row.Mac, IP: row.Ipv4,
-					Bridge: inst.BridgeName, Profile: res.Profile, Role: row.Role,
-				})
-			}
-		}
-	}
-	if cidr == "" {
-		return fmt.Errorf("no live network is available for a policy reapply")
-	}
-	snap, err := s.snapshot(ctx, profile, cidr, bridge, endpoints)
-	if err != nil {
-		return err
-	}
-	body, _, err := network.Compile(snap)
-	if err != nil {
-		return err
-	}
-	observed, err := s.Apply(body)
-	if err != nil {
-		return err
-	}
-	parsed, err := network.ParseNFTJSON(observed)
-	if err != nil {
-		return err
-	}
-	if err := network.RulesCover(snap, parsed); err != nil {
-		return fmt.Errorf("observed policy does not cover the gateway grants: %w", err)
 	}
 	return nil
 }
@@ -455,22 +391,16 @@ func (s *networkService) otherLiveNetworks(ctx context.Context, currentPrefix st
 	if s.DB == nil {
 		return nil, nil, nil
 	}
-	instances, err := s.DB.Queries().ListNetworkInstances(ctx)
+	live, err := s.liveNetworks(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
 	var managed []network.ManagedNet
 	var endpoints []network.EndpointIdentity
 	seen := map[string]bool{currentPrefix: true}
-	for _, inst := range instances {
+	for _, item := range live {
+		inst := item.inst
 		if inst.Subnet == "" || inst.BridgeName == "" || seen[inst.Subnet] {
-			continue
-		}
-		res, err := s.DB.Queries().GetNetworkResource(ctx, inst.NetworkID)
-		if err != nil {
-			return nil, nil, err
-		}
-		if res.State == string(network.Deleted) || inst.Generation != res.Generation {
 			continue
 		}
 		gateway, err := network.Gateway(inst.Subnet)
@@ -479,18 +409,13 @@ func (s *networkService) otherLiveNetworks(ctx context.Context, currentPrefix st
 		}
 		seen[inst.Subnet] = true
 		managed = append(managed, network.ManagedNet{
-			Prefix: inst.Subnet, Gateway: gateway, Bridge: inst.BridgeName, Profile: res.Profile,
+			Prefix: inst.Subnet, Gateway: gateway, Bridge: inst.BridgeName, Profile: item.res.Profile,
 		})
-		rows, err := s.DB.Queries().ListNetworkEndpoints(ctx, inst.NetworkID)
+		more, err := s.endpointsOf(ctx, item)
 		if err != nil {
 			return nil, nil, err
 		}
-		for _, row := range rows {
-			endpoints = append(endpoints, network.EndpointIdentity{
-				IfIndex: int(row.VethIndex), MAC: row.Mac, IP: row.Ipv4,
-				Bridge: inst.BridgeName, Profile: res.Profile, Role: row.Role,
-			})
-		}
+		endpoints = append(endpoints, more...)
 	}
 	return managed, endpoints, nil
 }
@@ -540,48 +465,6 @@ func (s *networkService) moveNetwork(ctx context.Context, id string, from networ
 	}
 	if rows != 1 {
 		return fmt.Errorf("network %s was not in %s", id, from)
-	}
-	return nil
-}
-
-func (s *networkService) noteQuarantine(ctx context.Context, resourceID string, generation int64, reason string) error {
-	q := s.DB.Queries()
-	_, err := q.GetActiveQuarantine(ctx, sqlcgen.GetActiveQuarantineParams{ResourceID: resourceID, Reason: reason})
-	if errors.Is(err, sql.ErrNoRows) {
-		id := s.NewID()
-		stamp := s.Now().UTC().Format(time.RFC3339Nano)
-		if err := q.InsertQuarantineRecord(ctx, sqlcgen.InsertQuarantineRecordParams{
-			ID: id, Scope: "NETWORK", ResourceID: resourceID, Generation: generation, Reason: reason,
-			State: string(network.QRequested), DetectedAt: stamp,
-		}); err != nil {
-			return err
-		}
-		next, ok := network.ApplyQuarantine(network.QRequested, network.EvQFailed)
-		if !ok {
-			return fmt.Errorf("quarantine cannot record a failed apply")
-		}
-		if _, err := q.UpdateQuarantineState(ctx, sqlcgen.UpdateQuarantineStateParams{
-			State: string(next), ID: id, State_2: string(network.QRequested),
-		}); err != nil {
-			return err
-		}
-	} else if err != nil {
-		return err
-	}
-	n, err := q.CountOpenQuarantine(ctx, resourceID)
-	if err != nil {
-		return err
-	}
-	flag := int64(0)
-	if n > 0 {
-		flag = 1
-	}
-	_, err = q.SetNetworkQuarantine(ctx, sqlcgen.SetNetworkQuarantineParams{Quarantined: flag, ID: resourceID})
-	if err != nil {
-		return err
-	}
-	if s.Exposures != nil {
-		return s.Exposures.RetireNetwork(ctx, resourceID, "EMERGENCY", s.Now().Add(s.DrainDeadline))
 	}
 	return nil
 }
@@ -695,13 +578,22 @@ func (s *networkService) DeleteNetwork(ctx context.Context, id, key string) (*ap
 	if err := s.moveNetwork(ctx, id, network.DeleteRequested, network.EvDeleting); err != nil {
 		return nil, err
 	}
-	view, err := s.Bridges.InspectBridge(ctx, journal.BridgeSpec{Name: res.Name, ProjectID: res.ProjectID, ResourceID: res.ID})
+	// The Docker id is this bridge. A restored bridge has another name, and a
+	// foreign bridge may have taken this one.
+	bridge := res.Name
+	inst, err := q.GetNetworkInstance(ctx, sqlcgen.GetNetworkInstanceParams{NetworkID: res.ID, Generation: res.Generation})
+	if err == nil && inst.DockerID != "" {
+		bridge = inst.DockerID
+	} else if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	view, err := s.Bridges.InspectBridge(ctx, journal.BridgeSpec{Name: bridge, ProjectID: res.ProjectID, ResourceID: res.ID})
 	if err != nil || view.Present {
-		if removeErr := s.Bridges.RemoveBridge(ctx, res.Name, s.Timeout); removeErr != nil && err != nil {
+		if removeErr := s.Bridges.RemoveBridge(ctx, bridge, s.Timeout); removeErr != nil && err != nil {
 			_ = s.moveNetwork(ctx, id, network.Deleting, network.EvAmbiguous)
 			return nil, fmt.Errorf("bridge removal was not verified: %w", removeErr)
 		}
-		view, err = s.Bridges.InspectBridge(ctx, journal.BridgeSpec{Name: res.Name, ProjectID: res.ProjectID, ResourceID: res.ID})
+		view, err = s.Bridges.InspectBridge(ctx, journal.BridgeSpec{Name: bridge, ProjectID: res.ProjectID, ResourceID: res.ID})
 	}
 	if err != nil || view.Present {
 		_ = s.moveNetwork(ctx, id, network.Deleting, network.EvAmbiguous)
@@ -713,6 +605,12 @@ func (s *networkService) DeleteNetwork(ctx context.Context, id, key string) (*ap
 	}
 	if err := s.moveNetwork(ctx, id, network.Deleting, network.EvDeleted); err != nil {
 		return nil, err
+	}
+	if res.Quarantined != 0 {
+		// The subnet is free again, so its block must not outlive the network.
+		if err := s.syncQuarantine(ctx, nil); err != nil {
+			return nil, err
+		}
 	}
 	res, err = q.GetNetworkResource(ctx, id)
 	if err != nil {
@@ -786,36 +684,23 @@ func (s *networkService) DeclareService(ctx context.Context, req *apiv1.DeclareS
 	return id, alias, nil
 }
 
+// inspectDrift quarantines a network whose bridge is missing or replaced. No
+// answer from Docker is unknown, not drift.
 func (s *networkService) inspectDrift(ctx context.Context) error {
-	rows, err := s.DB.Queries().ListNetworkInstances(ctx)
+	live, err := s.liveNetworks(ctx)
 	if err != nil {
 		return err
 	}
-	for _, row := range rows {
-		res, err := s.DB.Queries().GetNetworkResource(ctx, row.NetworkID)
-		if err != nil {
-			return err
-		}
-		if row.Generation != res.Generation {
+	for _, item := range live {
+		if !item.settled() {
 			continue
 		}
-		name := row.DockerID
-		if name == "" {
-			name = row.BridgeName
+		drifted, err := s.bridgeDrifted(ctx, item)
+		if err != nil || !drifted {
+			continue
 		}
-		view, err := s.Bridges.InspectBridge(ctx, journal.BridgeSpec{
-			Name: name, ProjectID: row.ProjectID, ResourceID: row.NetworkID, Subnet: row.Subnet,
-		})
-		desired := network.BridgeView{
-			DockerID: row.DockerID, Subnet: row.Subnet, ProjectID: row.ProjectID,
-			ResourceID: row.NetworkID, Generation: strconv.FormatInt(row.Generation, 10), Present: true,
-		}
-		observed := network.BridgeView{
-			DockerID: view.ID, Subnet: view.Subnet, ProjectID: view.ProjectID,
-			ResourceID: view.ResourceID, Generation: view.Generation, Present: err == nil && view.Present,
-		}
-		if err != nil || network.Drifted(desired, observed) {
-			_ = s.noteQuarantine(ctx, row.NetworkID, row.Generation, "drift")
+		if err := s.noteQuarantine(ctx, item.res.ID, item.res.Generation, "drift"); err != nil {
+			log.Printf("quarantine %s: %v", item.res.ID, err)
 		}
 	}
 	return nil
@@ -841,6 +726,9 @@ func (s *networkService) policyVerified(ctx context.Context, op sqlcgen.Operatio
 }
 
 func (s *networkService) authorizePending(ctx context.Context) error {
+	if !s.firewallReady.Load() {
+		return nil
+	}
 	rows, err := s.DB.Queries().ListUnauthorizedAttachments(ctx)
 	if err != nil {
 		return err
@@ -866,50 +754,21 @@ func (s *networkService) authorizeAttachment(ctx context.Context, row sqlcgen.Ne
 	if res.State != string(network.Ready) || res.Quarantined != 0 {
 		return fmt.Errorf("network %s is not ready for authorization", res.ID)
 	}
-	inst, err := q.GetNetworkInstance(ctx, sqlcgen.GetNetworkInstanceParams{NetworkID: res.ID, Generation: res.Generation})
-	if err != nil {
-		return err
-	}
 	policy, err := q.GetPolicyInstance(ctx, sqlcgen.GetPolicyInstanceParams{NetworkID: res.ID, Generation: res.Generation})
 	if err != nil || !verifiedPolicy(policy) {
 		return fmt.Errorf("policy for %s is not verified", res.ID)
 	}
-	attached, err := q.ListNetworkEndpoints(ctx, row.NetworkID)
-	if err != nil {
-		return err
-	}
-	endpoints := make([]network.EndpointIdentity, 0, len(attached))
-	for _, item := range attached {
-		endpoints = append(endpoints, network.EndpointIdentity{
-			IfIndex: int(item.VethIndex), MAC: item.Mac, IP: item.Ipv4, Bridge: inst.BridgeName,
-			Profile: res.Profile, Role: item.Role,
-		})
-	}
-	body, _, err := s.compile(ctx, res.Profile, inst.Subnet, inst.BridgeName, endpoints)
-	if err != nil {
-		return err
-	}
-	if s.Apply == nil {
-		return fmt.Errorf("firewall helper is required")
-	}
-	observed, err := s.Apply(body)
-	if err != nil {
-		return err
-	}
-	parsed, err := network.ParseNFTJSON(observed)
-	snap, snapErr := s.snapshot(ctx, res.Profile, inst.Subnet, inst.BridgeName, endpoints)
-	if err != nil || snapErr != nil || network.RulesCover(snap, parsed) != nil {
-		_ = s.rejectPolicy(ctx, policy, digestHex([]byte(body)), digestHex(observed))
+	digests, err := s.applyPolicy(ctx)
+	if errors.Is(err, errPolicyUncovered) {
+		_ = s.rejectPolicy(ctx, policy, digests.source, digests.observed)
 		_ = s.noteQuarantine(ctx, res.ID, res.Generation, "endpoint_unverified")
-		if err != nil {
-			return err
-		}
-		return fmt.Errorf("observed policy does not cover attachment %s", row.ID)
 	}
-	source := digestHex([]byte(body))
+	if err != nil {
+		return fmt.Errorf("attachment %s: %w", row.ID, err)
+	}
 	stamp := s.Now().UTC().Format(time.RFC3339Nano)
 	if _, err := q.UpdatePolicyVerification(ctx, sqlcgen.UpdatePolicyVerificationParams{
-		State: "VERIFIED", Digest: source, SourceDigest: source, ObservedDigest: digestHex(observed),
+		State: "VERIFIED", Digest: digests.source, SourceDigest: digests.source, ObservedDigest: digests.observed,
 		VerifiedAt: stamp, ID: policy.ID, State_2: policy.State,
 	}); err != nil {
 		return err

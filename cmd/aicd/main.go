@@ -491,9 +491,14 @@ func run(cfg daemonConfig) error {
 		Hooks: cfg.Network.Hooks, Resolver: cfg.Network.Resolver, Timeout: cfg.Network.RemoveTimeout,
 		BootInet: cfg.Network.BootInetTable, BootBridge: cfg.Network.BootBridgeTable,
 		QuarantineInet: cfg.Network.QuarantineInet, QuarantineBridge: cfg.Network.QuarantineBridge,
-		Apply:      applyFirewall(cfg.Network.Helper, cfg.Network.Dir, cfg.Network.Hooks.InetTable, cfg.Network.Hooks.BridgeTable),
-		RetireBoot: retireBoot(cfg.Network.Helper, cfg.Network.BootInetTable, cfg.Network.BootBridgeTable),
-		Now:        time.Now, NewID: catalog.NewID,
+		Apply:       applyFirewall(cfg.Network.Helper, cfg.Network.Dir, cfg.Network.Hooks.InetTable, cfg.Network.Hooks.BridgeTable),
+		RetireBoot:  retireBoot(cfg.Network.Helper, cfg.Network.BootInetTable, cfg.Network.BootBridgeTable),
+		Quarantine:  quarantineFirewall(cfg.Network),
+		GuardLoaded: guardLoaded(cfg.Network.Helper, cfg.Network.BootInetTable, cfg.Network.BootBridgeTable),
+		EndpointCurrent: func(ctx context.Context, networkID, containerID string, saved journal.Endpoint) (bool, error) {
+			return docker.EndpointCurrent(ctx, networkID, containerID, broker.EndpointView{IP: saved.IP, MAC: saved.MAC, Veth: saved.Veth, IfIndex: saved.IfIndex})
+		},
+		Now: time.Now, NewID: catalog.NewID,
 		GatewayUID: cfg.Exposure.UID, BridgeOutputIdentity: cfg.BridgeOutputIdentity,
 		DrainDeadline: cfg.Exposure.DrainDeadline,
 	}
@@ -512,6 +517,14 @@ func run(cfg daemonConfig) error {
 		_ = lis.Close()
 		return err
 	}
+	if err := nets.StartFirewall(context.Background()); errors.Is(err, journal.ErrCrashed) {
+		_ = lis.Close()
+		return err
+	} else if err != nil {
+		// The boot guard is still loaded. The network watch tries again.
+		log.Printf("firewall is not ready, managed networks stay blocked: %v", err)
+	}
+	catalog.FirewallReady = nets.FirewallReady
 	if err := bumpInstallation(db); err != nil {
 		_ = lis.Close()
 		return err

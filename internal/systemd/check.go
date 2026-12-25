@@ -15,36 +15,15 @@ type Driver struct {
 
 // Check refuses startup unless cgroup v2 is mounted, the memory, cpu, and pids
 // controllers are enabled, and Docker is using the systemd cgroup driver.
-// root is the cgroup mount, normally /sys/fs/cgroup. Existing platform slices
-// are checked when they are already present.
+// root is the cgroup mount, normally /sys/fs/cgroup. The platform slices are not
+// checked here. After a reboot systemd creates the parents of aicd.service
+// without the cpu controller, and EnsureParents then sets them up.
+// RequireDelegation checks them after that.
 func Check(root string, driver Driver) error {
 	if driver.Name != "systemd" || driver.Version != "2" {
 		return fmt.Errorf("docker cgroup driver %q version %q, want systemd 2", driver.Name, driver.Version)
 	}
-	if err := controllersEnabled(root); err != nil {
-		return err
-	}
-	for _, rel := range []string{
-		PlatformSlice,
-		PlatformSlice + "/" + ControlSlice,
-		PlatformSlice + "/" + WorkloadSlice,
-	} {
-		path := root + "/" + rel
-		info, err := os.Stat(path)
-		if err != nil {
-			if os.IsNotExist(err) {
-				continue
-			}
-			return err
-		}
-		if !info.IsDir() {
-			return fmt.Errorf("%s is not a cgroup directory", path)
-		}
-		if err := controllersAvailable(path); err != nil {
-			return err
-		}
-	}
-	return nil
+	return controllersEnabled(root)
 }
 
 // EnableDelegation turns on the cpu, memory, and pids controllers for children
@@ -77,19 +56,6 @@ func EnableDelegation(dir string) error {
 // RequireDelegation reports a slice whose children do not receive cpu, memory, and pids.
 func RequireDelegation(dir string) error {
 	return controllersEnabled(dir)
-}
-
-func controllersAvailable(dir string) error {
-	controllers, err := readTokens(dir + "/cgroup.controllers")
-	if err != nil {
-		return fmt.Errorf("cgroup v2 controllers in %s: %w", dir, err)
-	}
-	for _, name := range []string{"cpu", "memory", "pids"} {
-		if !controllers[name] {
-			return fmt.Errorf("%s is missing the %s controller", dir, name)
-		}
-	}
-	return nil
 }
 
 func controllersEnabled(dir string) error {

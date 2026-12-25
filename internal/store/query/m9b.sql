@@ -18,3 +18,7 @@ UPDATE environment_starts SET ended_reason = ? WHERE environment_id = ?;
 -- name: CarryEnvironmentStart :exec
 UPDATE environment_starts SET desired_revision = desired_revision + 1
 WHERE environment_id = ? AND desired_revision = ?;
+
+-- name: ListOpenQuarantines :many
+SELECT id, scope, resource_id, generation, reason, state, detected_at, verified_at, resolved_at
+FROM quarantine_records WHERE state != 'RELEASED' ORDER BY detected_at, id;

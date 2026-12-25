@@ -23,6 +23,9 @@ func (s *Service) NetworkReady(ctx context.Context, environmentID string, genera
 		}
 		return false, err
 	}
+	if !s.firewallReady() {
+		return false, nil
+	}
 	resource, err := q.GetNetworkResource(ctx, binding.NetworkID)
 	if err != nil {
 		return false, err
@@ -50,6 +53,8 @@ func (s *Service) NetworkReady(ctx context.Context, environmentID string, genera
 	return policyVerified(policy), nil
 }
 
+func (s *Service) firewallReady() bool { return s.FirewallReady == nil || s.FirewallReady() }
+
 func policyVerified(row sqlcgen.PolicyInstance) bool {
 	if row.State != "VERIFIED" || len(row.Digest) != 64 || len(row.ObservedDigest) != 64 {
 		return false
@@ -75,6 +80,9 @@ func (s *Service) NetworkPolicyReady(ctx context.Context, environmentID string, 
 			return true, nil
 		}
 		return false, err
+	}
+	if !s.firewallReady() {
+		return false, nil
 	}
 	resource, err := q.GetNetworkResource(ctx, binding.NetworkID)
 	if err != nil {

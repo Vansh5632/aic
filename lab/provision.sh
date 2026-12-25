@@ -154,30 +154,9 @@ After=aic-fw.service
 [Service]
 ExecStartPre=/bin/sh -c '/usr/sbin/nft -f /var/lib/aic/fw/boot.nft && nft list table inet ${FW_BOOT_INET_TABLE} | grep -q boot_fwd'
 EOF
-install -d -m 0755 /etc/systemd/system/aicd.service.d
-install -m 0644 /vagrant/lab/systemd/aicd.service.d/10-platform-slice.conf \
-  /etc/systemd/system/aicd.service.d/10-platform-slice.conf
-# Lab fixture timeouts. They are not compiled into aic-gateway.
-cat >/etc/systemd/system/aic-gateway.service <<EOF
-[Unit]
-Description=AIC exposure gateway
-After=network.target
-[Service]
-Type=simple
-User=aic-gateway
-Group=aic-gateway
-Slice=platform-control.slice
-ExecStart=/usr/lib/aic/aic-gateway --control-socket /run/aic/gateway.sock --connect-timeout 2s --idle-timeout 30s --buffer-bytes 32768
-Restart=on-failure
-NoNewPrivileges=yes
-ProtectSystem=strict
-ProtectHome=yes
-PrivateTmp=yes
-InaccessiblePaths=/var/lib/aic
-[Install]
-WantedBy=multi-user.target
-EOF
-systemctl daemon-reload
+# The aicd and gateway services stay disabled. The qualification suites start
+# their own processes, and the reboot suite enables the services while it runs.
+bash /vagrant/lab/systemd/install.sh /vagrant/lab
 systemctl enable aic-fw.service
 
 echo "lab provision complete"

@@ -302,3 +302,61 @@ func TestFR26DeadContainerIsNotCanceled(t *testing.T) {
 		t.Fatalf("stops %d job %s", f.fake.stops, f.jobStatus())
 	}
 }
+
+// A saved policy from before the reboot must not start a connected container.
+func TestVG06StoppedContainerWaitsForTheFirewall(t *testing.T) {
+	f := newEnded(t)
+	f.die()
+	f.loop.BootID = "b"
+	ready := false
+	f.loop.NetworkPolicy = func(context.Context, string, int64) (bool, error) { return ready, nil }
+	f.passes(5)
+	if f.fake.starts != 1 {
+		t.Fatalf("started %d times behind a closed firewall", f.fake.starts)
+	}
+	ready = true
+	f.passes(3)
+	f.want("RUNNING", 2)
+	f.die()
+	f.passes(3)
+	f.want("STOPPED", 2)
+}
+
+type stuckExposures struct {
+	err   error
+	calls int
+}
+
+func (s *stuckExposures) RetireEnvironment(context.Context, string, int64, string, time.Time) (bool, error) {
+	s.calls++
+	return s.err == nil, s.err
+}
+
+// A firewall that cannot be changed must not hide that the container died, and
+// nothing may start until the release succeeded.
+func TestVG06DeathIsRecordedWhileTheFirewallIsBroken(t *testing.T) {
+	for _, boot := range []string{"a", "b"} {
+		t.Run(boot, func(t *testing.T) {
+			f := newEnded(t)
+			stuck := &stuckExposures{err: errors.New("helper is broken")}
+			f.loop.Exposures = stuck
+			f.die()
+			f.loop.BootID = boot
+			for i := 0; i < 4; i++ {
+				_ = f.loop.Pass(context.Background())
+			}
+			f.want("STOPPED", 1)
+			stuck.err = nil
+			before := stuck.calls
+			f.passes(3)
+			if stuck.calls == before {
+				t.Fatal("the release was not repeated")
+			}
+			if boot == "a" {
+				f.want("STOPPED", 1)
+			} else {
+				f.want("RUNNING", 2)
+			}
+		})
+	}
+}

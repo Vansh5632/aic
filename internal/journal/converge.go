@@ -771,14 +771,19 @@ func (l *Loop) start(ctx context.Context, env sqlcgen.Environment, runtime sqlcg
 		if err != nil {
 			return err
 		}
-		if !allowed {
-			if env.ObservedState == string(lifecycle.EnvStarting) {
-				return l.recordEnded(ctx, env, runtime, endedReason(seen, false))
-			}
-			return nil
+		if !allowed && env.ObservedState == string(lifecycle.EnvStarting) {
+			return l.recordEnded(ctx, env, runtime, endedReason(seen, false))
 		}
-		if err := l.releaseEndpoint(ctx, env, runtime); err != nil {
+		if released, err := l.releaseEnded(ctx, env, runtime); err != nil || !released || !allowed {
 			return err
+		}
+		// The saved policy may be from before a host reboot. An environment
+		// with no network is always ready.
+		if l.NetworkPolicy != nil {
+			ready, err := l.NetworkPolicy(ctx, env.ID, runtime.Generation)
+			if err != nil || !ready {
+				return err
+			}
 		}
 	}
 	if err := l.applyEnv(ctx, env.ID, lifecycle.EnvStartupAuthorized); err != nil {

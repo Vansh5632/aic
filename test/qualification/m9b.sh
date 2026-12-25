@@ -7,7 +7,7 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$root"
 lab="${M9B_LAB:-$root/lab}"
-all_suites="unit m1 m3 m4 m5 m5-runtime m5-hardlink m5b m5b-identity m6 m7 m8 m9 runtime"
+all_suites="unit m1 m3 m4 m5 m5-runtime m5-hardlink m5b m5b-identity m6 m7 m8 m9 runtime reboot"
 suites="${SUITES:-$all_suites}"
 logs="${M9B_LOGS:-$(mktemp -d /tmp/aic-m9b-logs.XXXXXX)}"
 mkdir -p "$logs"
@@ -43,6 +43,8 @@ make -s target/x86_64-unknown-linux-musl/release/aic-launcher
 cp target/x86_64-unknown-linux-musl/release/aic-launcher "$bin/aic-launcher"
 cp -a migrations "$bin/migrations"
 cp lab/pool-args.sh lab/m6-pools.env lab/m7-network.env lab/boot.nft test/qualification/lib.sh "$bin/"
+mkdir -p "$bin/lab"
+cp -r lab/systemd lab/pool-args.sh lab/m6-pools.env lab/m7-network.env "$bin/lab/"
 
 script_for() {
   case "$1" in
@@ -51,6 +53,7 @@ script_for() {
     m5-hardlink) echo m5/hardlink.sh ;;
     m5b-identity) echo m5b/identity.sh ;;
     runtime) echo m9b/runtime.sh ;;
+    reboot) echo m9b/reboot.sh ;;
     *) echo "$1/gates.sh" ;;
   esac
 }
@@ -79,6 +82,45 @@ tar -C "$stage" -czf - . | (cd "$lab" && vagrant ssh -c \
 # A start never pulls an image, so the suites need these on the guest first.
 guest "for image in alpine:latest debian:bookworm-slim gcr.io/distroless/static-debian12:latest gcr.io/distroless/static:latest; do sudo docker image inspect \$image >/dev/null 2>&1 || sudo docker pull -q \$image >/dev/null; sudo docker image inspect --format '{{index .RepoDigests 0}}' \$image; done" | tee "$logs/images.txt"
 
+# The reboot suite restarts the VM between its phases. The disk is kept.
+domain="${M9B_DOMAIN:-lab_default}"
+boot_id() { guest "cat /proc/sys/kernel/random/boot_id" | tr -d '\r' | grep -E '^[0-9a-f-]{36}$'; }
+# restart_vm reboot|cut waits until the guest reports another boot id. Asking for
+# the id would delay a power cut, so the last known one is used.
+known_boot=""
+restart_vm() {
+  local now
+  if [[ "$1" == cut ]]; then
+    virsh -q -c qemu:///system destroy "$domain" && virsh -q -c qemu:///system start "$domain" || return 1
+  else
+    guest "sudo systemctl reboot" || true
+  fi
+  for _ in $(seq 1 60); do
+    sleep 3
+    now="$(boot_id)" || continue
+    [[ "$now" != "$known_boot" ]] && known_boot="$now" && return 0
+  done
+  echo "FAIL the VM did not come back after: $1"
+  return 1
+}
+reboot_phase() { guest "sudo bash -c 'cd /var/tmp/aic-m9b/run && timeout 1200 ./gates.sh $1 2>&1'"; }
+reboot_suite() {
+  local rc=0 phase
+  known_boot="$(boot_id)" || return 1
+  guest "sudo bash -c 'cd /var/tmp/aic-m9b && rm -rf run && cp -al bin run && cp reboot.sh run/gates.sh && source run/lib.sh && lab_reset && lab_clear_scratch && ./run/gates.sh cleanup; cd run && timeout 1200 ./gates.sh setup 2>&1'" || rc=1
+  for phase in "reboot clean" "cut cut" "reboot held" "reboot broken"; do
+    # A failed phase does not leave the state the next one needs.
+    if [[ "$rc" -ne 0 ]]; then
+      echo "FAIL phase ${phase#* } was not run"
+      continue
+    fi
+    { restart_vm "${phase% *}" && reboot_phase "${phase#* }"; } || rc=1
+  done
+  # M9B_KEEP leaves the state of a failed run for inspection.
+  [[ "$rc" -ne 0 && -n "${M9B_KEEP:-}" ]] || reboot_phase cleanup
+  return "$rc"
+}
+
 failed=""
 for suite in $suites; do
   echo "m9b: suite $suite"
@@ -88,8 +130,10 @@ for suite in $suites; do
   if [[ "$suite" == unit ]]; then
     guest "cp -r /var/tmp/aic-m9b/src /tmp/aic-unit.\$\$ && cd /tmp/aic-unit.\$\$ && find . -name unit.test | sort | while read -r t; do d=\$(dirname \$t); echo \"PACKAGE \${d#./}\"; (cd \$d && timeout 900 ./unit.test -test.v 2>&1) || echo \"FAIL unit \${d#./}\"; done; rm -rf /tmp/aic-unit.\$\$" |
       tr -d '\r' | awk '/^PACKAGE /{pkg=$2; next} /^--- (PASS|FAIL): /{sub(":","",$2); print $2, "unit", pkg, $3; next} /^PASS$/{next} {print}' >"$logs/$suite.log"
+  elif [[ "$suite" == reboot ]]; then
+    reboot_suite >"$logs/$suite.log"
   else
-  guest "sudo bash -c 'cd /var/tmp/aic-m9b && rm -rf run && cp -al bin run && cp $suite.sh run/gates.sh && source run/lib.sh && lab_reset && lab_clear_scratch && cd run && timeout 3600 ./gates.sh 2>&1; rc=\$?; lab_reset; exit \$rc'" >"$logs/$suite.log"
+    guest "sudo bash -c 'cd /var/tmp/aic-m9b && rm -rf run && cp -al bin run && cp $suite.sh run/gates.sh && source run/lib.sh && lab_reset && lab_clear_scratch && cd run && timeout 3600 ./gates.sh 2>&1; rc=\$?; lab_reset; exit \$rc'" >"$logs/$suite.log"
   fi
   rc=$?
   set -e

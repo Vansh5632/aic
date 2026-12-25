@@ -200,6 +200,7 @@ The details below were settled with the M9b implementation (2026-12-25):
 - A start request, or a job submitted, for an environment that is observed `STOPPED` advances the desired revision even when the desired state is already `RUNNING`. A repeated idempotency key does not. A configuration write is not a start request.
 - An attempt row means the launch may have been sent. After the launcher process is gone its records are irrecoverable (ADR-0010), and the V1 sidecar keeps none. The job is `LOST` unless a terminal outcome was already committed. A cancellation in progress is no exception, because a container that was already dead was not ended by it.
 - Each start of the container is a new launcher instance and a new network interface. The previous launcher instance id is cleared, and the previous attachment is retired, before Docker starts the container.
+- A verified death is recorded `STOPPED` even when the exposure or the attachment could not be retired, for example while the firewall helper fails. The retirement is repeated on each pass, and the runtime does not start before it succeeds.
 - When only the workload ended, the sidecar keeps running. It is stopped once the environment should be stopped.
 - A container that Docker no longer has is recorded `STOPPED`. The platform does not create a replacement. The owner recreates the environment.
 - `aic env status` reports why the runtime ended.

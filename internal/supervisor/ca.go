@@ -59,12 +59,21 @@ func Open(dir string, lifetime time.Duration) (*Authority, error) {
 	if lifetime <= 0 {
 		return nil, fmt.Errorf("certificate lifetime is required")
 	}
-	if err := os.MkdirAll(dir, 0o750); err != nil {
+	if err := makeDir(dir); err != nil {
 		return nil, err
 	}
 	certPath := filepath.Join(dir, fileCACert)
 	keyPath := filepath.Join(dir, fileCAKey)
 	if _, err := os.Stat(certPath); os.IsNotExist(err) {
+		// The certificate is written last, so without one no sidecar trusts this
+		// directory yet. An issued certificate beside it means it was lost.
+		used, err := issuedAny(dir)
+		if err != nil {
+			return nil, err
+		}
+		if used {
+			return nil, brokenAuthority(fmt.Errorf("%s is missing", certPath))
+		}
 		if err := createAuthority(dir, time.Now()); err != nil {
 			return nil, err
 		}
@@ -73,24 +82,41 @@ func Open(dir string, lifetime time.Duration) (*Authority, error) {
 	}
 	cert, key, err := loadCertAndKey(certPath, keyPath)
 	if err != nil {
-		return nil, err
+		return nil, brokenAuthority(err)
 	}
 	return &Authority{dir: dir, cert: cert, key: key, lifetime: lifetime}, nil
 }
 
+// brokenAuthority refuses to continue. A new authority would cut off every
+// running sidecar, so the operator restores the files.
+func brokenAuthority(err error) error {
+	return fmt.Errorf("the certificate authority is damaged and is not replaced automatically, restore its files: %w", err)
+}
+
+// issuedAny reports whether the authority in dir signed anything.
+func issuedAny(dir string) (bool, error) {
+	if _, err := os.Stat(filepath.Join(dir, fileServerCert)); err == nil {
+		return true, nil
+	} else if !os.IsNotExist(err) {
+		return false, err
+	}
+	entries, err := os.ReadDir(filepath.Join(dir, runtimeDirName))
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	return len(entries) > 0, err
+}
+
 // EnsureServer returns a server TLS config whose certificate names ip.
-// A certificate that names a different address is replaced.
+// A pair that is damaged, that another authority signed, or that names a
+// different address is replaced.
 func (a *Authority) EnsureServer(ip net.IP) (*tls.Config, error) {
 	if ip == nil || ip.To4() == nil {
 		return nil, fmt.Errorf("control gateway address is required")
 	}
 	certPath := filepath.Join(a.dir, fileServerCert)
 	keyPath := filepath.Join(a.dir, fileServerKey)
-	need := true
-	if cert, err := loadCert(certPath); err == nil && certHasIP(cert, ip) {
-		need = false
-	}
-	if need {
+	if !a.serverUsable(certPath, keyPath, ip) {
 		if err := a.issue(certPath, keyPath, &x509.Certificate{
 			SerialNumber:          newSerial(),
 			Subject:               pkix.Name{CommonName: "aic-control"},
@@ -118,6 +144,15 @@ func (a *Authority) EnsureServer(ip net.IP) (*tls.Config, error) {
 	}, nil
 }
 
+func (a *Authority) serverUsable(certPath, keyPath string, ip net.IP) bool {
+	// Loading the pair also checks that the key belongs to the certificate.
+	if _, err := tls.LoadX509KeyPair(certPath, keyPath); err != nil {
+		return false
+	}
+	cert, err := loadCert(certPath)
+	return err == nil && certHasIP(cert, ip) && cert.CheckSignatureFrom(a.cert) == nil
+}
+
 // requireRuntimeID rejects an empty id and any id that is not one path
 // element under the runtime directory.
 func requireRuntimeID(runtimeID string) error {
@@ -136,7 +171,7 @@ func (a *Authority) Issue(runtimeID string, generation int64) (Issued, error) {
 		return Issued{}, fmt.Errorf("runtime identity is required")
 	}
 	dir := filepath.Join(a.dir, runtimeDirName, runtimeID)
-	if err := os.MkdirAll(dir, 0o750); err != nil {
+	if err := makeDir(dir); err != nil {
 		return Issued{}, err
 	}
 	uri, err := runtimeURI(runtimeID, generation)
@@ -158,7 +193,7 @@ func (a *Authority) Issue(runtimeID string, generation int64) (Issued, error) {
 		return Issued{}, err
 	}
 	caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: a.cert.Raw})
-	if err := os.WriteFile(filepath.Join(dir, fileCACert), caPEM, 0o644); err != nil {
+	if err := writeSynced(filepath.Join(dir, fileCACert), caPEM, 0o644); err != nil {
 		return Issued{}, err
 	}
 	return Issued{Serial: serial.Text(16), NotAfter: notAfter.UTC(), Dir: dir}, nil
@@ -226,14 +261,19 @@ func (a *Authority) issue(certPath, keyPath string, template *x509.Certificate) 
 	if err != nil {
 		return err
 	}
-	if err := writePEM(certPath, "CERTIFICATE", der, 0o644); err != nil {
-		return err
-	}
+	return writePair(certPath, keyPath, der, key)
+}
+
+// writePair writes the key first, so a new certificate on disk has its key.
+func writePair(certPath, keyPath string, der []byte, key *ecdsa.PrivateKey) error {
 	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
 	if err != nil {
 		return err
 	}
-	return writePEM(keyPath, "PRIVATE KEY", keyDER, 0o600)
+	if err := writePEM(keyPath, "PRIVATE KEY", keyDER, 0o600); err != nil {
+		return err
+	}
+	return writePEM(certPath, "CERTIFICATE", der, 0o644)
 }
 
 func createAuthority(dir string, now time.Time) error {
@@ -254,14 +294,7 @@ func createAuthority(dir string, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	if err := writePEM(filepath.Join(dir, fileCACert), "CERTIFICATE", der, 0o644); err != nil {
-		return err
-	}
-	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
-	if err != nil {
-		return err
-	}
-	return writePEM(filepath.Join(dir, fileCAKey), "PRIVATE KEY", keyDER, 0o600)
+	return writePair(filepath.Join(dir, fileCACert), filepath.Join(dir, fileCAKey), der, key)
 }
 
 func loadCertAndKey(certPath, keyPath string) (*x509.Certificate, *ecdsa.PrivateKey, error) {
@@ -285,6 +318,9 @@ func loadCertAndKey(certPath, keyPath string) (*x509.Certificate, *ecdsa.Private
 	if !ok {
 		return nil, nil, fmt.Errorf("authority key is not ECDSA")
 	}
+	if !key.PublicKey.Equal(cert.PublicKey) {
+		return nil, nil, fmt.Errorf("authority key does not belong to its certificate")
+	}
 	return cert, key, nil
 }
 
@@ -301,12 +337,16 @@ func loadCert(path string) (*x509.Certificate, error) {
 }
 
 func writePEM(path, kind string, der []byte, mode os.FileMode) error {
+	return writeSynced(path, pem.EncodeToMemory(&pem.Block{Type: kind, Bytes: der}), mode)
+}
+
+// writeSynced replaces path. After it returns, a power cut leaves the whole file.
+func writeSynced(path string, body []byte, mode os.FileMode) error {
 	tmp := path + ".tmp"
 	file, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, mode)
 	if err != nil {
 		return err
 	}
-	body := pem.EncodeToMemory(&pem.Block{Type: kind, Bytes: der})
 	_, writeErr := file.Write(body)
 	syncErr := file.Sync()
 	closeErr := file.Close()
@@ -328,12 +368,38 @@ func writePEM(path, kind string, der []byte, mode os.FileMode) error {
 		_ = os.Remove(tmp)
 		return err
 	}
-	dir, err := os.Open(filepath.Dir(path))
+	return syncDir(filepath.Dir(path))
+}
+
+func syncDir(path string) error {
+	dir, err := os.Open(path)
 	if err != nil {
 		return err
 	}
 	defer dir.Close()
 	return dir.Sync()
+}
+
+// makeDir creates dir and its missing parents, and syncs each new entry.
+func makeDir(dir string) error {
+	if info, err := os.Stat(dir); err == nil {
+		if !info.IsDir() {
+			return fmt.Errorf("%s is not a directory", dir)
+		}
+		return nil
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	parent := filepath.Dir(dir)
+	if parent != dir {
+		if err := makeDir(parent); err != nil {
+			return err
+		}
+	}
+	if err := os.Mkdir(dir, 0o750); err != nil && !os.IsExist(err) {
+		return err
+	}
+	return syncDir(parent)
 }
 
 func newSerial() *big.Int {

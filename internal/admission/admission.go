@@ -57,6 +57,9 @@ type Service struct {
 	Durations     Durations
 	DrainDeadline time.Duration
 	Identities    *ProjectIdentities
+	// FirewallReady reports whether the host firewall was rebuilt since aicd
+	// started. A saved VERIFIED policy says nothing about this boot.
+	FirewallReady func() bool
 	mu            sync.Mutex
 	pressure      string
 }

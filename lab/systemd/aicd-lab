@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Starts aicd as a service with the lab fixture. The pool, network, and firewall
+# values come from pool-args.sh, installed next to this file.
+set -euo pipefail
+
+bin=/usr/lib/aic
+data=/var/lib/aic/platform
+export AIC_FIREWALL_HELPER="$bin/aic-fw"
+# shellcheck disable=SC1091
+source "$bin/pool-args.sh"
+
+install -d -m 0751 "$data"
+install -d -m 0700 "$data/storage" "$data/import" "$data/ca"
+exec "$bin/aicd" --socket /run/aic/aicd.sock --db "$data/aic.db" --migrations "$bin/migrations" \
+  --launcher "$bin/aic-launcher" --job-uid 65534 --job-gid 65534 \
+  --job-cancel-grace 10s --runtime-stop-grace 15s --termination-verify 5s \
+  --sidecar "$bin/aic-sidecar" --sidecar-image debian:bookworm-slim \
+  --sidecar-cpu-millis 100 --sidecar-memory-bytes 67108864 --sidecar-pids 64 \
+  --sidecar-redial 1s --sidecar-cert-lifetime 24h --control-port 17452 --ca-dir "$data/ca" \
+  --storage-root "$data/storage" --import-root "$data/import" --git-clone-timeout 60s \
+  --remap-user dockremap --project-uid-base 1 --project-gid-base 1 --project-id-count 65534 \
+  "${AIC_POOL_ARGS[@]}"
