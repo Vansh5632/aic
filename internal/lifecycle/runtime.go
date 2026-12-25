@@ -81,6 +81,20 @@ func stoppingAction(observed EnvState, active bool, remove bool) RuntimeAction {
 	}
 }
 
+// StartKey identifies one authorized start of an environment.
+type StartKey struct {
+	BootID     string
+	Revision   int64
+	Generation int64
+}
+
+// StartAllowed reports whether a runtime that is not running may be started.
+// It starts once per host boot, desired revision, and generation. A recorded
+// start that never took effect may be repeated.
+func StartAllowed(next, last StartKey, recorded, tookEffect bool) bool {
+	return !recorded || next != last || !tookEffect
+}
+
 // LauncherObservation is the launcher evidence the classifier needs.
 // It is not a protobuf type.
 type LauncherObservation struct {
@@ -120,13 +134,13 @@ func ClassifyLauncherObservation(obs LauncherObservation, job JobState, reason s
 		if obs.Phase == PhaseStartFailed {
 			return JobLaunchFailed, true
 		}
-		return classifyExit(obs, reason)
+		return classifyExit(obs, job, reason)
 	default:
 		return "", false
 	}
 }
 
-func classifyExit(obs LauncherObservation, reason string) (JobEventKind, bool) {
+func classifyExit(obs LauncherObservation, job JobState, reason string) (JobEventKind, bool) {
 	if obs.ExitCode != nil {
 		if *obs.ExitCode == 0 {
 			return JobNaturalSuccess, true
@@ -141,7 +155,11 @@ func classifyExit(obs LauncherObservation, reason string) (JobEventKind, bool) {
 		return JobCancelTermination, true
 	case "TIMEOUT":
 		return JobTimeoutTermination, true
-	default:
+	}
+	// Without a termination intent, a process ended by a signal is an
+	// unsuccessful natural exit. With one, the cause is not established here.
+	if job == JobCanceling {
 		return "", false
 	}
+	return JobNaturalFailure, true
 }

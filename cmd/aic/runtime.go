@@ -289,6 +289,9 @@ func printEnv(row *apiv1.Environment) {
 	if row.GetAdmissionClass() != "" {
 		fmt.Printf("admission\t%s\n", row.GetAdmissionClass())
 	}
+	if row.GetStoppedReason() != "" {
+		fmt.Printf("stopped\t%s\n", row.GetStoppedReason())
+	}
 }
 
 func withEnv(socketPath string, fn func(context.Context, apiv1.EnvironmentServiceClient) error) error {

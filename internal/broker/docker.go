@@ -136,6 +136,7 @@ type State struct {
 	Pid       int
 	ExitCode  int
 	StartedAt string
+	OOMKilled bool
 }
 
 // Inspect reads the container from Docker.
@@ -151,7 +152,7 @@ func (c *Client) Inspect(ctx context.Context, containerID string) (State, error)
 	if st == nil {
 		return State{}, nil
 	}
-	return State{Running: st.Running, Status: string(st.Status), Pid: st.Pid, ExitCode: st.ExitCode, StartedAt: st.StartedAt}, nil
+	return State{Running: st.Running, Status: string(st.Status), Pid: st.Pid, ExitCode: st.ExitCode, StartedAt: st.StartedAt, OOMKilled: st.OOMKilled}, nil
 }
 
 // Remove force-removes the container. It returns ErrNotFound when Docker has none.

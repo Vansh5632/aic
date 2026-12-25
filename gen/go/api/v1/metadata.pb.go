@@ -1413,8 +1413,10 @@ type Environment struct {
 	SupervisorConnected bool                   `protobuf:"varint,13,opt,name=supervisor_connected,json=supervisorConnected,proto3" json:"supervisor_connected,omitempty"`
 	SupervisorEpoch     int64                  `protobuf:"varint,14,opt,name=supervisor_epoch,json=supervisorEpoch,proto3" json:"supervisor_epoch,omitempty"`
 	AdmissionClass      string                 `protobuf:"bytes,15,opt,name=admission_class,json=admissionClass,proto3" json:"admission_class,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	// Set when the environment should be running and its runtime ended by itself.
+	StoppedReason string `protobuf:"bytes,16,opt,name=stopped_reason,json=stoppedReason,proto3" json:"stopped_reason,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Environment) Reset() {
@@ -1548,6 +1550,13 @@ func (x *Environment) GetSupervisorEpoch() int64 {
 func (x *Environment) GetAdmissionClass() string {
 	if x != nil {
 		return x.AdmissionClass
+	}
+	return ""
+}
+
+func (x *Environment) GetStoppedReason() string {
+	if x != nil {
+		return x.StoppedReason
 	}
 	return ""
 }
@@ -3441,7 +3450,7 @@ const file_api_v1_metadata_proto_rawDesc = "" +
 	"\n" +
 	"project_id\x18\x01 \x01(\tR\tprojectId\"S\n" +
 	"\x18ListEnvironmentsResponse\x127\n" +
-	"\fenvironments\x18\x01 \x03(\v2\x13.api.v1.EnvironmentR\fenvironments\"\xb8\x04\n" +
+	"\fenvironments\x18\x01 \x03(\v2\x13.api.v1.EnvironmentR\fenvironments\"\xdf\x04\n" +
 	"\vEnvironment\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1d\n" +
 	"\n" +
@@ -3460,7 +3469,8 @@ const file_api_v1_metadata_proto_rawDesc = "" +
 	"\fdesired_pids\x18\f \x01(\x03R\vdesiredPids\x121\n" +
 	"\x14supervisor_connected\x18\r \x01(\bR\x13supervisorConnected\x12)\n" +
 	"\x10supervisor_epoch\x18\x0e \x01(\x03R\x0fsupervisorEpoch\x12'\n" +
-	"\x0fadmission_class\x18\x0f \x01(\tR\x0eadmissionClass\"\xda\x01\n" +
+	"\x0fadmission_class\x18\x0f \x01(\tR\x0eadmissionClass\x12%\n" +
+	"\x0estopped_reason\x18\x10 \x01(\tR\rstoppedReason\"\xda\x01\n" +
 	"\x10SetConfigRequest\x12'\n" +
 	"\x0fidempotency_key\x18\x01 \x01(\tR\x0eidempotencyKey\x12\x1d\n" +
 	"\n" +

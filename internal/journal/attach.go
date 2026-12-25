@@ -57,10 +57,11 @@ func (l *Loop) recordAttachment(ctx context.Context, env sqlcgen.Environment, ru
 		EnvironmentID: env.ID, Generation: runtime.Generation,
 	})
 	stamp := l.Now().UTC().Format(time.RFC3339Nano)
-	if err != nil {
-		if !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	// A restart in the same generation has a new veth. The retired row is history.
+	if err != nil || row.State == "DETACHED_VERIFIED" {
 		if err := l.DB.Queries().InsertNetworkAttachment(ctx, sqlcgen.InsertNetworkAttachmentParams{
 			ID: l.NewID(), ProjectID: env.ProjectID, EnvironmentID: env.ID, NetworkID: binding.NetworkID,
 			RuntimeID: runtime.ID, Generation: runtime.Generation, State: "PREPARING", CreatedAt: stamp,

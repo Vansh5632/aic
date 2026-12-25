@@ -175,6 +175,8 @@ message Environment {
   bool supervisor_connected = 13;
   int64 supervisor_epoch = 14;
   string admission_class = 15;
+  // Set when the environment should be running and its runtime ended by itself.
+  string stopped_reason = 16;
 }
 
 service EnvironmentService {

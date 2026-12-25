@@ -12,7 +12,8 @@
 0006-5	spawn, exec and start acknowledgement windows	m1	PASS gate5-crash-windows
 0006-5	durable intent write	-	stage 8: gate5-intent-write
 0006-5	completion record	-	stage 8: gate5-completion-record
-0006-5	ambiguous outcome becomes LOST	-	stage 2: CommitLost has no caller
+0006-5	ambiguous outcome becomes LOST	runtime	PASS ADR-0006 gate 5 an ambiguous outcome becomes LOST
+0006-5	ambiguous outcome becomes LOST	runtime	PASS FR-25 the lost attempt was not repeated
 0006-6	cancellation and escaped processes	m1	PASS gate6-cancellation
 0006-6	cancellation and escaped processes	unit	PASS unit internal/lifecycle TestFR26CancelReplyIncompleteNotCanceled
 0006-7	frame injection and control descriptors	m1	PASS gate7-channel-isolation
@@ -21,7 +22,8 @@
 0006-8	bounded logs and cancellation	m1	PASS gate8-backpressure
 0006-8	bounded logs and cancellation	m3	PASS log_max_bytes discarded output while the job kept running
 0006-9	Docker restart	m1	PASS gate9-docker-restart
-0006-9	launcher exit is reconciled by aicd	-	stage 2: a dead container is not inspected while RUNNING
+0006-9	launcher exit is reconciled by aicd	runtime	PASS ADR-0006 gate 9 aicd reconciles a launcher that exited while it was down
+0006-9	launcher exit is reconciled by aicd	runtime	PASS ADR-0011 a dead container stays stopped in the same boot
 0007-1	same-project foreign keys	unit	PASS unit internal/storage TestFR34CrossProjectBindingIsRejected
 0007-1	same-project foreign keys	unit	PASS unit internal/store TestFR34CrossProjectEnvironmentRejected
 0007-1	concurrent read-only and read-write requests	unit	PASS unit internal/storage TestFR36MixedBindingsCannotBothCommit
@@ -133,7 +135,10 @@ VG-08	limits	m6	PASS VG-08 cpu.max matches the reserved 200 millis
 VG-08	limits	m6	PASS VG-08 project slice ceiling bounds two environments
 VG-08	limits	m6	PASS VG-08 fork bomb cancel finished
 VG-08	OOM and launcher death	m6	PASS VG-08 launcher attach failure stopped the workload
-VG-08	OOM and launcher death	-	stage 2: OOM kill of the launcher is not run
+VG-08	OOM and launcher death	runtime	PASS VG-08 the kernel killed the launcher at the memory limit
+VG-08	OOM and launcher death	runtime	PASS VG-08 the job of an OOM-killed launcher becomes LOST
+VG-08	OOM and launcher death	runtime	PASS VG-08 an OOM-killed launcher is not started again
+VG-08	OOM and launcher death	runtime	PASS VG-08 a job killed at the memory limit is FAILED
 VG-08	measured CPU throttling and sibling weights	-	stage 8: limits are read, not measured
 VG-08	failed recreate, in place of live resize (ADR-0014)	m6	PASS VG-08 failed recreate left both generations charged
 VG-09	quotas and reuse	m6	PASS VG-09 filling the byte quota failed the write

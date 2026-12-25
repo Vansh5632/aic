@@ -530,6 +530,19 @@ func (s *Service) StorageAdmitted(ctx context.Context, resourceID string) (bool,
 	return rows[len(rows)-1].Class == ClassAdmitted, nil
 }
 
+// StoppedReason explains an environment that should be running and is not,
+// because its runtime ended without a stop request.
+func (s *Service) StoppedReason(ctx context.Context, env sqlcgen.Environment) (string, error) {
+	if env.DesiredState != lifecycle.DesiredRunning || env.ObservedState != string(lifecycle.EnvStopped) {
+		return "", nil
+	}
+	row, err := s.DB.Queries().GetEnvironmentStart(ctx, env.ID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return row.EndedReason, err
+}
+
 // AdmissionClass is the newest runtime request class for an environment, or empty.
 func (s *Service) AdmissionClass(ctx context.Context, environmentID string) (string, error) {
 	rows, err := s.DB.Queries().ListRuntimeAdmissionByEnvironment(ctx, &environmentID)

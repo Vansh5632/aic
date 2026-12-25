@@ -82,7 +82,7 @@ SELECT id, project_id, environment_id, network_id, runtime_id, generation, state
   authorization, ipv4, mac, veth_name, veth_index, policy_generation, verified_at, role
 FROM network_attachments
 WHERE environment_id = ? AND generation = ?
-ORDER BY created_at DESC
+ORDER BY created_at DESC, rowid DESC
 LIMIT 1
 `
 

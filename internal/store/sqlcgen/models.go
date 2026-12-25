@@ -79,6 +79,16 @@ type Environment struct {
 	DesiredPids        *int64
 }
 
+type EnvironmentStart struct {
+	EnvironmentID   string
+	BootID          string
+	DesiredRevision int64
+	Generation      int64
+	PriorStartedAt  string
+	EndedReason     string
+	CreatedAt       string
+}
+
 type ExposureDrain struct {
 	OperationID       string
 	EnvironmentID     string

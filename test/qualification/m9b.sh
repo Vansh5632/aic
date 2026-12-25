@@ -7,7 +7,7 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$root"
 lab="${M9B_LAB:-$root/lab}"
-all_suites="unit m1 m3 m4 m5 m5-runtime m5-hardlink m5b m5b-identity m6 m7 m8 m9"
+all_suites="unit m1 m3 m4 m5 m5-runtime m5-hardlink m5b m5b-identity m6 m7 m8 m9 runtime"
 suites="${SUITES:-$all_suites}"
 logs="${M9B_LOGS:-$(mktemp -d /tmp/aic-m9b-logs.XXXXXX)}"
 mkdir -p "$logs"
@@ -50,6 +50,7 @@ script_for() {
     m5-runtime) echo m5/runtime.sh ;;
     m5-hardlink) echo m5/hardlink.sh ;;
     m5b-identity) echo m5b/identity.sh ;;
+    runtime) echo m9b/runtime.sh ;;
     *) echo "$1/gates.sh" ;;
   esac
 }

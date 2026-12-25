@@ -347,6 +347,7 @@ func (f *fakeRuntime) Start(context.Context, string) error {
 	if len(f.found) > 0 {
 		f.found[0].Running = true
 		f.found[0].Status = "running"
+		f.found[0].StartedAt = fmt.Sprintf("start %d", f.starts)
 	}
 	return nil
 }

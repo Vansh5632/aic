@@ -133,6 +133,11 @@ func TestBR08RestoredPortInUseIsAConflict(t *testing.T) {
 	if got.GetObservedState() != string(ObservedPortConflict) || got.GetHostPort() != row.GetHostPort() {
 		t.Fatalf("occupied restored port was replaced: %+v", got)
 	}
+	// The conflict must not block the environment's stop.
+	done, err := svc.RetireEnvironment(context.Background(), seed.env, 1, "PLANNED", svc.now())
+	if err != nil || !done {
+		t.Fatalf("retire done=%v err %v", done, err)
+	}
 }
 
 func TestFR81ConcurrentPortAllocation(t *testing.T) {

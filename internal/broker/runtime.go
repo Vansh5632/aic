@@ -164,6 +164,9 @@ func (c *Client) Start(ctx context.Context, containerID string) error {
 func (c *Client) Stop(ctx context.Context, containerID string, timeoutSeconds int) error {
 	timeout := timeoutSeconds
 	_, err := c.cli.ContainerStop(ctx, containerID, client.ContainerStopOptions{Timeout: &timeout})
+	if cerrdefs.IsNotFound(err) {
+		return ErrNotFound
+	}
 	return err
 }
 

@@ -119,6 +119,10 @@ type Container struct {
 	Running bool
 	Status  string
 	Role    string
+	// StartedAt is the last start the runtime reports. It is not parsed.
+	StartedAt string
+	ExitCode  int
+	OOMKilled bool
 }
 
 // Runtime is the Docker effect. Create is called only after a lookup shows absence.
@@ -191,7 +195,9 @@ type Policy struct {
 
 // Loop reconciles desired environment state with Docker and the launcher.
 type Loop struct {
-	DB            *store.DB
+	DB *store.DB
+	// BootID identifies the current host boot.
+	BootID        string
 	Runtime       Runtime
 	Sidecars      SidecarRuntime
 	Issuer        CertIssuer
@@ -284,6 +290,7 @@ func (l *Loop) one(ctx context.Context, env sqlcgen.Environment) error {
 		return err
 	}
 	var found []Container
+	sidecarRunning := false
 	if hasRuntime {
 		found, err = l.Runtime.FindByLabels(ctx, identityLabels(env, runtime))
 		if err != nil {
@@ -293,6 +300,7 @@ func (l *Loop) one(ctx context.Context, env sqlcgen.Environment) error {
 		if len(workloads) > 1 || len(sidecars) > 1 {
 			return l.markUnknown(ctx, env)
 		}
+		sidecarRunning = len(sidecars) == 1 && sidecars[0].Running
 		if (runtime.ContainerID == nil || *runtime.ContainerID == "") && len(workloads) == 1 {
 			if err := l.rememberWorkload(ctx, &runtime, workloads[0].ID); err != nil {
 				return err
@@ -304,8 +312,17 @@ func (l *Loop) one(ctx context.Context, env sqlcgen.Environment) error {
 			}
 		}
 	}
+	if done, err := l.settleEnded(ctx, env, runtime, job, hasJob); err != nil || done {
+		return err
+	}
 	if env.ObservedState == string(lifecycle.EnvRunning) {
 		if err := l.noteSidecar(ctx, runtime); err != nil {
+			return err
+		}
+	}
+	// A runtime that ended by itself left its sidecar running.
+	if sidecarRunning && !recreate && env.DesiredState == lifecycle.DesiredStopped && env.ObservedState == string(lifecycle.EnvStopped) {
+		if err := l.stopSidecar(ctx, runtime, int(l.Policy.RuntimeStop/time.Second)); err != nil && !errors.Is(err, errSidecarRunning) {
 			return err
 		}
 	}
@@ -743,13 +760,34 @@ func (l *Loop) start(ctx context.Context, env sqlcgen.Environment, runtime sqlcg
 		}
 	}
 	seen, err := l.Runtime.Inspect(ctx, *runtime.ContainerID)
+	if errors.Is(err, ErrNotFound) {
+		return l.noteEnded(ctx, env, runtime, reasonMissing)
+	}
 	if err != nil {
 		return l.markUnknown(ctx, env)
+	}
+	if !seen.Running {
+		allowed, err := l.startAllowed(ctx, env, runtime, seen)
+		if err != nil {
+			return err
+		}
+		if !allowed {
+			if env.ObservedState == string(lifecycle.EnvStarting) {
+				return l.recordEnded(ctx, env, runtime, endedReason(seen, false))
+			}
+			return nil
+		}
+		if err := l.releaseEndpoint(ctx, env, runtime); err != nil {
+			return err
+		}
 	}
 	if err := l.applyEnv(ctx, env.ID, lifecycle.EnvStartupAuthorized); err != nil {
 		return err
 	}
 	if !seen.Running {
+		if err := l.recordStart(ctx, env, &runtime, seen); err != nil {
+			return err
+		}
 		if err := l.Runtime.Start(ctx, *runtime.ContainerID); err != nil {
 			return err
 		}
@@ -993,11 +1031,17 @@ func (l *Loop) cancelByContainerStop(ctx context.Context, env sqlcgen.Environmen
 	if !matched {
 		return nil
 	}
+	// A container that already ended was not ended by this cancellation (FR-26).
+	// The next pass resolves the job from recovery evidence.
+	seen, err := l.Runtime.Inspect(ctx, *runtime.ContainerID)
+	if err != nil || !seen.Running {
+		return nil
+	}
 	seconds := int(l.Policy.RuntimeStop / time.Second)
 	if err := l.Runtime.Stop(ctx, *runtime.ContainerID, seconds); err != nil {
 		return nil
 	}
-	seen, err := l.Runtime.Inspect(ctx, *runtime.ContainerID)
+	seen, err = l.Runtime.Inspect(ctx, *runtime.ContainerID)
 	if err != nil || seen.Running {
 		return nil
 	}
@@ -1048,15 +1092,18 @@ func (l *Loop) stop(ctx context.Context, env sqlcgen.Environment, runtime sqlcge
 		}
 		return err
 	}
-	if err := l.Runtime.Stop(ctx, *runtime.ContainerID, seconds); err != nil {
+	if err := l.Runtime.Stop(ctx, *runtime.ContainerID, seconds); err != nil && !errors.Is(err, ErrNotFound) {
 		return err
 	}
 	seen, err := l.Runtime.Inspect(ctx, *runtime.ContainerID)
-	if err != nil {
+	if err != nil && !errors.Is(err, ErrNotFound) {
 		return l.markUnknown(ctx, env)
 	}
 	if seen.Running {
 		return nil
+	}
+	if err := l.releaseEndpoint(ctx, env, runtime); err != nil {
+		return err
 	}
 	return l.applyEnv(ctx, env.ID, lifecycle.EnvRuntimeStopped)
 }

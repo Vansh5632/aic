@@ -194,6 +194,16 @@ The runtime does not start again while its job is unresolved. This keeps an atte
 
 A start is allowed when the host boot identity, the desired revision, or the runtime generation differs from the last recorded start of that environment. An environment that should be running therefore starts once after a host boot. A runtime that ends again in the same boot stays `STOPPED` and is reported until the owner requests a start. There is no retry count and no delay setting. The start record is committed before the external effect.
 
+The details below were settled with the M9b implementation (2026-12-25):
+
+- The start record also stores Docker's start time from before the start. When a later inspection shows the same value, the recorded start did not happen and may be repeated. The same rule covers a runtime that ends while the environment is `STARTING`.
+- A start request, or a job submitted, for an environment that is observed `STOPPED` advances the desired revision even when the desired state is already `RUNNING`. A repeated idempotency key does not. A configuration write is not a start request.
+- An attempt row means the launch may have been sent. After the launcher process is gone its records are irrecoverable (ADR-0010), and the V1 sidecar keeps none. The job is `LOST` unless a terminal outcome was already committed. A cancellation in progress is no exception, because a container that was already dead was not ended by it.
+- Each start of the container is a new launcher instance and a new network interface. The previous launcher instance id is cleared, and the previous attachment is retired, before Docker starts the container.
+- When only the workload ended, the sidecar keeps running. It is stopped once the environment should be stopped.
+- A container that Docker no longer has is recorded `STOPPED`. The platform does not create a replacement. The owner recreates the environment.
+- `aic env status` reports why the runtime ended.
+
 ### Concurrent requests
 
 The latest committed authorized desired state wins. Deletion is the exception: once desired state is `DELETED`, a later start or stop is rejected.
@@ -376,7 +386,7 @@ Evidence-gated rows require:
 | `STARTING` to `FAILED` | Launcher or journal observation that the launch failed and no process exists |
 | `CANCELING` to `FAILED` on launch failure | The same launch-failure observation, read while the job is `CANCELING` |
 | `CANCELING` process-start | The process-exists observation. State stays `CANCELING`. The observation is stored on the attempt. |
-| Natural success or failure | An exit observation with an exit code, and no verified cancellation or timeout cause |
+| Natural success or failure | An exit observation with an exit code, and no verified cancellation or timeout cause. An exit by signal is a natural failure when the job has no termination intent. |
 | `CANCELED` | Verified cancellation-induced termination, or verified prevention, and the stored reason is cancellation |
 | `TIMED_OUT` | Verified timeout-induced termination, or verified prevention, and the stored reason is timeout |
 | `LOST` | All four `LOST` conditions, persisted as a recovery finding |

@@ -55,11 +55,27 @@ func (s *Service) SetConfig(ctx context.Context, key, projectID, name, image str
 		if rows != 1 {
 			return journal.ErrStale
 		}
-		return nil
+		return q.CarryEnvironmentStart(ctx, sqlcgen.CarryEnvironmentStartParams{
+			EnvironmentID: env.ID, DesiredRevision: env.DesiredRevision,
+		})
 	}); err != nil {
 		return sqlcgen.Environment{}, err
 	}
 	return s.DB.Queries().GetEnvironment(ctx, env.ID)
+}
+
+// startAgain reports whether a start request needs a new desired revision. A
+// runtime that ended by itself is still desired RUNNING, and the ADR-0011 start
+// rule waits for a new revision.
+func startAgain(env sqlcgen.Environment) bool {
+	if env.DesiredState != lifecycle.DesiredRunning {
+		return true
+	}
+	switch lifecycle.EnvState(env.ObservedState) {
+	case lifecycle.EnvStopped, lifecycle.EnvError, lifecycle.EnvUnknown:
+		return true
+	}
+	return false
 }
 
 // Start records desired RUNNING. It does not replace the current generation.
@@ -76,7 +92,7 @@ func (s *Service) Start(ctx context.Context, key, projectID, name string) (sqlcg
 		if err != nil {
 			return err
 		}
-		if env.DesiredState != lifecycle.DesiredRunning {
+		if startAgain(env) {
 			rows, err := q.UpdateEnvironmentDesired(ctx, sqlcgen.UpdateEnvironmentDesiredParams{
 				DesiredState: lifecycle.DesiredRunning, ID: env.ID, DesiredRevision: env.DesiredRevision,
 			})

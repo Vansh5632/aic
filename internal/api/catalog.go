@@ -170,6 +170,10 @@ func withSupervisor(ctx context.Context, svc *admission.Service, row sqlcgen.Env
 		return nil, err
 	}
 	msg.AdmissionClass = class
+	msg.StoppedReason, err = svc.StoppedReason(ctx, row)
+	if err != nil {
+		return nil, err
+	}
 	return msg, nil
 }
 

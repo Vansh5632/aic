@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -471,4 +472,79 @@ func findMigrations(t *testing.T) string {
 		}
 		dir = parent
 	}
+}
+
+// A restart in the same generation has a new veth and may have a new address.
+func TestNETRestartGetsANewAttachment(t *testing.T) {
+	db := openNetworkDB(t)
+	ctx := context.Background()
+	q := db.Queries()
+	for _, err := range []error{
+		q.InsertEnvironment(ctx, sqlcgen.InsertEnvironmentParams{ID: "e", ProjectID: "p", WorkspaceID: "w", Name: "e", DesiredState: "RUNNING", DesiredRevision: 1, ObservedState: "STARTING", CreatedAt: "t"}),
+		q.InsertNetworkResource(ctx, sqlcgen.InsertNetworkResourceParams{ID: "n", ProjectID: "p", Name: "net", Profile: "INTERNAL", State: "READY", Generation: 1, CreatedAt: "t"}),
+		q.InsertRuntimeInstance(ctx, sqlcgen.InsertRuntimeInstanceParams{ID: "r1", EnvironmentID: "e", ProjectID: "p", Generation: 1, CreatedAt: "t"}),
+	} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	pool, _ := network.ParseCIDR("10.210.0.0/16")
+	var n int
+	svc := testNetwork(db, memBridges{}, pool, nil, &n)
+	svc.Apply = nil
+	if _, _, err := svc.BindNetwork(ctx, &apiv1.BindNetworkRequest{ProjectId: "p", EnvironmentId: "e", NetworkId: "n", Role: "PRIVATE"}); err != nil {
+		t.Fatal(err)
+	}
+	fake := &restartingRuntime{}
+	loop := &journal.Loop{
+		DB: db, Runtime: fake, BootID: "a", Attachments: svc, Endpoints: fake,
+		NetworkOf: func(context.Context, string, int64) (string, error) { return "net", nil },
+		Dial: func(context.Context, string) (journal.Launcher, func(), error) {
+			return nil, nil, errors.New("no launcher in this test")
+		},
+		Now: func() time.Time { return time.Unix(0, 0) }, NewID: svc.NewID,
+	}
+	// The dial fails after the endpoint is recorded, which is enough here.
+	_ = loop.Pass(ctx)
+	first, err := q.GetAttachmentByEnvironment(ctx, sqlcgen.GetAttachmentByEnvironmentParams{EnvironmentID: "e", Generation: 1})
+	if err != nil || first.State != "ATTACHED" || first.VethIndex != 1 {
+		t.Fatalf("first %+v err %v", first, err)
+	}
+	fake.running = false
+	loop.BootID = "b"
+	_ = loop.Pass(ctx)
+	second, err := q.GetAttachmentByEnvironment(ctx, sqlcgen.GetAttachmentByEnvironmentParams{EnvironmentID: "e", Generation: 1})
+	if err != nil || second.ID == first.ID || second.State != "ATTACHED" || second.VethIndex != 2 || second.Authorization != "PENDING" {
+		t.Fatalf("second %+v err %v", second, err)
+	}
+	old, err := q.GetNetworkAttachment(ctx, first.ID)
+	if err != nil || old.State != "DETACHED_VERIFIED" || old.Authorization != "REVOKED" {
+		t.Fatalf("old %+v err %v", old, err)
+	}
+}
+
+// restartingRuntime gives the container a new interface on every start.
+type restartingRuntime struct {
+	journal.Runtime
+	running bool
+	starts  int
+}
+
+func (r *restartingRuntime) Inspect(context.Context, string) (journal.Container, error) {
+	return journal.Container{ID: "c1", Running: r.running, StartedAt: fmt.Sprint(r.starts)}, nil
+}
+
+func (r *restartingRuntime) FindByLabels(ctx context.Context, _ map[string]string) ([]journal.Container, error) {
+	seen, err := r.Inspect(ctx, "c1")
+	return []journal.Container{seen}, err
+}
+
+func (r *restartingRuntime) Start(context.Context, string) error {
+	r.running = true
+	r.starts++
+	return nil
+}
+
+func (r *restartingRuntime) InspectEndpoint(context.Context, string, string) (journal.Endpoint, error) {
+	return journal.Endpoint{IP: "10.210.0.2", MAC: "02:00:00:00:00:02", Veth: "veth", IfIndex: r.starts}, nil
 }

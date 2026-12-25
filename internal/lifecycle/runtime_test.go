@@ -93,3 +93,37 @@ func TestFR13LaunchOnlyForPendingJobOnRunningRuntime(t *testing.T) {
 		t.Fatalf("starting: %s", got)
 	}
 }
+
+func TestADR0011StartsOncePerBootRevisionAndGeneration(t *testing.T) {
+	last := StartKey{BootID: "a", Revision: 3, Generation: 1}
+	for _, tc := range []struct {
+		name                 string
+		next                 StartKey
+		recorded, tookEffect bool
+		want                 bool
+	}{
+		{"never started", last, false, false, true},
+		{"ended in the same boot", last, true, true, false},
+		{"start never took effect", last, true, false, true},
+		{"new boot", StartKey{"b", 3, 1}, true, true, true},
+		{"owner asked again", StartKey{"a", 4, 1}, true, true, true},
+		{"recreated", StartKey{"a", 3, 2}, true, true, true},
+	} {
+		if got := StartAllowed(tc.next, last, tc.recorded, tc.tookEffect); got != tc.want {
+			t.Errorf("%s: %v", tc.name, got)
+		}
+	}
+}
+
+// A crash or a memory kill ends a job without any request from the platform.
+func TestFR26SignalWithoutAnIntentIsAFailure(t *testing.T) {
+	sig := int32(9)
+	for _, state := range []JobState{JobStarting, JobRunning} {
+		kind, ok := ClassifyLauncherObservation(LauncherObservation{
+			Phase: PhaseExited, GroupEmpty: true, TermSignal: &sig,
+		}, state, "")
+		if !ok || kind != JobNaturalFailure {
+			t.Fatalf("%s: %q ok=%v", state, kind, ok)
+		}
+	}
+}

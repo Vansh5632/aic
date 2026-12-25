@@ -216,7 +216,7 @@ wait_env() {
   local auth=""
   for _ in $(seq 1 45); do
     observed="$(cli env get "$id" | awk '{print $4}')"
-    auth="$(sql "SELECT authorization FROM network_attachments WHERE environment_id = '$id'")"
+    auth="$(sql "SELECT authorization FROM network_attachments WHERE environment_id = '$id' ORDER BY rowid DESC LIMIT 1")"
     [[ "$observed" == "RUNNING" && "$auth" == "AUTHORIZED" ]] && break
     sleep 1
   done
@@ -571,7 +571,7 @@ fi
 for _ in $(seq 1 60); do
   wid="$(docker ps -q --filter "label=aic.environment_id=$env_id" --filter "label=aic.role=workload" | head -n 1)"
   observed="$(cli env get "$env_id" | awk '{print $4}')"
-  auth="$(sql "SELECT authorization FROM network_attachments WHERE environment_id = '$env_id' ORDER BY generation DESC LIMIT 1")"
+  auth="$(sql "SELECT authorization FROM network_attachments WHERE environment_id = '$env_id' ORDER BY generation DESC, rowid DESC LIMIT 1")"
   if [[ -n "$wid" && "$wid" != "$old_wid" && "$observed" == "RUNNING" && "$auth" == "AUTHORIZED" ]]; then
     break
   fi
@@ -657,14 +657,14 @@ start_gateway || true
 wait_exposure "$exp_id" ACTIVE || true
 
 # FR-84 unexpected reuse: record what Docker actually did.
-ip_before="$(sql "SELECT ipv4 FROM network_attachments WHERE environment_id = '$env_id' ORDER BY generation DESC LIMIT 1")"
-mac_before="$(sql "SELECT mac FROM network_attachments WHERE environment_id = '$env_id' ORDER BY generation DESC LIMIT 1")"
+ip_before="$(sql "SELECT ipv4 FROM network_attachments WHERE environment_id = '$env_id' ORDER BY generation DESC, rowid DESC LIMIT 1")"
+mac_before="$(sql "SELECT mac FROM network_attachments WHERE environment_id = '$env_id' ORDER BY generation DESC, rowid DESC LIMIT 1")"
 old_wid="$(docker ps -q --filter "label=aic.environment_id=$env_id" --filter "label=aic.role=workload" | head -n 1)"
 cli env recreate web --project "$proj" --image "$image" --cpu-millis 200 --memory-bytes 67108864 --pids 32 --idempotency-key m8-reuse >/tmp/aic-m8-reuse.txt 2>&1 || true
 for _ in $(seq 1 60); do
   wid="$(docker ps -q --filter "label=aic.environment_id=$env_id" --filter "label=aic.role=workload" | head -n 1)"
   observed="$(cli env get "$env_id" | awk '{print $4}')"
-  auth="$(sql "SELECT authorization FROM network_attachments WHERE environment_id = '$env_id' ORDER BY generation DESC LIMIT 1")"
+  auth="$(sql "SELECT authorization FROM network_attachments WHERE environment_id = '$env_id' ORDER BY generation DESC, rowid DESC LIMIT 1")"
   if [[ -n "$wid" && "$wid" != "$old_wid" && "$observed" == "RUNNING" && "$auth" == "AUTHORIZED" ]]; then
     break
   fi
@@ -675,8 +675,8 @@ if ! kill -0 "$gpid" 2>/dev/null; then
   start_gateway || true
 fi
 wait_exposure "$exp_id" ACTIVE || true
-ip_after="$(sql "SELECT ipv4 FROM network_attachments WHERE environment_id = '$env_id' ORDER BY generation DESC LIMIT 1")"
-mac_after="$(sql "SELECT mac FROM network_attachments WHERE environment_id = '$env_id' ORDER BY generation DESC LIMIT 1")"
+ip_after="$(sql "SELECT ipv4 FROM network_attachments WHERE environment_id = '$env_id' ORDER BY generation DESC, rowid DESC LIMIT 1")"
+mac_after="$(sql "SELECT mac FROM network_attachments WHERE environment_id = '$env_id' ORDER BY generation DESC, rowid DESC LIMIT 1")"
 ident_rules="$(nft list table bridge "$FW_BRIDGE_TABLE" 2>/dev/null | grep -c 'comment "gw_ident"' || true)"
 note "FR-84 address before=${ip_before:-missing} after=${ip_after:-missing} mac before=${mac_before:-missing} after=${mac_after:-missing} gw_ident_rules=${ident_rules}"
 if [[ -n "$ip_before" && "$ip_before" == "$ip_after" ]]; then

@@ -120,7 +120,11 @@ func (d dockerRuntime) Start(ctx context.Context, id string) error {
 }
 
 func (d dockerRuntime) Stop(ctx context.Context, id string, timeoutSeconds int) error {
-	return d.client.Stop(ctx, id, timeoutSeconds)
+	err := d.client.Stop(ctx, id, timeoutSeconds)
+	if errors.Is(err, broker.ErrNotFound) {
+		return journal.ErrNotFound
+	}
+	return err
 }
 
 func (d dockerRuntime) FindByLabels(ctx context.Context, labels map[string]string) ([]journal.Container, error) {
@@ -155,7 +159,10 @@ func (d dockerRuntime) Inspect(ctx context.Context, id string) (journal.Containe
 		}
 		return journal.Container{}, err
 	}
-	return journal.Container{ID: id, Running: state.Running, Status: state.Status}, nil
+	return journal.Container{
+		ID: id, Running: state.Running, Status: state.Status,
+		StartedAt: state.StartedAt, ExitCode: state.ExitCode, OOMKilled: state.OOMKilled,
+	}, nil
 }
 
 func (d dockerRuntime) InspectMounts(ctx context.Context, id string) (journal.MountInspection, error) {

@@ -467,8 +467,13 @@ func run(cfg daemonConfig) error {
 		return err
 	}
 	bridges := bridgeAdapter{client: docker, timeout: cfg.Network.RemoveTimeout}
+	bootID, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
+	if err != nil {
+		return fmt.Errorf("read host boot identity: %w", err)
+	}
 	loop := &journal.Loop{
-		DB: db, Runtime: dockerRuntime{client: docker}, Sidecars: dockerSidecar{client: docker},
+		BootID: strings.TrimSpace(string(bootID)),
+		DB:     db, Runtime: dockerRuntime{client: docker}, Sidecars: dockerSidecar{client: docker},
 		Issuer: certIssuer{auth: authority}, Dial: dialLauncher(docker),
 		Now: time.Now, NewID: catalog.NewID, Policy: cfg.Policy, Mounts: files,
 		Slices:        projectSlices{client: slices, workload: cfg.Pools.Workload},

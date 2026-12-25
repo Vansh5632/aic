@@ -798,7 +798,8 @@ func (s *Service) retireExposure(ctx context.Context, exposure sqlcgen.ServiceEx
 		if err := s.setObserved(ctx, exposure, ObservedClosed); err != nil {
 			return false, err
 		}
-	} else if exposure.DesiredState == string(DesiredDisabled) || exposure.DesiredState == string(DesiredEnabled) {
+	} else if exposure.ObservedState != string(ObservedPortConflict) {
+		// A conflict names a problem with the host port, and it stays reported.
 		if err := s.setObserved(ctx, exposure, ObservedUnavailable); err != nil {
 			return false, err
 		}
