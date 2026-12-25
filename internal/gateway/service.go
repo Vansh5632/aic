@@ -828,23 +828,24 @@ func (s *Service) fence(ctx context.Context) error {
 }
 
 // Reconcile revalidates listeners and routes. It does not trust saved state.
+// One failed exposure does not stop the others.
 func (s *Service) Reconcile(ctx context.Context) error {
 	rows, err := s.DB.Queries().ListLiveExposures(ctx)
 	if err != nil {
 		return err
 	}
+	var failed []error
 	for _, row := range rows {
 		if row.DesiredState == string(DesiredEnabled) {
-			if err := s.realize(ctx, row.ID); err != nil {
-				return err
-			}
-			continue
+			err = s.realize(ctx, row.ID)
+		} else {
+			_, err = s.retireExposure(ctx, row, "PLANNED", s.now().Add(s.Config.DrainDeadline))
 		}
-		if _, err := s.retireExposure(ctx, row, "PLANNED", s.now().Add(s.Config.DrainDeadline)); err != nil {
-			return err
+		if err != nil {
+			failed = append(failed, fmt.Errorf("exposure %s: %w", row.ID, err))
 		}
 	}
-	return nil
+	return errors.Join(failed...)
 }
 
 // MaterializeEndpoint writes the current service endpoint from a verified attachment.

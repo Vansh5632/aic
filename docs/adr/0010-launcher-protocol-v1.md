@@ -111,6 +111,7 @@ For the life of the process the launcher remembers the active slot and the last 
 - An attempt that is already terminal returns the recorded observation and does not signal again.
 - Otherwise the launcher sends `SIGTERM` to the job's process group, then sends `SIGKILL` to that group when `grace_ms` has elapsed. `grace_ms` of 0 sends `SIGKILL` without waiting.
 - `CancelReply` confirms termination only after the leader has been reaped and the process group is empty. `group_empty = false` or a non-empty `escaped_pids` is incomplete cleanup. The launcher does not call that observation `CANCELED`.
+- An escaped process can hold the job's output pipe open. It does not delay the terminal observation. Once the leader is reaped and the group is empty, the launcher keeps the bytes already in the pipe, up to the pipe capacity, and closes it. Later output from the escaped process is not recorded. Without an escaped process the launcher still reads to end of file first.
 
 Signaling uses the leader's pidfd for the leader and the process-group id for the rest of the group. One pidfd is one process.
 

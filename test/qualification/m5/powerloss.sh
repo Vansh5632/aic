@@ -5,6 +5,8 @@ set -u
 
 cmd="${1:-}"
 dir="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck disable=SC1091
+source "$dir/lib.sh"
 base="${M5_POWER_BASE:-/var/lib/aic/m5-power}"
 aicd="$dir/aicd"
 aic="$dir/aic"
@@ -26,7 +28,7 @@ start_daemon() {
     --sidecar-redial 1s --sidecar-cert-lifetime 24h --control-port 7449 --ca-dir "$base/ca" \
     --job-cancel-grace 10s --runtime-stop-grace 15s --termination-verify 5s \
     --storage-root "$base/storage" --import-root "$base/import" --git-clone-timeout 60s \
-    --remap-user none --project-uid-base 1 --project-gid-base 1 --project-id-count 65534 \
+    "${LAB_ARGS[@]}" \
     >"$base/aicd.out" 2>&1 < /dev/null &
   pid="$!"
   echo "$pid" > "$base/aicd.pid"
@@ -64,7 +66,7 @@ setup)
   proj="$("$aic" --socket "$base/aic.sock" project create demo --workspace "$ws" --idempotency-key pw-proj | awk '{print $1}')"
   echo "$proj" > "$base/project"
   sync -f "$base/project"
-  setsid "$aic" --socket "$base/aic.sock" storage create --project "$proj" --kind DATA --import "$base/import/src" --idempotency-key pw-res \
+  setsid "$aic" --socket "$base/aic.sock" storage create --project "$proj" --kind DATA --import "$base/import/src" --bytes 1073741824 --inodes 10000 --idempotency-key pw-res \
     >"$base/create.out" 2>"$base/create.err" < /dev/null &
   echo "$!" > "$base/create.pid"
   for _ in $(seq 1 100); do

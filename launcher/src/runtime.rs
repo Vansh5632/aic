@@ -589,6 +589,9 @@ impl Runtime {
     fn finish_if_ready(&mut self) -> io::Result<()> {
         self.refresh_active();
         let wait_for_escapes = self.wait_for_escapes;
+        if !wait_for_escapes {
+            self.release_escaped_log()?;
+        }
         let ready = self.active.as_ref().is_some_and(|active| {
             let hold = wait_for_escapes && !active.obs.escaped_pids.is_empty();
             // The pipe can still hold bytes after the leader is reaped.
@@ -614,6 +617,38 @@ impl Runtime {
             );
         }
         let _ = cancel::disarm(&self.timerfd);
+        Ok(())
+    }
+
+    /// An escaped process can hold the log pipe open for as long as it lives.
+    /// The job is over once the leader is reaped and its group is empty, so keep
+    /// what the pipe holds now and stop reading. The read is bounded by the pipe
+    /// capacity, because the escaped process may still be writing.
+    fn release_escaped_log(&mut self) -> io::Result<()> {
+        let Some(active) = self.active.as_mut() else {
+            return Ok(());
+        };
+        if active.leader_alive || !active.obs.group_empty || active.obs.escaped_pids.is_empty() {
+            return Ok(());
+        }
+        let Some(fd) = active.log_read.take() else {
+            return Ok(());
+        };
+        let mut left = rustix::pipe::fcntl_getpipe_size(&fd).map_err(io::Error::from)?;
+        let mut buf = [0u8; 4096];
+        while left > 0 {
+            let want = left.min(buf.len());
+            match rustix::io::read(&fd, &mut buf[..want]) {
+                Ok(0) | Err(Errno::AGAIN) => break,
+                Ok(n) => {
+                    active.log.write_all_bounded(&buf[..n])?;
+                    left -= n;
+                }
+                Err(Errno::INTR) => continue,
+                Err(err) => return Err(io::Error::from(err)),
+            }
+        }
+        self.refresh_active();
         Ok(())
     }
 

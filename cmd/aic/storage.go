@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"os"
 
 	"github.com/spf13/cobra"
 	apiv1 "github.com/vansh5632/aic/gen/go/api/v1"
@@ -232,7 +231,6 @@ func withStorage(socketPath string, fn func(context.Context, apiv1.StorageServic
 	}
 	defer conn.Close()
 	if err := fn(context.Background(), apiv1.NewStorageServiceClient(conn)); err != nil {
-		fmt.Fprintf(os.Stderr, "aic: %v\n", err)
 		return err
 	}
 	return nil

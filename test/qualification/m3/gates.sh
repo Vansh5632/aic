@@ -4,6 +4,8 @@ set -u
 
 dir="$(cd "$(dirname "$0")" && pwd)"
 cd "$dir"
+# shellcheck disable=SC1091
+source "$dir/lib.sh"
 aicd="$dir/aicd"
 aic="$dir/aic"
 launcher="$dir/aic-launcher"
@@ -65,7 +67,7 @@ start_daemon() {
       --sidecar-cpu-millis 100 --sidecar-memory-bytes 67108864 --sidecar-pids 64 \
       --sidecar-redial 1s --sidecar-cert-lifetime 24h --control-port 7443 --ca-dir "$ca" \
       --storage-root "$storage" --import-root "$import" --git-clone-timeout 60s \
-      --remap-user none --project-uid-base 1 --project-gid-base 1 --project-id-count 65534 &
+      "${LAB_ARGS[@]}" &
   else
     "$aicd" \
     --socket "$socket" --db "$db" --migrations "$migrations" \
@@ -76,7 +78,7 @@ start_daemon() {
       --sidecar-cpu-millis 100 --sidecar-memory-bytes 67108864 --sidecar-pids 64 \
       --sidecar-redial 1s --sidecar-cert-lifetime 24h --control-port 7443 --ca-dir "$ca" \
       --storage-root "$storage" --import-root "$import" --git-clone-timeout 60s \
-      --remap-user none --project-uid-base 1 --project-gid-base 1 --project-id-count 65534 &
+      "${LAB_ARGS[@]}" &
   fi
   pid="$!"
   for _ in $(seq 1 50); do
@@ -134,32 +136,34 @@ wait_terminal() {
   return 1
 }
 
-if "$aicd" --socket /tmp/aic-m3-missing.sock --db /tmp/aic-m3-missing.db --migrations "$migrations" --launcher "$launcher" --job-uid 65534 --job-gid 65534 >/tmp/aic-m3-missing.out 2>&1; then
-  fail "aicd started with a duration unset"
-else
-  pass "aicd refuses to start when a duration flag is unset"
-fi
-
-refuse_one() {
-  local missing="$1"
-  shift
-  local child
-  "$aicd" "$@" >/tmp/aic-m3-one.out 2>&1 &
-  child="$!"
-  sleep 0.3
-  if kill -0 "$child" 2>/dev/null; then
-    kill "$child" 2>/dev/null || true
-    wait "$child" 2>/dev/null || true
-    fail "aicd started without ${missing}"
+# Every other flag is present, so the refusal must name the missing one.
+refuse_without() {
+  local missing="$1" label="$2" out child i
+  local tmp
+  tmp="$(mktemp -d)"
+  mkdir -m 0700 "$tmp/storage" "$tmp/import"
+  local all=(--socket "$tmp/aic.sock" --db "$tmp/aic.db" --migrations "$migrations" --launcher "$launcher"
+    --job-cancel-grace 10s --runtime-stop-grace 15s --termination-verify 5s --job-uid 65534 --job-gid 65534
+    --sidecar "$sidecar" --sidecar-image "$sidecar_image" --sidecar-cpu-millis 100 --sidecar-memory-bytes 67108864
+    --sidecar-pids 64 --sidecar-redial 1s --sidecar-cert-lifetime 24h --control-port 7443 --ca-dir "$tmp/ca"
+    --storage-root "$tmp/storage" --import-root "$tmp/import" --git-clone-timeout 60s "${LAB_ARGS[@]}")
+  local args=()
+  for ((i = 0; i < ${#all[@]}; i++)); do
+    if [[ "${all[i]}" == "--$missing" ]]; then i=$((i + 1)); continue; fi
+    args+=("${all[i]}")
+  done
+  timeout 5 "$aicd" "${args[@]}" >"$tmp/out" 2>&1
+  child=$?
+  out="$(cat "$tmp/out")"
+  if [[ "$child" -ne 0 && "$child" -ne 124 && "$out" == *"$missing is required"* ]]; then
+    pass "aicd refuses to start when $label is unset"
   else
-    wait "$child" 2>/dev/null || true
-    pass "aicd refuses to start when ${missing} is unset"
+    fail "aicd without $missing exited $child: $out"
   fi
 }
-base=(--socket /tmp/aic-m3-one.sock --db /tmp/aic-m3-one.db --migrations "$migrations" --launcher "$launcher" --job-uid 65534 --job-gid 65534)
-refuse_one job-cancel-grace "${base[@]}" --runtime-stop-grace 15s --termination-verify 5s
-refuse_one runtime-stop-grace "${base[@]}" --job-cancel-grace 10s --termination-verify 5s
-refuse_one termination-verify "${base[@]}" --job-cancel-grace 10s --runtime-stop-grace 15s
+for flag in job-cancel-grace runtime-stop-grace termination-verify sidecar-image; do
+  refuse_without "$flag" "$flag"
+done
 
 if ! start_daemon; then
   fail "aicd did not listen"

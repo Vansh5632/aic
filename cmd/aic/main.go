@@ -15,6 +15,7 @@ import (
 
 func main() {
 	if err := newRoot().Execute(); err != nil {
+		fmt.Fprintf(os.Stderr, "aic: %v\n", err)
 		os.Exit(1)
 	}
 }
@@ -38,7 +39,6 @@ func newRoot() *cobra.Command {
 		Short: "Print the client version and the daemon version",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := printVersion(socketPath); err != nil {
-				fmt.Fprintf(os.Stderr, "aic: %v\n", err)
 				return err
 			}
 			return nil

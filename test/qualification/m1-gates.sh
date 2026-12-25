@@ -184,6 +184,19 @@ gate_6() {
   escaped="$(printf '%s' "$out" | json_get escaped_pids)"
   [[ "$escaped" != "0" && -n "$escaped" ]] || return 1
   run_json rm --id "$id" >/dev/null || return 1
+
+  # A job that exits on its own is also terminal while an escaped process still
+  # holds its output pipe, and the escaped process is reported.
+  out="$(run_json create --image alpine --name m1g6c --launcher "$launcher")" || return 1
+  id="$(printf '%s' "$out" | json_get container_id)"
+  out="$(run_json launch --id "$id" --epoch 1 --attempt leftover -- sh -c 'setsid sleep 600 & sleep 1; exit 0')" || return 1
+  must "$out" || return 1
+  sleep 3
+  out="$(run_json inspect --id "$id" --epoch 1 --attempt leftover)" || return 1
+  [[ "$(printf '%s' "$out" | json_get phase)" == "ATTEMPT_PHASE_EXITED" ]] || return 1
+  escaped="$(printf '%s' "$out" | json_get escaped_pids)"
+  [[ "$escaped" != "0" && -n "$escaped" ]] || return 1
+  run_json rm --id "$id" >/dev/null || return 1
 }
 
 gate_7() {

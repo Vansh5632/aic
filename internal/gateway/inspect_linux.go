@@ -57,7 +57,9 @@ func (k KernelInspector) PortOccupied(port int) (bool, error) {
 	return false, nil
 }
 
-// ConnectionsRemain reports whether uid still has a TCP socket for port.
+// ConnectionsRemain reports whether uid still has a TCP connection on port. The
+// LISTEN socket is not one: the listener is retained while routes are replaced,
+// and ListenerBound reports it.
 func (k KernelInspector) ConnectionsRemain(port int, uid uint32) (bool, error) {
 	rows, err := k.tcpRows()
 	if err != nil {
@@ -65,7 +67,7 @@ func (k KernelInspector) ConnectionsRemain(port int, uid uint32) (bool, error) {
 	}
 	hexPort := fmt.Sprintf("%04X", port)
 	for _, row := range rows {
-		if row.uid != uid {
+		if row.uid != uid || row.state == "0A" {
 			continue
 		}
 		if strings.HasSuffix(row.local, ":"+hexPort) || strings.HasSuffix(row.remote, ":"+hexPort) {

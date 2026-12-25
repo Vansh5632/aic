@@ -1,6 +1,6 @@
 # ADR-0008 — Networking, Service Exposure, and Resource Management
 
-- **Status:** Proposed for acceptance as V1 architectural direction for networking, exposure, and firewall. Resource hierarchy, capacity accounting, scheduling, and pressure admission are superseded where ADR-0014 says so. Section 17 records the 2026-12-10 M7 direction. Section 18 records the 2026-12-11 decisions and supersedes the sentences it names. The clean lab run is `docs/qualification/m7-2026-12-12.md` at commit `90c6116203a2a5d6079a4f72145375a8f2d53a95`. That run accepts the guest checks it lists. It does not accept VG-05, the VG-06 drift measurement, host reboot, or unplanned interface reuse. Section 18.6 records the drift limits, the lab port pool, the lab drain deadline, and probe level 2. Those measurements have not been run. Section 19 records the 2026-12-20 M8 implementation choices. The M8 guest checks are recorded in `docs/qualification/m8-2026-12-24.md`. That run closes M8. The stronger FR-84 no-misdelivery claim is not accepted. Gate A, Gate A2, and `docs/qualification/m7-2026-12-11.md` do not accept the gates. VG-07 through VG-14 stay the M6 record.
+- **Status:** Proposed for acceptance as V1 architectural direction for networking, exposure, and firewall. Resource hierarchy, capacity accounting, scheduling, and pressure admission are superseded where ADR-0014 says so. Section 17 records the 2026-12-10 M7 direction. Section 18 records the 2026-12-11 decisions and supersedes the sentences it names. The clean lab run is `docs/qualification/m7-2026-12-12.md` at commit `90c6116203a2a5d6079a4f72145375a8f2d53a95`. That run accepts the guest checks it lists. It does not accept VG-05, the VG-06 drift measurement, host reboot, or unplanned interface reuse. Section 18.6 records the drift limits, the lab port pool, the lab drain deadline, and the probe level. Those measurements have not been run. Section 19 records the 2026-12-20 M8 implementation choices. The M8 guest checks are recorded in `docs/qualification/m8-2026-12-24.md`. That run closes M8. The stronger FR-84 no-misdelivery claim is not accepted. Gate A, Gate A2, and `docs/qualification/m7-2026-12-11.md` do not accept the gates. VG-07 through VG-14 stay the M6 record.
 - **Date:** 2026-11-26
 - **Scope:** Single-host Linux/Docker; Phase 1.5.1–1.5.7.
 - **Related:** [ADR-0001](0001-environments-and-jobs.md), [ADR-0002](0002-graceful-environment-shutdown.md), [ADR-0003](0003-job-execution-and-process-supervision.md), [ADR-0004](0004-supervisor-communication.md), [ADR-0005](0005-protected-sidecar-supervision.md), [ADR-0006](0006-secure-job-launching-and-process-control.md), [ADR-0007](0007-storage-persistence-and-consistency.md).
@@ -646,7 +646,7 @@ An accept for a workload or sidecar is emitted only for a current interface inde
 
 Same-bridge workload peers may use any TCP or UDP port, including 22, 25, and UDP 443. Those ports stay denied for external traffic. Protected destinations are matched before external accepts and before any established-state accept. `INTERNAL` uses Docker's create-time internal flag. Live `docker network update --internal` is not available, so a profile change is the generation replacement in section 18.2.
 
-The probe path may be allowed only for the operator cgroup path, and only toward a verified endpoint address and port. The worker does not dial on a substring of `/proc/self/cgroup`. No cgroupv2 match level is compiled in. The compiler emits a probe accept only when the operator supplies that level. The M7 close run supplied no level, so the probe accept was absent and the worker did not dial. The later lab experiment for the match uses `socket cgroupv2 level 2` with `/aic.slice/aic-probe.service`. That level is fixture configuration. It is not a compiled default, and the match has not been shown.
+The probe path may be allowed only for the operator cgroup path, and only toward a verified endpoint address and port. The worker does not dial on a substring of `/proc/self/cgroup`. No cgroupv2 match level is compiled in. The compiler emits a probe accept only when the operator supplies that level. The M7 close run supplied no level, so the probe accept was absent and the worker did not dial. `aicd` sends the probes, so the operator path is the cgroup of `aicd` itself. Section 18.7 records the lab path and level. They are fixture configuration and not compiled defaults. The match has not been shown.
 
 ### 18.4 Requests, names, and probes
 
@@ -673,7 +673,7 @@ VG-01 through VG-06 keep the definitions in section 14. They are not renumbered.
 
 Section 18.6 records the detection, containment, and recovery limits. Those limits were chosen before the measurement. The measurement has not been run, so the drift window is not accepted.
 
-These also stay open: `DOCKER-USER` alone and Docker's native nftables backend, whether Docker's embedded resolver on `INTERNET_ENABLED` can be confined to the approved resolver, unplanned interface reuse on the pinned kernel, the cgroupv2 level 2 match on the pinned nftables, and boot ordering across a Docker socket activation. The recorded checks used iptables-nft plus platform nftables. An internal-network lookup did not leave the host. A failed check blocks the affected admission. It does not widen the policy.
+These also stay open: `DOCKER-USER` alone and Docker's native nftables backend, whether Docker's embedded resolver on `INTERNET_ENABLED` can be confined to the approved resolver, unplanned interface reuse on the pinned kernel, the cgroupv2 probe match on the pinned nftables, and boot ordering across a Docker socket activation. The recorded checks used iptables-nft plus platform nftables. An internal-network lookup did not leave the host. A failed check blocks the affected admission. It does not widen the policy.
 
 The clean run is the M7 record. Section 18.6 does not close the drift window. M8 is not started.
 
@@ -696,11 +696,38 @@ The two changes are separate experiments. A pass on one does not accept the othe
 - A platform firewall rule is deleted or replaced.
 - The bridge is replaced by a different Docker network.
 
-The lab reconcile period of 30 seconds does not meet the 10-second detection limit. An implementation that keeps that period cannot pass this measurement. The limits are not taken from a later observation.
+The lab reconcile period of 30 seconds does not meet the 10-second detection limit. An implementation that keeps that period cannot pass this measurement. Section 18.7 gives drift inspection its own period. The limits are not taken from a later observation.
 
 The exposure port pool and the planned-shutdown drain deadline are required daemon configuration. A missing value refuses that configuration. The lab fixture is ports 20000 through 29999 and a drain deadline of 10 seconds. Those values are not compiled in. Explicit approved ports remain allowed. ADR-0002 step 1 is the shutdown order that uses the drain deadline. VG-05 has not been run.
 
-The cgroupv2 probe experiment uses level 2 for `/aic.slice/aic-probe.service`. The compiler emits `socket cgroupv2 level 2` only when that level is supplied. The M7 runner does not supply it. The match is not accepted by this section.
+The compiler emits a `socket cgroupv2` match only when a level is supplied. The M7 runner does not supply it. Section 18.7 replaces the path and level this section first named. The match is not accepted by this section.
+
+### 18.7 Containment, repair, resolver, and probe identity (2026-12-24)
+
+This section records the M9b decisions. It does not record a passing measurement.
+
+**Containment scope.**
+
+| Finding | What is quarantined |
+| --- | --- |
+| A platform-owned table, chain, or rule differs from the last verified ruleset | Every managed network |
+| A managed network is missing, or its Docker identity differs | That network, by bridge name and by subnet |
+| The narrow quarantine cannot be confirmed in the kernel | Every managed network |
+| Docker or nftables gives no answer for the stale limit | Every managed network whose state is unknown |
+
+The ruleset comparison is exact. It covers hooks, priorities, chain policies, and every rule, and it ignores counters and handles. Coverage of the required rules is not enough, because an added accept would pass.
+
+**Drift inspection settings.** The interval, the timeout of one inspection, and the stale limit are required daemon configuration. They are not compiled defaults. The lab fixture is 3 seconds, 3 seconds, and 10 seconds. No answer is unknown, not drift. New connected starts stop at once. Traffic is quarantined when the stale limit has passed since the last good inspection. It is released when an inspection succeeds and the identity matches. A mismatch at that point is drift.
+
+**Repair.** Damaged platform rules are rebuilt from the database, read back, and compared. The quarantine is removed last, and only after an exact match. A replaced bridge stays quarantined and is reported. The platform does not change or remove the foreign bridge. `aic network recover <id>` is the explicit repair. It is refused while the foreign bridge exists, while an attached environment is not stopped, while the saved subnet overlaps a host route, or while a backup holds the barrier. It recreates the network on its saved subnet under a new generation, replaces the stopped containers that name the old network, verifies the policy, and then releases the quarantine. Project storage is not changed.
+
+While a backup holds the barrier, detection and quarantine continue. Repair waits.
+
+**Host boot.** Open quarantines are installed again and the operational policy is rebuilt and verified before the boot guard is removed. If either step fails, the boot guard stays and connected environments do not start.
+
+**Approved resolver.** Every workload container is created with the approved resolver as its only upstream and without the host's search domains. Both are read back before the container starts. A container created with another resolver is not started and needs a recreate. A loopback, unspecified, or multicast resolver is refused. The firewall rule for the resolver stays as the second layer. DNS over permitted HTTPS is still not prevented.
+
+**Probe identity.** `aicd` sends the probes. The lab path is `/platform.slice/platform-control.slice/aicd.service` at level 3. This replaces `/aic.slice/aic-probe.service` at level 2, which named a process that does not exist. An accept is emitted for each verified endpoint address and port that has a probe. A separate probe process was rejected, because `aicd` already holds Docker and firewall authority.
 
 ## 19. M8 exposure gateway choices (2026-12-20)
 

@@ -114,7 +114,7 @@ The full list is "Open, and not part of a closed decision" in `ARCHITECTURE.MD` 
 | Item | Blocks |
 | --- | --- |
 | Certificate issuance and rotation, and sidecar responsibilities relative to the launcher | M4 |
-| Host reboot ordering, unplanned interface reuse, and the measured cgroupv2 level 2 match | A claim that those passed. Level 2 is the lab fixture, not a compiled default. |
+| Host reboot ordering, unplanned interface reuse, and the measured cgroupv2 probe match | A claim that those passed. Level 3 is the lab fixture, not a compiled default. |
 | Compiling a subnet prefix, a port pool, or a drain deadline | The lab fixture may supply them. The binary may not. M8 has not been started. |
 | Compiling an M6 pool size, `memory.low`, `cpu.weight`, or PSI threshold | Any M6 change that needs a number the operator did not set |
 | Heartbeat timing and reconnect backoff | Launcher channel work beyond the M3 log read |

@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"os"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -96,7 +95,6 @@ func withBackup(socketPath string, fn func(context.Context, apiv1.BackupServiceC
 	}
 	defer conn.Close()
 	if err := fn(context.Background(), apiv1.NewBackupServiceClient(conn)); err != nil {
-		fmt.Fprintf(os.Stderr, "aic: %v\n", err)
 		return err
 	}
 	return nil

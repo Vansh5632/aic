@@ -5,6 +5,8 @@ set -u
 
 dir="$(cd "$(dirname "$0")" && pwd)"
 cd "$dir"
+# shellcheck disable=SC1091
+source "$dir/lib.sh"
 aicd="${M5_AICD:-$dir/aicd}"
 aic="${M5_AIC:-$dir/aic}"
 launcher="${M5_LAUNCHER:-$dir/aic-launcher}"
@@ -59,7 +61,7 @@ start_daemon() {
       --sidecar-cpu-millis 100 --sidecar-memory-bytes 67108864 --sidecar-pids 64 \
       --sidecar-redial 1s --sidecar-cert-lifetime 24h --control-port "$port" --ca-dir "$ca" \
       --storage-root "$storage" --import-root "$import" --git-clone-timeout 60s \
-      --remap-user none --project-uid-base 1 --project-gid-base 1 --project-id-count 65534 \
+      "${LAB_ARGS[@]}" \
       >/tmp/aic-m5-runtime.log 2>&1 &
   else
     "$aicd" \
@@ -71,7 +73,7 @@ start_daemon() {
       --sidecar-cpu-millis 100 --sidecar-memory-bytes 67108864 --sidecar-pids 64 \
       --sidecar-redial 1s --sidecar-cert-lifetime 24h --control-port "$port" --ca-dir "$ca" \
       --storage-root "$storage" --import-root "$import" --git-clone-timeout 60s \
-      --remap-user none --project-uid-base 1 --project-gid-base 1 --project-id-count 65534 \
+      "${LAB_ARGS[@]}" \
       >/tmp/aic-m5-runtime.log 2>&1 &
   fi
   pid="$!"
@@ -87,10 +89,15 @@ start_daemon() {
   return 1
 }
 
-wait_dead() {
+# crash_at_failpoint waits until the convergence loop stops at the failpoint,
+# then kills aicd with SIGKILL, so no later step or shutdown code runs.
+crash_at_failpoint() {
   for _ in $(seq 1 80); do
-    if ! kill -0 "$pid" 2>/dev/null; then
+    if grep -q 'converge: .*failpoint' /tmp/aic-m5-runtime.log; then
+      kill -9 "$pid" 2>/dev/null
+      wait "$pid" 2>/dev/null
       pid=""
+      rm -f "$socket"
       return 0
     fi
     sleep 0.25
@@ -101,7 +108,13 @@ wait_dead() {
 cli() { "$aic" --socket "$socket" "$@"; }
 
 observed() {
-  cli env status "$1" --project "$proj" 2>/dev/null | awk 'NR==1 {print $4}'
+  # env status hides a deleted environment, so the row is the evidence for ABSENT.
+  python3 - "$db" "$proj" "$1" <<'PY'
+import sqlite3, sys
+row = sqlite3.connect(sys.argv[1]).execute(
+    "select observed_state from environments where project_id=? and name=? order by rowid desc limit 1", sys.argv[2:4]).fetchone()
+print(row[0] if row else "")
+PY
 }
 
 wait_observed() {
@@ -129,6 +142,9 @@ wait_job() {
   echo "job $id stayed ${status:-unknown}" >&2
   return 1
 }
+
+# The payload belongs to the project uid, so git needs the exception to run as root.
+host_git() { git -c safe.directory='*' -C "$payload" "$@"; }
 
 resource_count() {
   python3 - "$db" <<'PY'
@@ -178,7 +194,7 @@ ws="$(cli workspace create lab --idempotency-key m5r-ws | awk '{print $1}')"
 proj="$(cli project create demo --workspace "$ws" --idempotency-key m5r-proj | awk '{print $1}')"
 env_a="$(cli env create a --project "$proj" --idempotency-key m5r-env-a | awk '{print $1}')"
 env_b="$(cli env create b --project "$proj" --idempotency-key m5r-env-b | awk '{print $1}')"
-data="$(cli storage create --project "$proj" --kind DATA --idempotency-key m5r-matrix)"
+data="$(cli storage create --project "$proj" --kind DATA --bytes 67108864 --inodes 10000 --idempotency-key m5r-matrix)"
 data_id="$(echo "$data" | awk '{print $1}')"
 data_gen="$(echo "$data" | awk '{print $4}')"
 if ! cli env bind "$env_a" --project "$proj" --resource "$data_id" --target /data --mode EXCLUSIVE_RW --generation "$data_gen" --idempotency-key m5r-matrix-a >/dev/null; then
@@ -205,10 +221,10 @@ git -C "$repo" config user.name aic
 echo base > "$repo/base.txt"
 git -C "$repo" add base.txt
 git -C "$repo" commit -q -m base
-git daemon --reuseaddr --export-all --base-path="$import" --port=19419 --listen=127.0.0.1 "$import" >/tmp/aic-m5-runtime-git.log 2>&1 &
+git daemon --reuseaddr --export-all --base-path="$import" --port=19419 --listen="$lab_git_host" "$import" >/tmp/aic-m5-runtime-git.log 2>&1 &
 git_pid="$!"
 sleep 0.3
-cloned="$(cli storage create --project "$proj" --kind SOURCE_TREE --git git://127.0.0.1:19419/origin --idempotency-key m5r-clone 2>/tmp/aic-m5-runtime-clone.err || true)"
+cloned="$(cli storage create --project "$proj" --kind SOURCE_TREE --git "git://$lab_git_host:19419/origin" --bytes 67108864 --inodes 10000 --idempotency-key m5r-clone 2>/tmp/aic-m5-runtime-clone.err || true)"
 kill "$git_pid" 2>/dev/null || true
 wait "$git_pid" 2>/dev/null || true
 clone_id="$(echo "$cloned" | awk '{print $1}')"
@@ -242,7 +258,7 @@ if docker run --rm --network none "$image" git --version >/dev/null 2>&1; then
   if [[ -n "$commit_job" ]] && wait_job "$commit_job" SUCCEEDED; then
     committed=1
   fi
-elif git -C "$payload" add local.txt && git -C "$payload" -c user.email=aic@example.com -c user.name=aic commit -q -m local; then
+elif host_git add local.txt && host_git -c user.email=aic@example.com -c user.name=aic commit -q -m local; then
   committed=1
 fi
 if [[ "$committed" == 1 ]]; then
@@ -266,8 +282,8 @@ if cli env recreate web --project "$proj" --image "$image" --cpu-millis 200 --me
 else
   fail "recreate did not reach RUNNING"
 fi
-if [[ -f "$payload/dirty.txt" && -f "$payload/local.txt" ]] && git -C "$payload" log --oneline | grep -q local \
-  && git -C "$payload" status --porcelain | grep -q dirty.txt; then
+if [[ -f "$payload/dirty.txt" && -f "$payload/local.txt" ]] && host_git log --oneline | grep -q local \
+  && host_git status --porcelain | grep -q dirty.txt; then
   pass "uncommitted file and local commit survived recreate"
 else
   fail "clone contents did not survive recreate"
@@ -286,7 +302,7 @@ fi
 
 held="$(cli env create held --project "$proj" --idempotency-key m5r-held | awk '{print $1}')"
 other="$(cli env create other --project "$proj" --idempotency-key m5r-other | awk '{print $1}')"
-held_res="$(cli storage create --project "$proj" --kind DATA --idempotency-key m5r-held-res)"
+held_res="$(cli storage create --project "$proj" --kind DATA --bytes 67108864 --inodes 10000 --idempotency-key m5r-held-res)"
 held_id="$(echo "$held_res" | awk '{print $1}')"
 held_gen="$(echo "$held_res" | awk '{print $4}')"
 if cli env bind "$held" --project "$proj" --resource "$held_id" --target /data --mode EXCLUSIVE_RW --generation "$held_gen" --idempotency-key m5r-held-bind >/dev/null \
@@ -329,14 +345,14 @@ else
 fi
 
 gap="$(cli env create gap --project "$proj" --idempotency-key m5r-gap | awk '{print $1}')"
-gap_res="$(cli storage create --project "$proj" --kind DATA --idempotency-key m5r-gap-res)"
+gap_res="$(cli storage create --project "$proj" --kind DATA --bytes 67108864 --inodes 10000 --idempotency-key m5r-gap-res)"
 gap_id="$(echo "$gap_res" | awk '{print $1}')"
 gap_gen="$(echo "$gap_res" | awk '{print $4}')"
 rows_before="$(resource_count)"
 if cli env bind "$gap" --project "$proj" --resource "$gap_id" --target /data --mode READ_ONLY --generation "$gap_gen" --idempotency-key m5r-gap-bind >/dev/null \
   && configure gap m5r-gap-config; then
   failpoint="after_storage_intent_commit"
-  if start_daemon && cli env start gap --project "$proj" --idempotency-key m5r-gap-start >/dev/null && wait_dead; then
+  if start_daemon && cli env start gap --project "$proj" --idempotency-key m5r-gap-start >/dev/null && crash_at_failpoint; then
     rm -rf "$storage/resources/$gap_id/payload"
     failpoint=""
     if start_daemon; then
@@ -368,7 +384,7 @@ mount_fail() {
   local point="$1" name="$2"
   local env_id res id gen rows
   env_id="$(cli env create "$name" --project "$proj" --idempotency-key "m5r-$name" | awk '{print $1}')"
-  res="$(cli storage create --project "$proj" --kind DATA --idempotency-key "m5r-$name-res")"
+  res="$(cli storage create --project "$proj" --kind DATA --bytes 67108864 --inodes 10000 --idempotency-key "m5r-$name-res")"
   id="$(echo "$res" | awk '{print $1}')"
   gen="$(echo "$res" | awk '{print $4}')"
   rows="$(resource_count)"
@@ -378,7 +394,7 @@ mount_fail() {
     return
   fi
   failpoint="$point"
-  if ! start_daemon || ! cli env start "$name" --project "$proj" --idempotency-key "m5r-$name-start" >/dev/null || ! wait_dead; then
+  if ! start_daemon || ! cli env start "$name" --project "$proj" --idempotency-key "m5r-$name-start" >/dev/null || ! crash_at_failpoint; then
     fail "$point did not stop the daemon"
     failpoint=""
     start_daemon || true
@@ -402,7 +418,7 @@ mount_fail after_mount_create_before_inspect mount-create
 mount_fail after_mount_inspect_before_commit mount-inspect
 
 detach_env="$(cli env create detach --project "$proj" --idempotency-key m5r-detach | awk '{print $1}')"
-detach_res="$(cli storage create --project "$proj" --kind DATA --idempotency-key m5r-detach-res)"
+detach_res="$(cli storage create --project "$proj" --kind DATA --bytes 67108864 --inodes 10000 --idempotency-key m5r-detach-res)"
 detach_id="$(echo "$detach_res" | awk '{print $1}')"
 detach_gen="$(echo "$detach_res" | awk '{print $4}')"
 rows_before="$(resource_count)"
@@ -410,7 +426,7 @@ if cli env bind "$detach_env" --project "$proj" --resource "$detach_id" --target
   && configure detach m5r-detach-config && cli env start detach --project "$proj" --idempotency-key m5r-detach-start >/dev/null \
   && wait_observed detach RUNNING; then
   failpoint="after_detach_before_release"
-  if start_daemon && cli env delete detach --project "$proj" --idempotency-key m5r-detach-delete >/dev/null && wait_dead; then
+  if start_daemon && cli env delete detach --project "$proj" --idempotency-key m5r-detach-delete >/dev/null && crash_at_failpoint; then
     failpoint=""
     if start_daemon && wait_observed detach ABSENT; then
       state="$(cli storage get "$detach_id" | awk '{print $3}')"

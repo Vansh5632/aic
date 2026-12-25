@@ -331,6 +331,7 @@ type fakeRuntime struct {
 	stops      int
 	stopErr    error
 	stopHalts  bool
+	removeErr  error
 	stoppedID  string
 	last       RuntimeSpec
 }
@@ -367,7 +368,7 @@ func (f *fakeRuntime) FindByLabels(context.Context, map[string]string) ([]Contai
 	}
 	return f.found, nil
 }
-func (f *fakeRuntime) Remove(context.Context, string) error { return nil }
+func (f *fakeRuntime) Remove(context.Context, string) error { return f.removeErr }
 func (f *fakeRuntime) Inspect(context.Context, string) (Container, error) {
 	if f.inspectErr != nil {
 		return Container{}, f.inspectErr
@@ -912,12 +913,14 @@ type fakeSidecar struct {
 	starts int
 	stops  int
 	seen   Container
+
+	removeErr error
 }
 
 func (f *fakeSidecar) Create(context.Context, SidecarSpec) (string, error) { return "side", nil }
 func (f *fakeSidecar) Start(context.Context, string) error                 { f.starts++; return nil }
 func (f *fakeSidecar) Stop(context.Context, string, int) error             { f.stops++; return nil }
-func (f *fakeSidecar) Remove(context.Context, string) error                { return nil }
+func (f *fakeSidecar) Remove(context.Context, string) error                { return f.removeErr }
 func (f *fakeSidecar) Inspect(context.Context, string) (Container, error)  { return f.seen, nil }
 
 func TestSidecarRoleIsNotStoredAsWorkload(t *testing.T) {
@@ -1181,6 +1184,71 @@ func TestFR46MountMismatchFailsTheRuntime(t *testing.T) {
 	}
 	if env.ObservedState != string(lifecycle.EnvError) || !mounts.unknown || !mounts.detached {
 		t.Fatalf("state %s unknown %v detached %v", env.ObservedState, mounts.unknown, mounts.detached)
+	}
+}
+
+// A crash after Docker removed the containers and before ABSENT was recorded
+// leaves nothing to remove. The delete must still finish, and only then.
+func TestADR0011DeleteFinishesWhenContainersAreAlreadyGone(t *testing.T) {
+	broken := errors.New("docker unavailable")
+	for _, tc := range []struct {
+		name      string
+		removeErr error
+		found     []Container
+		want      string
+		ok        bool
+	}{
+		{"already removed", ErrNotFound, nil, "ABSENT", true},
+		{"remove failed", broken, nil, "STOPPED", false},
+		{"labeled container remains", ErrNotFound, []Container{{ID: "other", Role: "workload"}}, "STOPPED", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := openDB(t)
+			ctx := context.Background()
+			seedRunningEnv(t, ctx, db)
+			q := db.Queries()
+			if err := q.InsertRuntimeInstance(ctx, sqlcgen.InsertRuntimeInstanceParams{
+				ID: "rt", EnvironmentID: "e", ProjectID: "p", Generation: 1, CreatedAt: "t",
+			}); err != nil {
+				t.Fatal(err)
+			}
+			container, side := "c1", "side"
+			if err := q.SetRuntimeObservation(ctx, sqlcgen.SetRuntimeObservationParams{ContainerID: &container, ID: "rt"}); err != nil {
+				t.Fatal(err)
+			}
+			if err := q.SetSidecarContainer(ctx, sqlcgen.SetSidecarContainerParams{SidecarContainerID: &side, ID: "rt"}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := q.UpdateEnvironmentObserved(ctx, sqlcgen.UpdateEnvironmentObservedParams{
+				ObservedState: "STOPPED", ID: "e",
+			}); err != nil {
+				t.Fatal(err)
+			}
+			loop := &Loop{
+				DB: db, Runtime: &fakeRuntime{found: tc.found, inspectErr: ErrNotFound, removeErr: tc.removeErr},
+				Sidecars: &fakeSidecar{removeErr: tc.removeErr}, Mounts: &fakeMounts{},
+				Now: time.Now, NewID: func() string { return "n" },
+			}
+			env, err := q.GetEnvironment(ctx, "e")
+			if err != nil {
+				t.Fatal(err)
+			}
+			env.DesiredState = lifecycle.DesiredDeleted
+			runtime, err := q.GetRuntimeInstance(ctx, "rt")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := loop.remove(ctx, env, runtime); (err == nil) != tc.ok {
+				t.Fatalf("remove: %v", err)
+			}
+			env, err = q.GetEnvironment(ctx, "e")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if env.ObservedState != tc.want {
+				t.Fatalf("observed %s, want %s", env.ObservedState, tc.want)
+			}
+		})
 	}
 }
 

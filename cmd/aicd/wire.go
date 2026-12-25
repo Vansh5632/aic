@@ -136,7 +136,15 @@ func (d dockerRuntime) FindByLabels(ctx context.Context, labels map[string]strin
 }
 
 func (d dockerRuntime) Remove(ctx context.Context, id string) error {
-	return d.client.Remove(ctx, id)
+	return removeContainer(ctx, d.client, id)
+}
+
+func removeContainer(ctx context.Context, docker *broker.Client, id string) error {
+	err := docker.Remove(ctx, id)
+	if errors.Is(err, broker.ErrNotFound) {
+		return journal.ErrNotFound
+	}
+	return err
 }
 
 func (d dockerRuntime) Inspect(ctx context.Context, id string) (journal.Container, error) {
@@ -309,7 +317,9 @@ func (d dockerSidecar) Start(ctx context.Context, id string) error { return d.cl
 func (d dockerSidecar) Stop(ctx context.Context, id string, timeoutSeconds int) error {
 	return d.client.Stop(ctx, id, timeoutSeconds)
 }
-func (d dockerSidecar) Remove(ctx context.Context, id string) error { return d.client.Remove(ctx, id) }
+func (d dockerSidecar) Remove(ctx context.Context, id string) error {
+	return removeContainer(ctx, d.client, id)
+}
 func (d dockerSidecar) Inspect(ctx context.Context, id string) (journal.Container, error) {
 	state, err := d.client.Inspect(ctx, id)
 	if err != nil {

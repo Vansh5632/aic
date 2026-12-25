@@ -690,7 +690,7 @@ func (l *Loop) failMount(ctx context.Context, env sqlcgen.Environment, runtime s
 		return err
 	}
 	if runtime.ContainerID != nil && *runtime.ContainerID != "" {
-		if err := l.Runtime.Remove(ctx, *runtime.ContainerID); err != nil {
+		if err := l.Runtime.Remove(ctx, *runtime.ContainerID); err != nil && !errors.Is(err, ErrNotFound) {
 			return err
 		}
 	}
@@ -1061,6 +1061,8 @@ func (l *Loop) stop(ctx context.Context, env sqlcgen.Environment, runtime sqlcge
 	return l.applyEnv(ctx, env.ID, lifecycle.EnvRuntimeStopped)
 }
 
+// remove deletes the runtime's containers. An earlier pass may have removed them
+// before a crash, so ErrNotFound is not a failure here. absent verifies it.
 func (l *Loop) remove(ctx context.Context, env sqlcgen.Environment, runtime sqlcgen.RuntimeInstance) error {
 	if err := l.requireOpen(ctx); err != nil {
 		return err
@@ -1077,7 +1079,7 @@ func (l *Loop) remove(ctx context.Context, env sqlcgen.Environment, runtime sqlc
 		}
 	}
 	if runtime.SidecarContainerID != nil && *runtime.SidecarContainerID != "" && l.Sidecars != nil {
-		if err := l.Sidecars.Remove(ctx, *runtime.SidecarContainerID); err != nil {
+		if err := l.Sidecars.Remove(ctx, *runtime.SidecarContainerID); err != nil && !errors.Is(err, ErrNotFound) {
 			return err
 		}
 	}
@@ -1087,7 +1089,7 @@ func (l *Loop) remove(ctx context.Context, env sqlcgen.Environment, runtime sqlc
 		}
 	}
 	if runtime.ContainerID != nil && *runtime.ContainerID != "" {
-		if err := l.Runtime.Remove(ctx, *runtime.ContainerID); err != nil {
+		if err := l.Runtime.Remove(ctx, *runtime.ContainerID); err != nil && !errors.Is(err, ErrNotFound) {
 			return err
 		}
 	}

@@ -4,6 +4,8 @@ set -u
 
 dir="$(cd "$(dirname "$0")" && pwd)"
 cd "$dir"
+# shellcheck disable=SC1091
+source "$dir/lib.sh"
 aicd="${M5_AICD:-$dir/aicd}"
 aic="${M5_AIC:-$dir/aic}"
 migrations="${M5_MIGRATIONS:-$dir/migrations}"
@@ -32,12 +34,12 @@ socket="$tmp/aic.sock"
   --socket "$socket" --db "$tmp/aic.db" --migrations "$migrations" \
   --launcher "$tmp/aic-launcher" \
   --job-cancel-grace 10s --runtime-stop-grace 15s --termination-verify 5s \
-  --job-uid "$(id -u)" --job-gid "$(id -g)" \
+  --job-uid 65534 --job-gid 65534 \
   --sidecar "$tmp/aic-sidecar" --sidecar-image debian:bookworm-slim \
   --sidecar-cpu-millis 100 --sidecar-memory-bytes 67108864 --sidecar-pids 64 \
   --sidecar-redial 1s --sidecar-cert-lifetime 24h --control-port 7443 --ca-dir "$tmp/ca" \
   --storage-root "$tmp/storage" --import-root "$tmp/import" --git-clone-timeout 60s \
-  --remap-user none --project-uid-base 1 --project-gid-base 1 --project-id-count 65534 &
+  "${LAB_ARGS[@]}" &
 pid="$!"
 ready=0
 for _ in $(seq 1 50); do
@@ -62,7 +64,7 @@ ws="$(cli workspace create lab --idempotency-key m5-ws | awk '{print $1}')"
 proj="$(cli project create demo --workspace "$ws" --idempotency-key m5-proj | awk '{print $1}')"
 env_id="$(cli env create web --project "$proj" --idempotency-key m5-env | awk '{print $1}')"
 
-data="$(cli storage create --project "$proj" --kind DATA --idempotency-key m5-data)"
+data="$(cli storage create --project "$proj" --kind DATA --bytes 67108864 --inodes 10000 --idempotency-key m5-data)"
 data_id="$(echo "$data" | awk '{print $1}')"
 data_gen="$(echo "$data" | awk '{print $4}')"
 if [[ "$(echo "$data" | awk '{print $3}')" == "READY" ]]; then
@@ -72,7 +74,7 @@ else
 fi
 
 cp -a "$tmp/src/." "$tmp/import/tree"
-imported="$(cli storage create --project "$proj" --kind SOURCE_TREE --import "$tmp/import/tree" --idempotency-key m5-import)"
+imported="$(cli storage create --project "$proj" --kind SOURCE_TREE --import "$tmp/import/tree" --bytes 67108864 --inodes 10000 --idempotency-key m5-import)"
 import_id="$(echo "$imported" | awk '{print $1}')"
 import_gen="$(echo "$imported" | awk '{print $4}')"
 if [[ -f "$tmp/storage/resources/$import_id/payload/hello.txt" && -f "$tmp/storage/resources/$import_id/identity.marker" ]]; then
@@ -118,10 +120,10 @@ git -C "$repo" config user.name aic
 echo a > "$repo/a.txt"
 git -C "$repo" add a.txt
 git -C "$repo" commit -q -m a
-git daemon --reuseaddr --export-all --base-path="$tmp/import" --port=19418 --listen=127.0.0.1 "$tmp/import" >/tmp/aic-m5-git.log 2>&1 &
+git daemon --reuseaddr --export-all --base-path="$tmp/import" --port=19418 --listen="$lab_git_host" "$tmp/import" >/tmp/aic-m5-git.log 2>&1 &
 git_pid="$!"
 sleep 0.3
-cloned="$(cli storage create --project "$proj" --kind SOURCE_TREE --git git://127.0.0.1:19418/origin --idempotency-key m5-clone 2>/tmp/aic-m5-clone.err || true)"
+cloned="$(cli storage create --project "$proj" --kind SOURCE_TREE --git "git://$lab_git_host:19418/origin" --bytes 67108864 --inodes 10000 --idempotency-key m5-clone 2>/tmp/aic-m5-clone.err || true)"
 kill "$git_pid" 2>/dev/null || true
 wait "$git_pid" 2>/dev/null || true
 if [[ "$(echo "$cloned" | awk '{print $3}')" == "READY" && -f "$tmp/storage/resources/$(echo "$cloned" | awk '{print $1}')/payload/a.txt" ]]; then
@@ -139,20 +141,20 @@ if [[ -d /var/lib/aic && "$(findmnt -no FSTYPE /var/lib/aic 2>/dev/null || true)
   projname="aicm5$$"
   printf '%s:%s\n' "78" "$qroot/storage" | sudo tee -a /etc/projects >/dev/null
   printf '%s:78\n' "$projname" | sudo tee -a /etc/projid >/dev/null
-  if sudo xfs_quota -x -c "project -s $projname" /var/lib/aic && sudo xfs_quota -x -c "limit -p bhard=128k $projname" /var/lib/aic; then
-    dd if=/dev/zero of="$qroot/import/big" bs=1024 count=512 status=none
+  if sudo xfs_quota -x -c "project -s $projname" /var/lib/aic && sudo xfs_quota -x -c "limit -p bhard=4m $projname" /var/lib/aic; then
+    dd if=/dev/zero of="$qroot/import/big" bs=1M count=8 status=none
     stop_daemon
     socket="$tmp/quota.sock"
     "$aicd" \
       --socket "$socket" --db "$tmp/quota.db" --migrations "$migrations" \
       --launcher "$tmp/aic-launcher" \
       --job-cancel-grace 10s --runtime-stop-grace 15s --termination-verify 5s \
-      --job-uid "$(id -u)" --job-gid "$(id -g)" \
+      --job-uid 65534 --job-gid 65534 \
       --sidecar "$tmp/aic-sidecar" --sidecar-image debian:bookworm-slim \
       --sidecar-cpu-millis 100 --sidecar-memory-bytes 67108864 --sidecar-pids 64 \
       --sidecar-redial 1s --sidecar-cert-lifetime 24h --control-port 7444 --ca-dir "$tmp/ca2" \
       --storage-root "$qroot/storage" --import-root "$qroot/import" --git-clone-timeout 60s \
-      --remap-user none --project-uid-base 1 --project-gid-base 1 --project-id-count 65534 >/tmp/aic-m5-quota-daemon.log 2>&1 &
+      "${LAB_ARGS[@]}" >/tmp/aic-m5-quota-daemon.log 2>&1 &
     pid="$!"
     for _ in $(seq 1 50); do
       [[ -S "$socket" ]] && break
@@ -160,10 +162,13 @@ if [[ -d /var/lib/aic && "$(findmnt -no FSTYPE /var/lib/aic 2>/dev/null || true)
     done
     qws="$(cli workspace create lab --idempotency-key m5q-ws | awk '{print $1}')"
     qproj="$(cli project create demo --workspace "$qws" --idempotency-key m5q-proj | awk '{print $1}')"
-    if cli storage create --project "$qproj" --kind SOURCE_TREE --import "$qroot/import" --idempotency-key m5q-import >/tmp/aic-m5-quota.out 2>&1; then
+    if cli storage create --project "$qproj" --kind SOURCE_TREE --import "$qroot/import" --bytes 67108864 --inodes 10000 --idempotency-key m5q-import >/tmp/aic-m5-quota.out 2>&1; then
       fail "import succeeded after the project quota was exhausted"
-    else
+    elif grep -qiE 'no space left|quota exceeded' /tmp/aic-m5-quota.out \
+      && [[ "$(cli storage list --project "$qproj" | awk '{print $3}')" == "PROVISION_FAILED" ]]; then
       pass "import failed when the XFS project quota was exhausted"
+    else
+      fail "import failed for another reason: $(tr '\n' ' ' < /tmp/aic-m5-quota.out)"
     fi
     stop_daemon
     sudo rm -rf "$qroot"
@@ -181,12 +186,12 @@ AIC_FAILPOINT=after_storage_intent_commit "$aicd" \
   --socket "$socket" --db "$db" --migrations "$migrations" \
   --launcher "$tmp/aic-launcher" \
   --job-cancel-grace 10s --runtime-stop-grace 15s --termination-verify 5s \
-  --job-uid "$(id -u)" --job-gid "$(id -g)" \
+  --job-uid 65534 --job-gid 65534 \
   --sidecar "$tmp/aic-sidecar" --sidecar-image debian:bookworm-slim \
   --sidecar-cpu-millis 100 --sidecar-memory-bytes 67108864 --sidecar-pids 64 \
   --sidecar-redial 1s --sidecar-cert-lifetime 24h --control-port 7445 --ca-dir "$tmp/ca3" \
   --storage-root "$tmp/storage" --import-root "$tmp/import" --git-clone-timeout 60s \
-  --remap-user none --project-uid-base 1 --project-gid-base 1 --project-id-count 65534 >/tmp/aic-m5-crash.log 2>&1 &
+  "${LAB_ARGS[@]}" >/tmp/aic-m5-crash.log 2>&1 &
 pid="$!"
 for _ in $(seq 1 50); do
   [[ -S "$socket" ]] && break
@@ -194,22 +199,24 @@ for _ in $(seq 1 50); do
 done
 cws="$(cli workspace create lab --idempotency-key m5c-ws | awk '{print $1}')"
 cproj="$(cli project create demo --workspace "$cws" --idempotency-key m5c-proj | awk '{print $1}')"
-if cli storage create --project "$cproj" --kind DATA --idempotency-key m5c-data >/tmp/aic-m5-crash-create.out 2>&1; then
+if cli storage create --project "$cproj" --kind DATA --bytes 67108864 --inodes 10000 --idempotency-key m5c-data >/tmp/aic-m5-crash-create.out 2>&1; then
   fail "create succeeded while the intent failpoint was set"
-else
+elif [[ "$(cli storage list --project "$cproj" | awk '{print $3}')" == "PROVISIONING" ]]; then
   pass "create stopped after the storage intent was committed"
+else
+  fail "create left no storage intent: $(tr '\n' ' ' < /tmp/aic-m5-crash-create.out)"
 fi
 stop_daemon
 "$aicd" \
   --socket "$socket" --db "$db" --migrations "$migrations" \
   --launcher "$tmp/aic-launcher" \
   --job-cancel-grace 10s --runtime-stop-grace 15s --termination-verify 5s \
-  --job-uid "$(id -u)" --job-gid "$(id -g)" \
+  --job-uid 65534 --job-gid 65534 \
   --sidecar "$tmp/aic-sidecar" --sidecar-image debian:bookworm-slim \
   --sidecar-cpu-millis 100 --sidecar-memory-bytes 67108864 --sidecar-pids 64 \
   --sidecar-redial 1s --sidecar-cert-lifetime 24h --control-port 7445 --ca-dir "$tmp/ca3" \
   --storage-root "$tmp/storage" --import-root "$tmp/import" --git-clone-timeout 60s \
-  --remap-user none --project-uid-base 1 --project-gid-base 1 --project-id-count 65534 >/tmp/aic-m5-crash2.log 2>&1 &
+  "${LAB_ARGS[@]}" >/tmp/aic-m5-crash2.log 2>&1 &
 pid="$!"
 for _ in $(seq 1 50); do
   [[ -S "$socket" ]] && break
@@ -232,12 +239,12 @@ AIC_FAILPOINT=fsync_error "$aicd" \
   --socket "$socket" --db "$tmp/sync.db" --migrations "$migrations" \
   --launcher "$tmp/aic-launcher" \
   --job-cancel-grace 10s --runtime-stop-grace 15s --termination-verify 5s \
-  --job-uid "$(id -u)" --job-gid "$(id -g)" \
+  --job-uid 65534 --job-gid 65534 \
   --sidecar "$tmp/aic-sidecar" --sidecar-image debian:bookworm-slim \
   --sidecar-cpu-millis 100 --sidecar-memory-bytes 67108864 --sidecar-pids 64 \
   --sidecar-redial 1s --sidecar-cert-lifetime 24h --control-port 7446 --ca-dir "$tmp/ca4" \
   --storage-root "$tmp/storage" --import-root "$tmp/import" --git-clone-timeout 60s \
-  --remap-user none --project-uid-base 1 --project-gid-base 1 --project-id-count 65534 >/tmp/aic-m5-sync.log 2>&1 &
+  "${LAB_ARGS[@]}" >/tmp/aic-m5-sync.log 2>&1 &
 pid="$!"
 for _ in $(seq 1 50); do
   [[ -S "$socket" ]] && break
@@ -245,12 +252,12 @@ for _ in $(seq 1 50); do
 done
 sws="$(cli workspace create lab --idempotency-key m5s-ws | awk '{print $1}')"
 sproj="$(cli project create demo --workspace "$sws" --idempotency-key m5s-proj | awk '{print $1}')"
-if cli storage create --project "$sproj" --kind DATA --idempotency-key m5s-data >/tmp/aic-m5-sync-create.out 2>&1; then
+if cli storage create --project "$sproj" --kind DATA --bytes 67108864 --inodes 10000 --idempotency-key m5s-data >/tmp/aic-m5-sync-create.out 2>&1; then
   fail "create succeeded while fsync_error was set"
 else
   listed="$(cli storage list --project "$sproj" | awk '{print $3}')"
-  if [[ "$listed" == "READY" ]]; then
-    fail "fsync_error left the resource READY"
+  if [[ -z "$listed" || "$listed" == "READY" ]]; then
+    fail "fsync_error resource state '${listed:-absent}': $(tr '\n' ' ' < /tmp/aic-m5-sync-create.out)"
   else
     pass "fsync_error prevented a READY resource"
   fi

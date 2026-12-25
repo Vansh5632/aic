@@ -5,6 +5,8 @@ set -u
 
 dir="$(cd "$(dirname "$0")" && pwd)"
 cd "$dir"
+# shellcheck disable=SC1091
+source "$dir/lib.sh"
 aicd="${M5B_AICD:-$dir/aicd}"
 aic="${M5B_AIC:-$dir/aic}"
 launcher="${M5B_LAUNCHER:-$dir/aic-launcher}"
@@ -84,7 +86,7 @@ mkdir -m 0700 "$storage" "$import" "$ca"
   --sidecar-cpu-millis 100 --sidecar-memory-bytes 67108864 --sidecar-pids 64 \
   --sidecar-redial 1s --sidecar-cert-lifetime 24h --control-port 7462 --ca-dir "$ca" \
   --storage-root "$storage" --import-root "$import" --git-clone-timeout 60s \
-  --remap-user dockremap --project-uid-base 1 --project-gid-base 1 --project-id-count 65534 \
+  "${LAB_ARGS[@]}" \
   >/tmp/aic-m5b-identity.log 2>&1 &
 pid="$!"
 ready=0
@@ -121,7 +123,7 @@ else
 fi
 
 env_id="$(cli env create web --project "$proj" --idempotency-key m5b-env | awk '{print $1}')"
-res="$(cli storage create --project "$proj" --kind DATA --idempotency-key m5b-data)"
+res="$(cli storage create --project "$proj" --kind DATA --bytes 67108864 --inodes 10000 --idempotency-key m5b-data)"
 res_id="$(echo "$res" | awk '{print $1}')"
 res_gen="$(echo "$res" | awk '{print $4}')"
 if ! cli env bind "$env_id" --project "$proj" --resource "$res_id" --target /data --mode EXCLUSIVE_RW --generation "$res_gen" --idempotency-key m5b-bind >/dev/null \

@@ -329,7 +329,7 @@ M6 is in V1. The contract is ADR-0014. M7 is complete. The closing run is `docs/
 
 ### M7 — Networks, discovery, and firewall
 
-M7 is complete. The closing run is `docs/qualification/m7-2026-12-12.md`, on a clean tree at `90c6116`. The contract is ADR-0008 section 18. VG-05 is M8 and was not part of this close. The drift measurement, host reboot, unplanned interface reuse, and the level 2 probe match are later work. Earlier records `docs/qualification/m7-gate-a-2026-12-10.md`, `docs/qualification/m7-gate-a2-2026-12-11.md`, and `docs/qualification/m7-2026-12-11.md` do not accept the gates.
+M7 is complete. The closing run is `docs/qualification/m7-2026-12-12.md`, on a clean tree at `90c6116`. The contract is ADR-0008 section 18. VG-05 is M8 and was not part of this close. The drift measurement, host reboot, unplanned interface reuse, and the probe cgroup match are later work. Earlier records `docs/qualification/m7-gate-a-2026-12-10.md`, `docs/qualification/m7-gate-a2-2026-12-11.md`, and `docs/qualification/m7-2026-12-11.md` do not accept the gates.
 
 **Built:**
 - `NetworkResource`, `NetworkBinding`, `NetworkInstance`, and `NetworkAttachment` records. Subnet allocation from configured IPv4 pools with overlap checks. The prefix is operator configuration per pool. A `/26` is a lab illustration, not a compiled size.
@@ -394,7 +394,7 @@ The VG-06 drift run needs a decision first. Detection is required within 10 seco
 | --- | --- | --- |
 | Certificate renewal within a generation, and authority rotation | After the M4 issuance recorded in ADR-0012 | ADR-0004, ADR-0012 |
 | Terminal session model and reconnect | After M4 | `ARCHITECTURE.MD` |
-| Host reboot across Docker socket activation, unplanned interface reuse, and the measured cgroupv2 level 2 match | A claim that those passed | Level 2 is the lab fixture for `/aic.slice/aic-probe.service`. It is not compiled in. The M7 record did not reboot the guest. |
+| Host reboot across Docker socket activation, unplanned interface reuse, and the measured cgroupv2 probe match | A claim that those passed | Level 3 is the lab fixture for `/platform.slice/platform-control.slice/aicd.service`. It is not compiled in. The M7 record did not reboot the guest. |
 | The VG-06 drift measurement | A claim that the window passed | ADR-0008 section 18.6 records 10 seconds to detect, 15 seconds from the change to contain, and 60 seconds after containment to recover. The measurement has not been run. |
 | Live profile restriction, an ICMP type list, and probe timing | Still unqualified | The internal-network DNS check is in the M7 record. `INTERNET_ENABLED` resolver confinement, live restriction, and an ICMP allow-list were not accepted. |
 | Subnet prefix, port pool, and exposure drain deadline | Compiling any of them | The prefix stays per-pool operator configuration. The port pool and drain deadline are required daemon configuration. The lab fixture is 20000–29999 and 10 seconds. VG-05 is recorded in `docs/qualification/m8-2026-12-24.md`. |

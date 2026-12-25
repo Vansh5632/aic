@@ -219,11 +219,13 @@ M9 has two stages. M9 is complete when both have a passing record on a clean com
 | BR-09 — Waiting jobs | A restored `PENDING` job is `CANCELED`, its command did not run, and its environment did not start. |
 | BR-10 — Restore crash | Crash during a payload, before the database rename, and during the first start before the mark is cleared. No admission happens early. |
 
-**M9b — full rerun.** Every gate in ADR-0006, ADR-0007, and ADR-0008 on one pinned VM configuration and one clean commit. It adds the checks no record has accepted: the two ADR-0006 gate 5 journal windows, host reboot ordering, unplanned interface reuse, the VG-06 drift measurement, the cgroupv2 level 2 probe match, resolver confinement for `INTERNET_ENABLED`, and power loss during a copy.
+**M9b — full rerun.** Every gate in ADR-0006, ADR-0007, and ADR-0008 on one pinned VM configuration and one clean commit. It adds the checks no record has accepted: the two ADR-0006 gate 5 journal windows, host reboot ordering, unplanned interface reuse, the VG-06 drift measurement, the cgroupv2 probe match, resolver confinement for `INTERNET_ENABLED`, and power loss during a copy.
 
 A gate that fails is fixed, or the owner narrows the claim in the ADR that made it. The stronger FR-84 no-misdelivery claim stays unaccepted and is not an M9 gate.
 
-One conflict is known. ADR-0008 section 18.6 requires drift detection within 10 seconds, and the lab reconcile period is 30 seconds. It must be resolved before the M9b drift run. It does not block M9a.
+One conflict was known. ADR-0008 section 18.6 requires drift detection within 10 seconds, and the lab reconcile period is 30 seconds. ADR-0008 section 18.7 resolves it with a separate drift inspection period.
+
+The M9b runner lists every gate with the checks that prove it. A gate that did not run is reported as not run, and the run fails. All results come from one commit. A fix after a failure requires the full run again.
 
 ## Package ownership
 

@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"os"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -269,7 +268,6 @@ func withCatalog(socketPath string, fn func(context.Context, apiv1.CatalogServic
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := fn(ctx, apiv1.NewCatalogServiceClient(conn)); err != nil {
-		fmt.Fprintf(os.Stderr, "aic: %v\n", err)
 		return err
 	}
 	return nil

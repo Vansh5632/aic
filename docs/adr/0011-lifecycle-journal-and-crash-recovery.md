@@ -169,7 +169,7 @@ Desired state and observed state are reconciled as follows:
 | Desired | Observed | Action |
 | --- | --- | --- |
 | `RUNNING` | `ABSENT` | Create and start the runtime |
-| `RUNNING` | `STOPPED` | Start the existing runtime |
+| `RUNNING` | `STOPPED` | Start the existing runtime, once per host boot. See the next section. |
 | `RUNNING` | `RUNNING` | No runtime action |
 | `STOPPED` | `RUNNING` | Close admission, resolve the active job, stop the runtime |
 | `STOPPED` | `STOPPED` or `ABSENT` | No runtime action |
@@ -179,6 +179,20 @@ Desired state and observed state are reconciled as follows:
 | Any desired state | `UNKNOWN` or `ERROR` | Inspect and resolve before an unsafe effect |
 
 An unreachable runtime is not treated as stopped. The previous runtime is verified retired before a replacement is created. Every replacement runtime receives a new generation. Generations are not reused. Conflicting lifecycle operations for one environment are serialized. The latest committed desired state wins, except irreversible deletion. A superseded operation can still have performed an external effect. That effect is inspected and recorded, and the platform then reconciles to the latest desired state. Deletion keeps a tombstone and the operation history. Deletion does not delete project-owned storage. Execution history is not removed by cascading delete.
+
+### A runtime that ends without a stop request (2026-12-24)
+
+A runtime can end because the host rebooted or because its container exited. While an environment is observed `RUNNING`, the reconciler inspects its container. An inspection that fails is `UNKNOWN`. It is not evidence that the container ended.
+
+When inspection of the matching runtime shows that it is not running, the platform acts in this order:
+
+1. The active job is resolved. Trustworthy terminal evidence is committed. Otherwise the recovery sources are inspected, and `LOST` is committed only when its four conditions hold. An unavailable source keeps the job unresolved.
+2. The environment moves to `ERROR` as a definitive lifecycle failure, and then to `STOPPED` by authoritative inspection. No new state or transition is added.
+3. The start rule below decides whether the runtime starts again.
+
+The runtime does not start again while its job is unresolved. This keeps an attempt that may have run from being dispatched to a new launcher instance. A job whose launch was definitively never sent stays eligible. A `PENDING` job is unchanged.
+
+A start is allowed when the host boot identity, the desired revision, or the runtime generation differs from the last recorded start of that environment. An environment that should be running therefore starts once after a host boot. A runtime that ends again in the same boot stays `STOPPED` and is reported until the owner requests a start. There is no retry count and no delay setting. The start record is committed before the external effect.
 
 ### Concurrent requests
 

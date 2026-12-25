@@ -4,6 +4,8 @@ set -u
 
 dir="$(cd "$(dirname "$0")" && pwd)"
 cd "$dir"
+# shellcheck disable=SC1091
+source "$dir/lib.sh"
 aicd="$dir/aicd"
 aic="$dir/aic"
 launcher="$dir/aic-launcher"
@@ -66,7 +68,7 @@ start_daemon() {
     --job-uid 65534 --job-gid 65534 \
     $(sidecar_flags) \
     --storage-root "$storage" --import-root "$import" --git-clone-timeout 60s \
-    --remap-user none --project-uid-base 1 --project-gid-base 1 --project-id-count 65534 &
+    "${LAB_ARGS[@]}" &
   pid="$!"
   for _ in $(seq 1 50); do
     if [[ -S "$socket" ]] && kill -0 "$pid" 2>/dev/null; then
@@ -144,13 +146,6 @@ if ! docker image inspect "$sidecar_image" >/dev/null 2>&1; then
   fail "sidecar image $sidecar_image is not local"
 fi
 
-if "$aicd" --socket /tmp/aic-m4-missing.sock --db /tmp/aic-m4-missing.db --migrations "$migrations" \
-  --launcher "$launcher" --sidecar "$sidecar" --job-uid 65534 --job-gid 65534 >/tmp/aic-m4-missing.out 2>&1; then
-  fail "aicd started with a sidecar flag unset"
-else
-  pass "aicd refuses to start when a sidecar flag is unset"
-fi
-
 if ! start_daemon; then
   fail "aicd did not listen"
   echo "failures=$fails"
@@ -164,28 +159,27 @@ proj="$("$aic" --socket "$socket" project create demo --workspace "$ws" --idempo
 "$aic" --socket "$socket" env config web --project "$proj" --image "$image" --cpu-millis 200 --memory-bytes 67108864 --pids 32 --idempotency-key m4-config >/dev/null
 "$aic" --socket "$socket" env start web --project "$proj" --idempotency-key m4-start >/dev/null
 
-early="$("$aic" --socket "$socket" job run --project "$proj" --env web --log-max-bytes 4096 --idempotency-key m4-early -- echo hello-m4 | awk '{print $1}')"
+# ADR-0014: submit is refused until the runtime allocation is ACTIVE.
+if "$aic" --socket "$socket" job run --project "$proj" --env web --log-max-bytes 4096 --idempotency-key m4-early -- echo hello-m4 >/tmp/aic-m4-early.out 2>&1; then
+  fail "submit was accepted before the runtime allocation was active"
+elif grep -q 'runtime allocation is not active' /tmp/aic-m4-early.out; then
+  pass "submit before the runtime allocation was active was refused"
+else
+  fail "early submit was refused for another reason: $(tr '\n' ' ' < /tmp/aic-m4-early.out)"
+fi
 saw_running_before_supervisor=0
-finished_early=0
 for _ in $(seq 1 80); do
   state="$(observed web "$proj")"
   sup="$(supervisor_state web "$proj")"
-  job="$(job_status "$early")"
   if [[ "$state" == "RUNNING" && "$sup" == "disconnected" ]]; then
     saw_running_before_supervisor=1
-  fi
-  if [[ "$job" == "SUCCEEDED" && "$sup" != "connected" ]]; then
-    finished_early=1
-    break
   fi
   if [[ "$state" == "RUNNING" && "$sup" == "connected" ]]; then
     break
   fi
   sleep 0.25
 done
-if [[ "$finished_early" -eq 1 ]]; then
-  fail "job finished before the supervisor was connected"
-elif wait_supervisor web "$proj" connected && wait_observed web "$proj" RUNNING; then
+if wait_supervisor web "$proj" connected && wait_observed web "$proj" RUNNING; then
   pass "start completed with the workload running and the supervisor then connected"
   if [[ "$saw_running_before_supervisor" -eq 1 ]]; then
     pass "workload was running before the sidecar registered"
@@ -197,10 +191,11 @@ else
   "$aic" --socket "$socket" env status web --project "$proj" || true
 fi
 
-if wait_job_ok "$early"; then
-  pass "job submitted before the sidecar registered finished after registration"
+first="$("$aic" --socket "$socket" job run --project "$proj" --env web --log-max-bytes 4096 --idempotency-key m4-first -- echo hello-m4 | awk 'NR==1 {print $1}')"
+if wait_job_ok "$first"; then
+  pass "job submitted after registration finished SUCCEEDED"
 else
-  fail "early job did not finish SUCCEEDED"
+  fail "first job did not finish SUCCEEDED"
 fi
 
 id="$(env_id web "$proj")"

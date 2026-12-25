@@ -818,3 +818,85 @@ func (s *overlapStream) Send(*gatewayv1.BrokerMessage) error {
 	s.mu.Unlock()
 	return nil
 }
+
+// ADR-0008 keeps the listener bound while a route is retired. The LISTEN socket
+// is not a connection. Counting it fences the gateway on every retirement, and
+// that closes every other exposure.
+func TestFR83RetainedListenerIsNotAConnection(t *testing.T) {
+	const header = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n"
+	const listen = "   0: 0100007F:4E20 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1001        0 1\n"
+	const open = "   1: 0100007F:4E20 0100007F:D431 01 00000000:00000000 00:00000000 00000000  1001        0 2\n"
+	for _, tc := range []struct {
+		name string
+		rows string
+		want bool
+	}{
+		{"listener only", listen, false},
+		{"listener and a client", listen + open, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			if err := os.MkdirAll(filepath.Join(root, "net"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, "net/tcp"), []byte(header+tc.rows), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			got, err := KernelInspector{ProcRoot: root}.ConnectionsRemain(20000, 1001)
+			if err != nil || got != tc.want {
+				t.Fatalf("remain %v, want %v, err %v", got, tc.want, err)
+			}
+		})
+	}
+}
+
+// portInspect fails every listener inspection for one port.
+type portInspect struct {
+	*fakeInspect
+	bad int
+}
+
+func (p portInspect) ListenerBound(port int, uid uint32) (bool, error) {
+	if port == p.bad {
+		return false, errors.New("inspection failed")
+	}
+	return p.fakeInspect.ListenerBound(port, uid)
+}
+
+// One exposure that cannot be reconciled does not leave the others unrepaired.
+func TestFR81ReconcileContinuesPastOneFailedExposure(t *testing.T) {
+	ctx := context.Background()
+	svc, ids := newService(t)
+	seedSecond(t, svc, ids)
+	for _, req := range []*apiv1.ExposeRequest{
+		{IdempotencyKey: "a", ProjectId: ids.project, Alias: "web", ContainerPort: 3000},
+		{IdempotencyKey: "b", ProjectId: ids.project, Alias: "api", ContainerPort: 3001},
+	} {
+		if _, err := svc.Expose(ctx, req); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := svc.DB.Queries().ListLiveExposures(ctx)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("exposures %d, err %v", len(rows), err)
+	}
+	first, err := svc.DB.Queries().GetLiveListenerByExposure(ctx, rows[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := svc.DB.Queries().GetLiveListenerByExposure(ctx, rows[1].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.moveListener(ctx, second, ListenerUnknown); err != nil {
+		t.Fatal(err)
+	}
+	svc.Inspect = portInspect{fakeInspect: svc.Inspect.(*fakeInspect), bad: int(first.HostPort)}
+	if err := svc.Reconcile(ctx); err == nil {
+		t.Fatal("the failed exposure was not reported")
+	}
+	second, err = svc.DB.Queries().GetLiveListenerByExposure(ctx, rows[1].ID)
+	if err != nil || second.State != string(ListenerBound) {
+		t.Fatalf("second listener is %s, err %v", second.State, err)
+	}
+}

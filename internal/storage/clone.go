@@ -9,8 +9,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // metadataAddress is the cloud instance metadata address. It is rejected on
@@ -131,7 +134,8 @@ func (c CloneConfig) Clone(ctx context.Context, raw, dest string) error {
 }
 
 func runGitClone(ctx context.Context, raw, dest string, uid, gid uint32) error {
-	home, err := os.MkdirTemp("", "aic-git-home-")
+	// Not TMPDIR: the job uid must be able to reach this directory.
+	home, err := os.MkdirTemp("/tmp", "aic-git-home-")
 	if err != nil {
 		return err
 	}
@@ -139,6 +143,45 @@ func runGitClone(ctx context.Context, raw, dest string, uid, gid uint32) error {
 	if err := os.Chmod(home, 0o700); err != nil {
 		return err
 	}
+	if uid == uint32(os.Getuid()) && gid == uint32(os.Getgid()) {
+		return execGitClone(ctx, raw, dest, home, nil)
+	}
+	// The storage root is 0700 and owned by aicd, so the job uid cannot reach
+	// dest by path. Git sees only the empty payload directory, bound inside
+	// home in a mount namespace that ends with this thread.
+	if err := os.Mkdir(dest, 0o755); err != nil {
+		return err
+	}
+	view := filepath.Join(home, "payload")
+	if err := os.Mkdir(view, 0o700); err != nil {
+		return err
+	}
+	for _, dir := range []string{dest, home} {
+		if err := os.Chown(dir, int(uid), int(gid)); err != nil {
+			return err
+		}
+	}
+	done := make(chan error, 1)
+	go func() {
+		// The thread is not unlocked, so the runtime discards it and its namespace.
+		runtime.LockOSThread()
+		done <- func() error {
+			if err := unix.Unshare(unix.CLONE_NEWNS); err != nil {
+				return fmt.Errorf("clone mount namespace: %w", err)
+			}
+			if err := unix.Mount("", "/", "", unix.MS_REC|unix.MS_PRIVATE, ""); err != nil {
+				return fmt.Errorf("private mounts: %w", err)
+			}
+			if err := unix.Mount(dest, view, "", unix.MS_BIND, ""); err != nil {
+				return fmt.Errorf("bind clone payload: %w", err)
+			}
+			return execGitClone(ctx, raw, view, home, &syscall.Credential{Uid: uid, Gid: gid})
+		}()
+	}()
+	return <-done
+}
+
+func execGitClone(ctx context.Context, raw, dest, home string, cred *syscall.Credential) error {
 	cmd := exec.CommandContext(ctx, "git",
 		"-c", "protocol.file.allow=never",
 		"-c", "protocol.ssh.allow=never",
@@ -154,8 +197,9 @@ func runGitClone(ctx context.Context, raw, dest string, uid, gid uint32) error {
 		"GIT_CONFIG_GLOBAL=/dev/null",
 		"GIT_TERMINAL_PROMPT=0",
 	}
-	if uid != uint32(os.Getuid()) || gid != uint32(os.Getgid()) {
-		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uid, Gid: gid}}
+	cmd.Dir = home
+	if cred != nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: cred}
 	}
 	out, err := cmd.CombinedOutput()
 	if err != nil {

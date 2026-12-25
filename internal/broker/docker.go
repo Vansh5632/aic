@@ -154,8 +154,11 @@ func (c *Client) Inspect(ctx context.Context, containerID string) (State, error)
 	return State{Running: st.Running, Status: string(st.Status), Pid: st.Pid, ExitCode: st.ExitCode, StartedAt: st.StartedAt}, nil
 }
 
-// Remove force-removes the container.
+// Remove force-removes the container. It returns ErrNotFound when Docker has none.
 func (c *Client) Remove(ctx context.Context, containerID string) error {
 	_, err := c.cli.ContainerRemove(ctx, containerID, client.ContainerRemoveOptions{Force: true})
+	if cerrdefs.IsNotFound(err) {
+		return ErrNotFound
+	}
 	return err
 }
