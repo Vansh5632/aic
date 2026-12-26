@@ -232,6 +232,33 @@ VG-06	damaged rules and a missing bridge	drift	PASS VG-06 the missing bridge sta
 VG-06	damaged rules and a missing bridge	drift	PASS VG-06 a deleted quarantine table is put back
 VG-06	damaged rules and a missing bridge	drift	PASS VG-06 the restored quarantine is in the kernel
 VG-06	damaged rules and a missing bridge	drift	PASS VG-06 the missing bridge stayed quarantined after the table was restored
+VG-06	explicit bridge recover	recover	PASS VG-06 recover aicd listened
+VG-06	explicit bridge recover	recover	PASS VG-06 recover the connected environment started
+VG-06	explicit bridge recover	recover	PASS VG-06 recover the storage marker was written
+VG-06	explicit bridge recover	recover	PASS VG-06 recover a missing bridge is quarantined
+VG-06	explicit bridge recover	recover	PASS VG-06 recover a running environment is refused
+VG-06	explicit bridge recover	recover	PASS VG-06 recover a running refusal left the generation
+VG-06	explicit bridge recover	recover	PASS VG-06 recover a running refusal left the quarantine
+VG-06	explicit bridge recover	recover	PASS VG-06 recover a closed barrier is refused
+VG-06	explicit bridge recover	recover	PASS VG-06 recover a closed barrier left the generation
+VG-06	explicit bridge recover	recover	PASS VG-06 recover an overlapping host route is refused
+VG-06	explicit bridge recover	recover	PASS VG-06 recover a host route refusal left the generation
+VG-06	explicit bridge recover	recover	PASS VG-06 recover a host route refusal left the quarantine
+VG-06	explicit bridge recover	recover	PASS VG-06 recover a missing bridge succeeded
+VG-06	explicit bridge recover	recover	PASS VG-06 recover a missing bridge got a new Docker id
+VG-06	explicit bridge recover	recover	PASS VG-06 recover a missing bridge kept the saved subnet
+VG-06	explicit bridge recover	recover	PASS VG-06 recover a missing bridge advanced the generation
+VG-06	explicit bridge recover	recover	PASS VG-06 recover a missing bridge removed the old containers
+VG-06	explicit bridge recover	recover	PASS VG-06 recover a missing bridge released the quarantine
+VG-06	explicit bridge recover	recover	PASS VG-06 recover a missing bridge left the other network
+VG-06	explicit bridge recover	recover	PASS VG-06 recover a missing bridge left project storage in place
+VG-06	explicit bridge recover	recover	PASS VG-06 recover a replaced bridge is quarantined
+VG-06	explicit bridge recover	recover	PASS VG-06 recover a replaced bridge is refused
+VG-06	explicit bridge recover	recover	PASS VG-06 recover a replaced bridge left the foreign network
+VG-06	explicit bridge recover	recover	PASS VG-06 recover a replaced bridge left the generation
+VG-06	explicit bridge recover	recover	PASS VG-06 recover a replaced bridge succeeded after the foreign network was removed
+VG-06	explicit bridge recover	recover	PASS VG-06 recover a replaced bridge got a new Docker id
+VG-06	explicit bridge recover	recover	PASS VG-06 recover a replaced bridge released the quarantine
 VG-06	unplanned interface reuse	-	stage 8: needs drift containment first
 VG-06	drift detection, containment and recovery times	-	stage 8: the timed measurement has not been run
 VG-07	slices and placement	m6	PASS VG-07 workload cgroup parent is the project slice

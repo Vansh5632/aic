@@ -23,6 +23,12 @@ SELECT id, project_id, environment_id, network_id, role, state, generation, crea
 FROM network_bindings
 WHERE environment_id = ? AND state != 'REMOVED';
 
+-- name: ListNetworkBindings :many
+SELECT id, project_id, environment_id, network_id, role, state, generation, created_at
+FROM network_bindings
+WHERE network_id = ? AND state != 'REMOVED'
+ORDER BY created_at, id;
+
 -- name: InsertNetworkInstance :exec
 INSERT INTO network_instances (
   id, project_id, network_id, generation, docker_id, subnet, bridge_name, state, operation_id, created_at

@@ -510,6 +510,10 @@ func run(cfg daemonConfig) error {
 		Now: time.Now, NewID: catalog.NewID,
 		GatewayUID: cfg.Exposure.UID, BridgeOutputIdentity: cfg.BridgeOutputIdentity,
 		DrainDeadline: cfg.Exposure.DrainDeadline,
+		Recreate: func(ctx context.Context, key, projectID, name, image string, cpu, memory, pids int64) error {
+			_, err := catalog.Recreate(ctx, key, projectID, name, image, cpu, memory, pids)
+			return err
+		},
 	}
 	gwServer := &gateway.Server{DB: db, Config: cfg.Exposure, Now: time.Now, NewID: catalog.NewID}
 	exposures := &gateway.Service{
@@ -532,6 +536,12 @@ func run(cfg daemonConfig) error {
 	} else if err != nil {
 		// The boot guard is still loaded. The network watch tries again.
 		log.Printf("firewall is not ready, managed networks stay blocked: %v", err)
+	}
+	if err := nets.ResumeRecovers(context.Background()); errors.Is(err, journal.ErrCrashed) {
+		_ = lis.Close()
+		return err
+	} else if err != nil {
+		log.Printf("network recover was not resumed: %v", err)
 	}
 	catalog.FirewallReady = nets.FirewallReady
 	if err := bumpInstallation(db); err != nil {

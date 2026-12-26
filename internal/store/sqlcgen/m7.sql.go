@@ -584,6 +584,45 @@ func (q *Queries) InsertSubnetAllocation(ctx context.Context, arg InsertSubnetAl
 	return err
 }
 
+const listNetworkBindings = `-- name: ListNetworkBindings :many
+SELECT id, project_id, environment_id, network_id, role, state, generation, created_at
+FROM network_bindings
+WHERE network_id = ? AND state != 'REMOVED'
+ORDER BY created_at, id
+`
+
+func (q *Queries) ListNetworkBindings(ctx context.Context, networkID string) ([]NetworkBinding, error) {
+	rows, err := q.db.QueryContext(ctx, listNetworkBindings, networkID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []NetworkBinding
+	for rows.Next() {
+		var i NetworkBinding
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProjectID,
+			&i.EnvironmentID,
+			&i.NetworkID,
+			&i.Role,
+			&i.State,
+			&i.Generation,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listNetworkEndpoints = `-- name: ListNetworkEndpoints :many
 SELECT id, project_id, environment_id, network_id, runtime_id, generation, state, created_at,
   authorization, ipv4, mac, veth_name, veth_index, policy_generation, verified_at, role

@@ -29,6 +29,7 @@ const (
 	EvDeleting          Event = "deleting"
 	EvDeleted           Event = "deleted"
 	EvAmbiguous         Event = "ambiguous"
+	EvRecover           Event = "recover"
 	EvRecoveredReady    Event = "recovered_ready"
 	EvRecoveredDegraded Event = "recovered_degraded"
 )
@@ -59,7 +60,7 @@ func ApplyNetwork(state State, event Event) (State, bool) {
 			return DeleteRequested, true
 		case EvDegraded:
 			return Degraded, true
-		case EvAmbiguous:
+		case EvAmbiguous, EvRecover:
 			return RecoveryRequired, true
 		}
 	case Degraded:
@@ -68,7 +69,7 @@ func ApplyNetwork(state State, event Event) (State, bool) {
 			return Ready, true
 		case EvDeleteRequested:
 			return DeleteRequested, true
-		case EvAmbiguous:
+		case EvAmbiguous, EvRecover:
 			return RecoveryRequired, true
 		}
 	case RecoveryRequired:

@@ -25,6 +25,7 @@ const (
 	NetworkService_UnbindNetwork_FullMethodName  = "/api.v1.NetworkService/UnbindNetwork"
 	NetworkService_InspectNetwork_FullMethodName = "/api.v1.NetworkService/InspectNetwork"
 	NetworkService_DeclareService_FullMethodName = "/api.v1.NetworkService/DeclareService"
+	NetworkService_RecoverNetwork_FullMethodName = "/api.v1.NetworkService/RecoverNetwork"
 )
 
 // NetworkServiceClient is the client API for NetworkService service.
@@ -37,6 +38,7 @@ type NetworkServiceClient interface {
 	UnbindNetwork(ctx context.Context, in *UnbindNetworkRequest, opts ...grpc.CallOption) (*UnbindNetworkResponse, error)
 	InspectNetwork(ctx context.Context, in *InspectNetworkRequest, opts ...grpc.CallOption) (*InspectNetworkResponse, error)
 	DeclareService(ctx context.Context, in *DeclareServiceRequest, opts ...grpc.CallOption) (*DeclareServiceResponse, error)
+	RecoverNetwork(ctx context.Context, in *RecoverNetworkRequest, opts ...grpc.CallOption) (*RecoverNetworkResponse, error)
 }
 
 type networkServiceClient struct {
@@ -107,6 +109,16 @@ func (c *networkServiceClient) DeclareService(ctx context.Context, in *DeclareSe
 	return out, nil
 }
 
+func (c *networkServiceClient) RecoverNetwork(ctx context.Context, in *RecoverNetworkRequest, opts ...grpc.CallOption) (*RecoverNetworkResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RecoverNetworkResponse)
+	err := c.cc.Invoke(ctx, NetworkService_RecoverNetwork_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // NetworkServiceServer is the server API for NetworkService service.
 // All implementations must embed UnimplementedNetworkServiceServer
 // for forward compatibility.
@@ -117,6 +129,7 @@ type NetworkServiceServer interface {
 	UnbindNetwork(context.Context, *UnbindNetworkRequest) (*UnbindNetworkResponse, error)
 	InspectNetwork(context.Context, *InspectNetworkRequest) (*InspectNetworkResponse, error)
 	DeclareService(context.Context, *DeclareServiceRequest) (*DeclareServiceResponse, error)
+	RecoverNetwork(context.Context, *RecoverNetworkRequest) (*RecoverNetworkResponse, error)
 	mustEmbedUnimplementedNetworkServiceServer()
 }
 
@@ -144,6 +157,9 @@ func (UnimplementedNetworkServiceServer) InspectNetwork(context.Context, *Inspec
 }
 func (UnimplementedNetworkServiceServer) DeclareService(context.Context, *DeclareServiceRequest) (*DeclareServiceResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method DeclareService not implemented")
+}
+func (UnimplementedNetworkServiceServer) RecoverNetwork(context.Context, *RecoverNetworkRequest) (*RecoverNetworkResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RecoverNetwork not implemented")
 }
 func (UnimplementedNetworkServiceServer) mustEmbedUnimplementedNetworkServiceServer() {}
 func (UnimplementedNetworkServiceServer) testEmbeddedByValue()                        {}
@@ -274,6 +290,24 @@ func _NetworkService_DeclareService_Handler(srv interface{}, ctx context.Context
 	return interceptor(ctx, in, info, handler)
 }
 
+func _NetworkService_RecoverNetwork_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RecoverNetworkRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NetworkServiceServer).RecoverNetwork(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NetworkService_RecoverNetwork_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NetworkServiceServer).RecoverNetwork(ctx, req.(*RecoverNetworkRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // NetworkService_ServiceDesc is the grpc.ServiceDesc for NetworkService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -304,6 +338,10 @@ var NetworkService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "DeclareService",
 			Handler:    _NetworkService_DeclareService_Handler,
+		},
+		{
+			MethodName: "RecoverNetwork",
+			Handler:    _NetworkService_RecoverNetwork_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

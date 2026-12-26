@@ -26,7 +26,10 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-const opNetworkCreate = "NETWORK_CREATE"
+const (
+	opNetworkCreate  = "NETWORK_CREATE"
+	opNetworkRecover = "NETWORK_RECOVER"
+)
 
 var errResume = errors.New("resume stored network request")
 var errRequestConflict = errors.New("network request conflicts with a stored fingerprint")
@@ -67,6 +70,12 @@ type networkService struct {
 	Inspect func(inetTable, bridgeTable string) ([]byte, error)
 	BootID  string
 	Drift   network.DriftConfig
+	// Recreate replaces one environment runtime through the existing recreate path.
+	Recreate func(ctx context.Context, key, projectID, name, image string, cpu, memory, pids int64) error
+	// Routes lists host routes. Nil reads the host table.
+	Routes func() ([]network.Interval, error)
+	// BridgePresent reports whether the Linux bridge device exists. Nil reads sysfs.
+	BridgePresent func(name string) bool
 
 	policyMu       sync.Mutex
 	quarantineMu   sync.Mutex
@@ -706,6 +715,15 @@ func (s *networkService) policyVerified(ctx context.Context, op sqlcgen.Operatio
 	}
 	if err != nil {
 		return false, err
+	}
+	if op.OperationType == opNetworkRecover {
+		res, err := s.DB.Queries().GetNetworkResource(ctx, spec.ResourceID)
+		if err != nil {
+			return false, err
+		}
+		if res.State != string(network.Ready) || res.Quarantined != 0 || res.Generation != gen {
+			return false, nil
+		}
 	}
 	return verifiedPolicy(row), nil
 }

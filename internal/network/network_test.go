@@ -33,6 +33,10 @@ func TestApplyNetworkRejectsUnlisted(t *testing.T) {
 	if !ok || next != Provisioning {
 		t.Fatalf("allocating -> %s ok=%v", next, ok)
 	}
+	next, ok = ApplyNetwork(Ready, EvRecover)
+	if !ok || next != RecoveryRequired {
+		t.Fatalf("ready recover -> %s ok=%v", next, ok)
+	}
 }
 
 func TestApplyAttachmentAndSubnet(t *testing.T) {

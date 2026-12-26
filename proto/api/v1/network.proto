@@ -11,6 +11,7 @@ service NetworkService {
   rpc UnbindNetwork(UnbindNetworkRequest) returns (UnbindNetworkResponse);
   rpc InspectNetwork(InspectNetworkRequest) returns (InspectNetworkResponse);
   rpc DeclareService(DeclareServiceRequest) returns (DeclareServiceResponse);
+  rpc RecoverNetwork(RecoverNetworkRequest) returns (RecoverNetworkResponse);
 }
 
 message NetworkResource {
@@ -91,4 +92,13 @@ message DeclareServiceRequest {
 message DeclareServiceResponse {
   string id = 1;
   string alias = 2;
+}
+
+message RecoverNetworkRequest {
+  string id = 1;
+  string idempotency_key = 2;
+}
+
+message RecoverNetworkResponse {
+  NetworkResource network = 1;
 }

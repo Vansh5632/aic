@@ -142,6 +142,7 @@ func TestFR66MutatingRPCsRefuseClosedBarrier(t *testing.T) {
 		"/api.v1.NetworkService/BindNetwork":       &apiv1.BindNetworkRequest{IdempotencyKey: "k18", ProjectId: "p", EnvironmentId: "e", NetworkId: "n", Role: "PRIVATE"},
 		"/api.v1.NetworkService/UnbindNetwork":     &apiv1.UnbindNetworkRequest{ProjectId: "p", EnvironmentId: "e", NetworkId: "n"},
 		"/api.v1.NetworkService/DeclareService":    &apiv1.DeclareServiceRequest{IdempotencyKey: "k19", ProjectId: "p", EnvironmentId: "e", NetworkId: "n", Alias: "api", Port: 80, Protocol: "http", Path: "/", SuccessStatus: 200},
+		"/api.v1.NetworkService/RecoverNetwork":    &apiv1.RecoverNetworkRequest{Id: "n", IdempotencyKey: "k23"},
 		"/api.v1.ExposureService/Expose":           &apiv1.ExposeRequest{IdempotencyKey: "k20", ProjectId: "p", Alias: "api", ContainerPort: 80},
 		"/api.v1.ExposureService/DisableExposure":  &apiv1.DisableExposureRequest{Id: "x", IdempotencyKey: "k21"},
 		"/api.v1.ExposureService/DeleteExposure":   &apiv1.DeleteExposureRequest{Id: "x", IdempotencyKey: "k22"},
@@ -281,6 +282,8 @@ func newReply(method string) proto.Message {
 		return &apiv1.UnbindNetworkResponse{}
 	case strings.Contains(method, "InspectNetwork"):
 		return &apiv1.InspectNetworkResponse{}
+	case strings.Contains(method, "RecoverNetwork"):
+		return &apiv1.RecoverNetworkResponse{}
 	case strings.Contains(method, "DeclareService"):
 		return &apiv1.DeclareServiceResponse{}
 	case strings.Contains(method, "Expose"):

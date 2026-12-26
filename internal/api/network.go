@@ -15,6 +15,7 @@ type Networks interface {
 	UnbindNetwork(ctx context.Context, req *apiv1.UnbindNetworkRequest) (string, string, error)
 	InspectNetwork(ctx context.Context, id string) (*apiv1.NetworkResource, error)
 	DeclareService(ctx context.Context, req *apiv1.DeclareServiceRequest) (string, string, error)
+	RecoverNetwork(ctx context.Context, id, key string) (*apiv1.NetworkResource, error)
 }
 
 // NetworkAPI serves network commands.
@@ -69,4 +70,12 @@ func (s *NetworkAPI) DeclareService(ctx context.Context, req *apiv1.DeclareServi
 		return nil, statusFrom(err)
 	}
 	return &apiv1.DeclareServiceResponse{Id: id, Alias: alias}, nil
+}
+
+func (s *NetworkAPI) RecoverNetwork(ctx context.Context, req *apiv1.RecoverNetworkRequest) (*apiv1.RecoverNetworkResponse, error) {
+	row, err := s.Networks.RecoverNetwork(ctx, req.GetId(), req.GetIdempotencyKey())
+	if err != nil {
+		return nil, statusFrom(err)
+	}
+	return &apiv1.RecoverNetworkResponse{Network: row}, nil
 }

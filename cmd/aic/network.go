@@ -15,7 +15,7 @@ func addNetwork(root *cobra.Command, socketPath *string) {
 	var projectID string
 	cmd.PersistentFlags().StringVar(&projectID, "project", "", "Project id")
 	cmd.PersistentFlags().String("idempotency-key", "", "Idempotency key")
-	cmd.AddCommand(networkCreate(socketPath, &projectID), networkDelete(socketPath), networkBind(socketPath, &projectID), networkUnbind(socketPath, &projectID), networkInspect(socketPath), serviceDeclare(socketPath, &projectID))
+	cmd.AddCommand(networkCreate(socketPath, &projectID), networkDelete(socketPath), networkRecover(socketPath), networkBind(socketPath, &projectID), networkUnbind(socketPath, &projectID), networkInspect(socketPath), serviceDeclare(socketPath, &projectID))
 	root.AddCommand(cmd)
 }
 
@@ -55,6 +55,25 @@ func networkDelete(socketPath *string) *cobra.Command {
 					return err
 				}
 				fmt.Printf("%s %s\n", resp.GetNetwork().GetId(), resp.GetNetwork().GetState())
+				return nil
+			})
+		},
+	}
+}
+
+func networkRecover(socketPath *string) *cobra.Command {
+	return &cobra.Command{
+		Use:  "recover <id>",
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			key, _ := cmd.Flags().GetString("idempotency-key")
+			return withNetwork(*socketPath, func(ctx context.Context, client apiv1.NetworkServiceClient) error {
+				resp, err := client.RecoverNetwork(ctx, &apiv1.RecoverNetworkRequest{Id: args[0], IdempotencyKey: key})
+				if err != nil {
+					return err
+				}
+				n := resp.GetNetwork()
+				fmt.Printf("%s %s generation=%d quarantined=%v\n", n.GetId(), n.GetState(), n.GetGeneration(), n.GetQuarantined())
 				return nil
 			})
 		},

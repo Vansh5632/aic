@@ -151,6 +151,11 @@ func (s *networkService) quarantineTarget(ctx context.Context, res sqlcgen.Netwo
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return network.QuarantineTarget{}, err
 	}
+	// A recover bumps the generation before the new instance exists. The saved
+	// bridge and subnet stay the quarantine target until that instance is recorded.
+	if prev, perr := s.previousInstance(ctx, res); perr == nil && prev.BridgeName != "" {
+		return network.QuarantineTarget{Bridge: prev.BridgeName, Subnet: prev.Subnet}, nil
+	}
 	bridge, err := network.BridgeName(s.BridgePrefix, res.ID)
 	return network.QuarantineTarget{Bridge: bridge}, err
 }
