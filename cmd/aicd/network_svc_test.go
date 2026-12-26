@@ -550,3 +550,7 @@ func (r *restartingRuntime) Start(context.Context, string) error {
 func (r *restartingRuntime) InspectEndpoint(context.Context, string, string) (journal.Endpoint, error) {
 	return journal.Endpoint{IP: "10.210.0.2", MAC: "02:00:00:00:00:02", Veth: "veth", IfIndex: r.starts}, nil
 }
+
+func (r *restartingRuntime) InspectResolver(context.Context, string) (journal.ResolverInspection, error) {
+	return journal.ResolverInspection{Search: []string{"."}}, nil
+}

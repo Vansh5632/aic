@@ -92,9 +92,12 @@ VG-02	path tests	m7	PASS VG-01 a cross-bridge packet increased the bridge drop a
 VG-03	aliases and readiness	m7	PASS VG-03 a duplicate alias was rejected
 VG-03	aliases and readiness	m7	PASS VG-03 readiness stayed unknown and the ruleset has no probe accept
 VG-03	an allowed probe reaches READY and expires	-	stage 7: the probe rule
-VG-03	fresh resolution after recreate	-	stage 6: no lookup after an address change
+VG-03	fresh resolution after recreate	dns	PASS VG-03 fresh resolution after recreate returned the new address
 VG-03	external DNS boundary	m7	PASS VG-03 an internal-network lookup did not leave the host, including a forwarded query
-VG-03	external DNS boundary	-	stage 6: approved resolver, TCP, and search domains
+VG-03	external DNS boundary	dns	PASS VG-03 docker inspect shows only the approved resolver and no host search
+VG-03	external DNS boundary	dns	PASS VG-03 a unique name was queried on the uplink only toward the approved resolver
+VG-03	external DNS boundary	dns	PASS VG-03 TCP DNS to another address did not leave
+VG-03	external DNS boundary	dns	PASS VG-03 search did not append a host domain
 VG-04	unknown veth, link-local and capabilities	m7	PASS VG-04 an unknown veth on the same bridge was dropped
 VG-04	unknown veth, link-local and capabilities	m7	PASS VG-04 a link-local IPv6 frame increased the bridge IPv6 drop
 VG-04	unknown veth, link-local and capabilities	m7	PASS VG-04 the job process has no effective capabilities

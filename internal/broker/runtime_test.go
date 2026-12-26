@@ -1,6 +1,7 @@
 package broker
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"strings"
@@ -160,5 +161,44 @@ func TestSidecarUsesHostUserNamespaceOnlyWhenDaemonRemaps(t *testing.T) {
 	}
 	if remapped.NetworkMode != ControlNetworkName || !remapped.ReadonlyRootfs {
 		t.Fatalf("host %#v", remapped)
+	}
+}
+
+func TestFR90WorkloadHostConfigUsesTheApprovedResolverAndNoHostSearch(t *testing.T) {
+	host := runtimeHostConfig(RuntimeSpec{
+		LauncherPath: "/usr/local/bin/aic-launcher", CPUMillis: 100, MemoryBytes: 1024, Pids: 16,
+		Resolver: "192.168.121.1",
+	})
+	if len(host.DNS) != 1 || host.DNS[0].String() != "192.168.121.1" {
+		t.Fatalf("dns %#v", host.DNS)
+	}
+	if len(host.DNSSearch) != 1 || host.DNSSearch[0] != "." {
+		t.Fatalf("search %#v", host.DNSSearch)
+	}
+	side := sidecarHostConfig(SidecarSpec{
+		BinaryPath: "/usr/local/bin/aic-sidecar", CertDir: "/var/lib/aic/ca/runtimes/rt",
+		Network: ControlNetworkName, CPUMillis: 100, MemoryBytes: 1024, Pids: 16,
+	}, false)
+	if len(side.DNS) != 0 || len(side.DNSSearch) != 0 {
+		t.Fatalf("sidecar dns %#v search %#v", side.DNS, side.DNSSearch)
+	}
+}
+
+func TestVG03WorkloadNetworkingPublishesTheReservedAlias(t *testing.T) {
+	cfg := runtimeNetworking(RuntimeSpec{Network: "netid", Alias: "target"})
+	if cfg == nil || cfg.EndpointsConfig["netid"] == nil || len(cfg.EndpointsConfig["netid"].Aliases) != 1 || cfg.EndpointsConfig["netid"].Aliases[0] != "target" {
+		t.Fatalf("aliases %#v", cfg)
+	}
+	if runtimeNetworking(RuntimeSpec{Network: "netid"}) != nil {
+		t.Fatal("empty alias published a network endpoint config")
+	}
+}
+
+func TestFR90CreateRefusesAnEmptyResolver(t *testing.T) {
+	_, err := (&Client{}).Create(context.Background(), RuntimeSpec{
+		CPUMillis: 100, MemoryBytes: 1024, Pids: 16, CgroupParent: "platform-workload.slice",
+	})
+	if err == nil || !strings.Contains(err.Error(), "approved resolver") {
+		t.Fatalf("err %v", err)
 	}
 }

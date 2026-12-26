@@ -219,6 +219,18 @@ func (q *Queries) GetPolicyInstance(ctx context.Context, arg GetPolicyInstancePa
 	return i, err
 }
 
+const getReservedAliasByEnvironment = `-- name: GetReservedAliasByEnvironment :one
+SELECT normalized_alias FROM network_alias_reservations
+WHERE environment_id = ? AND state = 'RESERVED'
+`
+
+func (q *Queries) GetReservedAliasByEnvironment(ctx context.Context, environmentID string) (string, error) {
+	row := q.db.QueryRowContext(ctx, getReservedAliasByEnvironment, environmentID)
+	var normalized_alias string
+	err := row.Scan(&normalized_alias)
+	return normalized_alias, err
+}
+
 const getWorkloadBinding = `-- name: GetWorkloadBinding :one
 SELECT id, project_id, environment_id, network_id, role, state, generation, created_at
 FROM network_bindings

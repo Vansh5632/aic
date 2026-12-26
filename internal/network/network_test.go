@@ -547,3 +547,14 @@ func TestDriftAndPeriod(t *testing.T) {
 		t.Fatal("the operator period was shortened without a hint")
 	}
 }
+
+func TestFR90ApprovedResolverRefusesLoopbackUnspecifiedAndMulticast(t *testing.T) {
+	if err := validApprovedResolver("192.168.121.1"); err != nil {
+		t.Fatal(err)
+	}
+	for _, addr := range []string{"127.0.0.1", "::1", "0.0.0.0", "::", "224.0.0.1", "ff02::1"} {
+		if err := validApprovedResolver(addr); err == nil {
+			t.Fatalf("%s was accepted", addr)
+		}
+	}
+}

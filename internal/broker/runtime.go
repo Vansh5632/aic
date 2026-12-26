@@ -4,14 +4,20 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
 	"strconv"
 	"strings"
 
 	cerrdefs "github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/mount"
+	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
 )
+
+// noHostSearch is the DnsSearch value that stops Docker inheriting the host
+// search list. An empty list still inherits. Inspect reports this same form.
+const noHostSearch = "."
 
 // ErrNotFound is returned when Docker has no container with the given id.
 var ErrNotFound = errors.New("container not found")
@@ -62,6 +68,10 @@ type RuntimeSpec struct {
 	Mounts        []MountSpec
 	// Network is the Docker network name. Empty and "none" stay disconnected.
 	Network string
+	// Resolver is the approved upstream. Create refuses an empty value.
+	Resolver string
+	// Alias is the reserved Docker DNS name. Empty leaves only the container name.
+	Alias string
 }
 
 // Found is one container matched by identity labels.
@@ -89,7 +99,7 @@ func (c *Client) ImageID(ctx context.Context, ref string) (string, error) {
 // and the three network-admin capabilities are not granted.
 func runtimeHostConfig(spec RuntimeSpec) *container.HostConfig {
 	pids := spec.Pids
-	return &container.HostConfig{
+	host := &container.HostConfig{
 		Binds:         []string{spec.LauncherPath + ":/aic-launcher:ro"},
 		Mounts:        runtimeMounts(spec.Mounts),
 		CapDrop:       []string{"NET_ADMIN", "NET_RAW", "SYS_ADMIN"},
@@ -97,12 +107,28 @@ func runtimeHostConfig(spec RuntimeSpec) *container.HostConfig {
 		Privileged:    false,
 		NetworkMode:   "none",
 		RestartPolicy: container.RestartPolicy{Name: container.RestartPolicyDisabled},
+		DNSSearch:     []string{noHostSearch},
 		Resources: container.Resources{
 			NanoCPUs:     spec.CPUMillis * 1_000_000,
 			Memory:       spec.MemoryBytes,
 			MemorySwap:   spec.MemoryBytes,
 			PidsLimit:    &pids,
 			CgroupParent: spec.CgroupParent,
+		},
+	}
+	if addr, err := netip.ParseAddr(spec.Resolver); err == nil {
+		host.DNS = []netip.Addr{addr}
+	}
+	return host
+}
+
+func runtimeNetworking(spec RuntimeSpec) *network.NetworkingConfig {
+	if spec.Alias == "" || spec.Network == "" || spec.Network == "none" {
+		return nil
+	}
+	return &network.NetworkingConfig{
+		EndpointsConfig: map[string]*network.EndpointSettings{
+			spec.Network: {Aliases: []string{spec.Alias}},
 		},
 	}
 }
@@ -122,6 +148,12 @@ func workloadNetwork(name string) (container.NetworkMode, error) {
 func (c *Client) Create(ctx context.Context, spec RuntimeSpec) (string, error) {
 	if spec.CPUMillis <= 0 || spec.MemoryBytes <= 0 || spec.Pids <= 0 {
 		return "", fmt.Errorf("cpu, memory, and pid limits are required")
+	}
+	if spec.Resolver == "" {
+		return "", fmt.Errorf("approved resolver is required")
+	}
+	if _, err := netip.ParseAddr(spec.Resolver); err != nil {
+		return "", fmt.Errorf("approved resolver: %w", err)
 	}
 	if err := requireCgroupParent(spec.CgroupParent); err != nil {
 		return "", err
@@ -145,7 +177,8 @@ func (c *Client) Create(ctx context.Context, spec RuntimeSpec) (string, error) {
 			AttachStderr: true,
 			Labels:       runtimeLabels(spec),
 		},
-		HostConfig: host,
+		HostConfig:       host,
+		NetworkingConfig: runtimeNetworking(spec),
 	})
 	if err != nil {
 		return "", err
@@ -261,6 +294,33 @@ func (c *Client) InspectMounts(ctx context.Context, containerID string) (MountIn
 			Source: item.Source, Destination: item.Destination, Propagation: string(item.Propagation), RW: item.RW,
 		})
 	}
+	return out, nil
+}
+
+// ResolverInspection is HostConfig.Dns and HostConfig.DnsSearch read back
+// before the container starts.
+type ResolverInspection struct {
+	DNS    []string
+	Search []string
+}
+
+// InspectResolver reads the resolver settings of one container.
+func (c *Client) InspectResolver(ctx context.Context, containerID string) (ResolverInspection, error) {
+	res, err := c.cli.ContainerInspect(ctx, containerID, client.ContainerInspectOptions{})
+	if err != nil {
+		if cerrdefs.IsNotFound(err) {
+			return ResolverInspection{}, ErrNotFound
+		}
+		return ResolverInspection{}, err
+	}
+	out := ResolverInspection{}
+	if res.Container.HostConfig == nil {
+		return out, nil
+	}
+	for _, addr := range res.Container.HostConfig.DNS {
+		out.DNS = append(out.DNS, addr.String())
+	}
+	out.Search = append([]string(nil), res.Container.HostConfig.DNSSearch...)
 	return out, nil
 }
 

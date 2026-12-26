@@ -488,6 +488,8 @@ func run(cfg daemonConfig) error {
 		NetworkAdmit:  catalog.NetworkReady,
 		NetworkPolicy: catalog.NetworkPolicyReady,
 		NetworkOf:     catalog.NetworkName,
+		AliasOf:       catalog.AliasName,
+		Resolver:      cfg.Network.Resolver,
 		Endpoints:     bridges,
 	}
 	nets := &networkService{

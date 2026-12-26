@@ -89,6 +89,10 @@ INSERT INTO network_alias_reservations (
   id, project_id, network_id, environment_id, normalized_alias, state, created_at
 ) VALUES (?, ?, ?, ?, ?, ?, ?);
 
+-- name: GetReservedAliasByEnvironment :one
+SELECT normalized_alias FROM network_alias_reservations
+WHERE environment_id = ? AND state = 'RESERVED';
+
 -- name: InsertServiceDefinition :exec
 INSERT INTO service_definitions (
   id, project_id, environment_id, network_id, port, protocol, path, created_at, revision, success_status

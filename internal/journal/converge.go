@@ -45,6 +45,8 @@ type RuntimeSpec struct {
 	CgroupParent  string
 	Mounts        []MountSpec
 	Network       string
+	Resolver      string
+	Alias         string
 }
 
 // Slices names the cgroup parent for a workload or a sidecar.
@@ -135,6 +137,13 @@ type Runtime interface {
 	Remove(ctx context.Context, id string) error
 	Inspect(ctx context.Context, id string) (Container, error)
 	InspectMounts(ctx context.Context, id string) (MountInspection, error)
+	InspectResolver(ctx context.Context, id string) (ResolverInspection, error)
+}
+
+// ResolverInspection is the DNS and search list observed before a runtime starts.
+type ResolverInspection struct {
+	DNS    []string
+	Search []string
 }
 
 // AttemptView is launcher evidence, without a protobuf dependency on the caller.
@@ -213,10 +222,13 @@ type Loop struct {
 	NetworkAdmit  func(ctx context.Context, environmentID string, generation int64) (bool, error)
 	NetworkPolicy func(ctx context.Context, environmentID string, generation int64) (bool, error)
 	NetworkOf     func(ctx context.Context, environmentID string, generation int64) (string, error)
-	Endpoints     EndpointInspector
-	Attachments   AttachmentRetirer
-	Exposures     ExposureRetirer
-	wait          map[string]time.Time
+	AliasOf       func(ctx context.Context, environmentID string, generation int64) (string, error)
+	// Resolver is the approved upstream every workload container must carry.
+	Resolver    string
+	Endpoints   EndpointInspector
+	Attachments AttachmentRetirer
+	Exposures   ExposureRetirer
+	wait        map[string]time.Time
 }
 
 // AttachmentRetirer releases one runtime generation's network identity after
@@ -495,9 +507,15 @@ func (l *Loop) create(ctx context.Context, env sqlcgen.Environment, runtime sqlc
 		if err != nil {
 			return err
 		}
-		var networkName string
+		var networkName, alias string
 		if l.NetworkOf != nil {
 			networkName, err = l.NetworkOf(ctx, env.ID, runtime.Generation)
+			if err != nil {
+				return err
+			}
+		}
+		if l.AliasOf != nil {
+			alias, err = l.AliasOf(ctx, env.ID, runtime.Generation)
 			if err != nil {
 				return err
 			}
@@ -515,7 +533,7 @@ func (l *Loop) create(ctx context.Context, env sqlcgen.Environment, runtime sqlc
 			Name: "aic-" + runtime.ID, Image: *env.DesiredImage, LauncherPath: l.Policy.LauncherPath,
 			EnvironmentID: env.ID, ProjectID: env.ProjectID, Generation: runtime.Generation, RuntimeID: runtime.ID,
 			CPUMillis: *env.DesiredCpuMillis, MemoryBytes: *env.DesiredMemoryBytes, Pids: *env.DesiredPids,
-			CgroupParent: parent, Mounts: mounts, Network: networkName,
+			CgroupParent: parent, Mounts: mounts, Network: networkName, Resolver: l.Resolver, Alias: alias,
 		})
 		if err != nil {
 			return err
@@ -785,6 +803,12 @@ func (l *Loop) start(ctx context.Context, env sqlcgen.Environment, runtime sqlcg
 				return err
 			}
 		}
+		if err := l.requireResolver(ctx, env, runtime); err != nil {
+			if errors.Is(err, errStartHeld) {
+				return nil
+			}
+			return err
+		}
 	}
 	if err := l.applyEnv(ctx, env.ID, lifecycle.EnvStartupAuthorized); err != nil {
 		return err
@@ -822,6 +846,41 @@ func (l *Loop) start(ctx context.Context, env sqlcgen.Environment, runtime sqlcg
 		return err
 	}
 	return l.applyEnv(ctx, env.ID, lifecycle.EnvReadinessConfirmed)
+}
+
+// requireResolver refuses a start whose container DNS is not the approved
+// resolver with no host search domains. An inspect error stays unknown.
+func (l *Loop) requireResolver(ctx context.Context, env sqlcgen.Environment, runtime sqlcgen.RuntimeInstance) error {
+	if l.Resolver == "" {
+		return nil
+	}
+	seen, err := l.Runtime.InspectResolver(ctx, *runtime.ContainerID)
+	if errors.Is(err, ErrNotFound) {
+		if noteErr := l.noteEnded(ctx, env, runtime, reasonMissing); noteErr != nil {
+			return noteErr
+		}
+		return errStartHeld
+	}
+	if err != nil {
+		if unknownErr := l.markUnknown(ctx, env); unknownErr != nil {
+			return unknownErr
+		}
+		return errStartHeld
+	}
+	if resolverMatches(l.Resolver, seen) {
+		return nil
+	}
+	if err := l.recordEnded(ctx, env, runtime, reasonResolver); err != nil {
+		return err
+	}
+	return errStartHeld
+}
+
+func resolverMatches(want string, seen ResolverInspection) bool {
+	if len(seen.DNS) != 1 || seen.DNS[0] != want {
+		return false
+	}
+	return len(seen.Search) == 1 && seen.Search[0] == "."
 }
 
 func (l *Loop) launch(ctx context.Context, env sqlcgen.Environment, runtime sqlcgen.RuntimeInstance, job sqlcgen.Job) error {
