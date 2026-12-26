@@ -105,6 +105,7 @@ func main() {
 	probeBody := flag.Int("probe-body-limit", 0, "Readiness body bytes kept")
 	probeIdentity := flag.String("probe-identity", "", "Probe identity, cgroupv2")
 	probeCgroup := flag.String("probe-cgroup", "", "Absolute cgroup path the probe process must be in")
+	probeLevel := flag.Int("probe-cgroup-level", 0, "cgroupv2 match level for the probe accept")
 	reconcilePeriod := flag.Duration("reconcile-period", 0, "How often a full network inspection runs")
 	resolver := flag.String("approved-resolver", "", "Approved DNS resolver address")
 	fwHelper := flag.String("firewall-helper", "", "Path of the aic-fw helper")
@@ -206,7 +207,7 @@ func main() {
 				Interval: *probeInterval, Timeout: *probeTimeout,
 				SuccessThreshold: *probeSuccess, FailureThreshold: *probeFailure,
 				Freshness: *probeFreshness, Concurrency: *probeConcurrency,
-				BodyLimit: *probeBody, Identity: *probeIdentity, Cgroup: *probeCgroup,
+				BodyLimit: *probeBody, Identity: *probeIdentity, Cgroup: *probeCgroup, Level: *probeLevel,
 			},
 			Reconcile: *reconcilePeriod, Resolver: *resolver, RemoveTimeout: *removeTimeout,
 			Helper: *fwHelper, Dir: *fwDir,
@@ -511,6 +512,7 @@ func run(cfg daemonConfig) error {
 		},
 		Now: time.Now, NewID: catalog.NewID,
 		GatewayUID: cfg.Exposure.UID, BridgeOutputIdentity: cfg.BridgeOutputIdentity,
+		ProbePath: cfg.Network.Probe.Cgroup, ProbeLevel: cfg.Network.Probe.Level,
 		DrainDeadline: cfg.Exposure.DrainDeadline,
 		Recreate: func(ctx context.Context, key, projectID, name, image string, cpu, memory, pids int64) error {
 			_, err := catalog.Recreate(ctx, key, projectID, name, image, cpu, memory, pids)
@@ -584,6 +586,7 @@ func run(cfg daemonConfig) error {
 	go reconcile(ctx, loop)
 	go watchPressure(ctx, catalog, cfg.Host)
 	go watchNetworks(ctx, nets, docker, cfg.Network)
+	go watchProbes(ctx, nets, cfg.Network)
 	go watchDrift(ctx, nets, func(ctx context.Context, note func()) { _ = docker.WatchHints(ctx, note) }, cfg.Network)
 	srv := api.NewGRPCServer(api.BuildInfo{Version: buildinfo.Version, Commit: buildinfo.Commit}, catalog, loop, files, nets)
 	apiv1.RegisterExposureServiceServer(srv, &api.ExposureAPI{Exposures: exposures})

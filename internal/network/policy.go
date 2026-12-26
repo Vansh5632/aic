@@ -41,6 +41,12 @@ type EndpointIdentity struct {
 	Role    string
 }
 
+// ProbeTarget is one verified endpoint address and port that has a probe.
+type ProbeTarget struct {
+	IP   string
+	Port int
+}
+
 // GatewayGrant is one broker-authorized destination for the gateway user.
 type GatewayGrant struct {
 	Bridge  string
@@ -62,9 +68,8 @@ type PolicySnapshot struct {
 	ControlIP            string
 	ControlPort          int
 	ProbePath            string
-	ProbePort            int
-	ProbeAddress         string
 	ProbeLevel           int
+	ProbeTargets         []ProbeTarget
 	GatewayUID           uint32
 	GatewayPorts         []int
 	GatewayGrants        []GatewayGrant
@@ -228,14 +233,36 @@ func compileRules(snap PolicySnapshot) ([]Rule, error) {
 		rules = append(rules, Rule{Saddr: net.Prefix, Verdict: "drop", Comment: "managed_terminal"})
 		rules = append(rules, Rule{Daddr: net.Prefix, Verdict: "drop", Comment: "inbound"})
 	}
-	if snap.ProbeLevel > 0 && snap.ProbePath != "" && snap.ProbeAddress != "" && snap.ProbePort > 0 {
+	if snap.ProbeLevel > 0 && snap.ProbePath != "" {
 		if !strings.HasPrefix(snap.ProbePath, "/") {
 			return nil, fmt.Errorf("probe cgroup path must be absolute")
 		}
-		rules = append(rules, Rule{
-			Daddr: snap.ProbeAddress, L4: "tcp", Dport: fmt.Sprintf("%d", snap.ProbePort),
-			IifName: snap.ProbePath, Iif: snap.ProbeLevel, Verdict: "accept", Comment: "probe",
+		targets := append([]ProbeTarget(nil), snap.ProbeTargets...)
+		sort.Slice(targets, func(i, j int) bool {
+			if targets[i].IP != targets[j].IP {
+				return targets[i].IP < targets[j].IP
+			}
+			return targets[i].Port < targets[j].Port
 		})
+		seen := map[string]bool{}
+		for _, target := range targets {
+			if target.IP == "" || target.Port <= 0 || target.Port > 65535 {
+				return nil, fmt.Errorf("probe target is missing an address or port")
+			}
+			port := fmt.Sprintf("%d", target.Port)
+			key := target.IP + "|" + port
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			rules = append(rules, Rule{
+				Daddr: target.IP, L4: "tcp", Dport: port,
+				IifName: snap.ProbePath, Iif: snap.ProbeLevel, Verdict: "accept", Comment: "probe",
+			})
+			rules = append(rules, Rule{
+				Saddr: target.IP, L4: "tcp", Sport: port, CT: true, Verdict: "accept", Comment: "probe_reply",
+			})
+		}
 	}
 	gwRules, err := compileGateway(snap)
 	if err != nil {
@@ -323,7 +350,7 @@ func renderOperational(hooks Hooks, prefix string, rules []Rule) string {
 	fmt.Fprintf(&b, "table inet %s {\n", hooks.InetTable)
 	fmt.Fprintf(&b, "  chain %s {\n    type filter hook forward priority %s; policy accept;\n", hooks.InetChain, hooks.InetPriority)
 	for _, rule := range rules {
-		if rule.L4 == "ip6" || rule.L4 == "arp" || rule.Comment == "probe" || rule.Comment == "bridge_cross" || strings.HasPrefix(rule.Comment, "gw_") {
+		if rule.L4 == "ip6" || rule.L4 == "arp" || rule.Comment == "probe" || rule.Comment == "probe_reply" || rule.Comment == "bridge_cross" || strings.HasPrefix(rule.Comment, "gw_") {
 			continue
 		}
 		fmt.Fprintf(&b, "    %s\n", renderRule(rule))
@@ -331,7 +358,7 @@ func renderOperational(hooks Hooks, prefix string, rules []Rule) string {
 	b.WriteString("  }\n")
 	fmt.Fprintf(&b, "  chain %s {\n    type filter hook input priority %s; policy accept;\n", inChain, hooks.InetPriority)
 	for _, rule := range rules {
-		if rule.Comment == "gw_reply" {
+		if rule.Comment == "gw_reply" || rule.Comment == "probe_reply" {
 			fmt.Fprintf(&b, "    %s\n", renderRule(rule))
 		}
 	}
@@ -520,7 +547,7 @@ func RulesCover(snap PolicySnapshot, rules []Rule) error {
 			if rule.Verdict != "accept" || i >= dropAt {
 				continue
 			}
-			if rule.Comment == "peer" || rule.Comment == "control" || rule.Comment == "probe" || strings.HasPrefix(rule.Comment, "gw_") {
+			if rule.Comment == "peer" || rule.Comment == "control" || rule.Comment == "probe" || rule.Comment == "probe_reply" || strings.HasPrefix(rule.Comment, "gw_") {
 				continue
 			}
 			if rule.Comment == "dns" && rule.Daddr == snap.Resolver {
@@ -589,6 +616,35 @@ func RulesCover(snap PolicySnapshot, rules []Rule) error {
 	}
 	if err := coverGateway(snap, rules); err != nil {
 		return err
+	}
+	if err := coverProbe(snap, rules); err != nil {
+		return err
+	}
+	return nil
+}
+
+func coverProbe(snap PolicySnapshot, rules []Rule) error {
+	if snap.ProbeLevel <= 0 {
+		if hasRule(rules, func(r Rule) bool { return r.Comment == "probe" || r.Comment == "probe_reply" }) {
+			return fmt.Errorf("probe rule present without a cgroup level")
+		}
+		return nil
+	}
+	for _, target := range snap.ProbeTargets {
+		port := fmt.Sprintf("%d", target.Port)
+		if !hasRule(rules, func(r Rule) bool {
+			// nft JSON on the lab kernel omits the cgroup level. A compiled
+			// rule still carries it, and a listed rule may only carry the path.
+			levelOK := r.Iif == snap.ProbeLevel || r.Iif == 0
+			return r.Verdict == "accept" && r.Comment == "probe" && r.Daddr == target.IP && r.Dport == port && levelOK && cgroupPath(r.IifName) == cgroupPath(snap.ProbePath)
+		}) {
+			return fmt.Errorf("probe target %s:%s has no cgroup accept", target.IP, port)
+		}
+		if !hasRule(rules, func(r Rule) bool {
+			return r.Verdict == "accept" && r.Comment == "probe_reply" && r.Saddr == target.IP && r.Sport == port && r.CT
+		}) {
+			return fmt.Errorf("probe target %s:%s has no reply accept", target.IP, port)
+		}
 	}
 	return nil
 }
@@ -1011,6 +1067,28 @@ func applyMatch(rule *Rule, raw json.RawMessage) error {
 	}
 	if _, ok := left["ct"]; ok {
 		rule.CT = true
+		return nil
+	}
+	if socket, ok := left["socket"]; ok {
+		var body struct {
+			Key   string `json:"key"`
+			Level int    `json:"level"`
+		}
+		if err := json.Unmarshal(socket, &body); err != nil {
+			return err
+		}
+		if body.Key != "cgroupv2" {
+			return fmt.Errorf("socket match %s level %d", body.Key, body.Level)
+		}
+		path, err := jsonString(match.Right)
+		if err != nil {
+			return err
+		}
+		if path == "" {
+			return fmt.Errorf("socket match %s has no cgroup path", body.Key)
+		}
+		rule.Iif = body.Level
+		rule.IifName = cgroupPath(path)
 		return nil
 	}
 	right, err := jsonString(match.Right)

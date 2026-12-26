@@ -35,6 +35,9 @@ type ProbeConfig struct {
 	BodyLimit        int
 	Identity         string
 	Cgroup           string
+	// Level is the cgroupv2 match level. Zero means no accept is emitted
+	// and the worker does not dial. It is not a compiled default.
+	Level int
 }
 
 // Validate rejects a probe configuration that would have to invent a default.
@@ -53,6 +56,9 @@ func (c ProbeConfig) Validate() error {
 	}
 	if !strings.HasPrefix(c.Cgroup, "/") {
 		return fmt.Errorf("probe cgroup must be an absolute path")
+	}
+	if c.Level < 0 {
+		return fmt.Errorf("probe cgroup level %d is negative", c.Level)
 	}
 	return nil
 }
@@ -189,14 +195,24 @@ func CgroupMatch(text, path string) bool {
 	return false
 }
 
+// cgroupPath is the absolute form of a cgroupv2 path. nftables lists the
+// same path without the leading slash.
+func cgroupPath(path string) string {
+	if path == "" || strings.HasPrefix(path, "/") {
+		return path
+	}
+	return "/" + path
+}
+
 // ProbeAllowed is true only when the process cgroup is exactly the operator
 // path and the installed policy has a cgroupv2 accept for that path.
 func ProbeAllowed(cgroupText, cgroupPath, policy string) bool {
 	if !CgroupMatch(cgroupText, cgroupPath) {
 		return false
 	}
+	want := strings.TrimPrefix(cgroupPath, "/")
 	for _, line := range strings.Split(policy, "\n") {
-		if strings.Contains(line, "cgroupv2") && strings.Contains(line, cgroupPath) && strings.Contains(line, "accept") && !strings.Contains(line, "drop") {
+		if strings.Contains(line, "cgroupv2") && (strings.Contains(line, cgroupPath) || strings.Contains(line, want)) && strings.Contains(line, "accept") && !strings.Contains(line, "drop") {
 			return true
 		}
 	}

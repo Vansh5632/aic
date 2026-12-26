@@ -57,6 +57,8 @@ type networkService struct {
 	NewID                func() string
 	GatewayUID           uint32
 	BridgeOutputIdentity bool
+	ProbePath            string
+	ProbeLevel           int
 	Exposures            exposureRetirer
 	DrainDeadline        time.Duration
 	// Quarantine replaces the kernel quarantine set and returns its listing.
@@ -360,11 +362,34 @@ func (s *networkService) snapshot(ctx context.Context, profile, cidr, bridge str
 		Untouchable: []string{s.BootInet, s.BootBridge, s.QuarantineInet, s.QuarantineBridge},
 		Managed:     managed, Protected: protected, Endpoints: all,
 		GatewayUID: s.GatewayUID, BridgeOutputIdentity: s.BridgeOutputIdentity,
+		ProbePath: s.ProbePath, ProbeLevel: s.ProbeLevel,
 	}
 	if err := s.loadGatewayPolicy(ctx, &snap); err != nil {
 		return network.PolicySnapshot{}, err
 	}
+	if err := s.loadProbePolicy(ctx, &snap); err != nil {
+		return network.PolicySnapshot{}, err
+	}
 	return snap, nil
+}
+
+func (s *networkService) loadProbePolicy(ctx context.Context, snap *network.PolicySnapshot) error {
+	if s.DB == nil || snap.ProbeLevel <= 0 {
+		snap.ProbeTargets = nil
+		return nil
+	}
+	rows, err := s.DB.Queries().ListProbePolicyTargets(ctx)
+	if err != nil {
+		return err
+	}
+	stale := s.staleEndpoints()
+	for _, row := range rows {
+		if _, ok := stale[row.ID]; ok {
+			continue
+		}
+		snap.ProbeTargets = append(snap.ProbeTargets, network.ProbeTarget{IP: row.Ipv4, Port: int(row.Port)})
+	}
+	return nil
 }
 
 func (s *networkService) loadGatewayPolicy(ctx context.Context, snap *network.PolicySnapshot) error {
@@ -697,7 +722,30 @@ func (s *networkService) DeclareService(ctx context.Context, req *apiv1.DeclareS
 	if err != nil {
 		return "", "", err
 	}
+	if err := s.publishDeclaredService(ctx, req.GetEnvironmentId()); err != nil {
+		return "", "", err
+	}
 	return id, alias, nil
+}
+
+func (s *networkService) publishDeclaredService(ctx context.Context, environmentID string) error {
+	row, err := s.DB.Queries().GetLiveAttachmentByEnvironment(ctx, environmentID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if row.Authorization != string(network.AuthAuthorized) {
+		return nil
+	}
+	if err := gateway.MaterializeEndpoint(ctx, s.DB, s.NewID, row, s.Now()); err != nil {
+		return err
+	}
+	if s.Apply == nil || !s.firewallReady.Load() {
+		return nil
+	}
+	return s.ReapplyPolicy(ctx)
 }
 
 func (s *networkService) policyVerified(ctx context.Context, op sqlcgen.Operation) (bool, error) {
@@ -793,6 +841,11 @@ func (s *networkService) authorizeAttachment(ctx context.Context, row sqlcgen.Ne
 	}
 	if err := gateway.MaterializeEndpoint(ctx, s.DB, s.NewID, updated, s.Now()); err != nil {
 		return err
+	}
+	if s.Apply != nil {
+		if _, err := s.applyPolicy(ctx); err != nil {
+			return err
+		}
 	}
 	if s.Exposures != nil {
 		_ = s.Exposures.Reconcile(ctx)

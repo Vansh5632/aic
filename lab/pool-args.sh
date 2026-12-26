@@ -41,6 +41,7 @@ AIC_POOL_ARGS=(
   --probe-body-limit "$PROBE_BODY_LIMIT"
   --probe-identity "$PROBE_IDENTITY"
   --probe-cgroup "$PROBE_CGROUP"
+  --probe-cgroup-level "$PROBE_LEVEL"
   --fw-bridge-prefix "$FW_BRIDGE_PREFIX"
   --reconcile-period "$RECONCILE_PERIOD"
   --drift-interval "$DRIFT_INTERVAL"

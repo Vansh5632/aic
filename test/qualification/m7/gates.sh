@@ -24,6 +24,10 @@ if ! id aic-gateway >/dev/null 2>&1; then
 fi
 # shellcheck disable=SC1091
 source "$dir/pool-args.sh"
+# nftables refuses a cgroupv2 match whose path is absent.
+if [[ -n "${PROBE_LEVEL:-}" && "${PROBE_LEVEL}" != 0 && -n "${PROBE_CGROUP:-}" ]]; then
+  mkdir -p "/sys/fs/cgroup${PROBE_CGROUP}"
+fi
 
 fails=0
 pid=""
@@ -596,12 +600,13 @@ fi
 
 sleep 12
 obs="$(sql "SELECT observation FROM service_endpoints")"
-if nft list ruleset 2>/dev/null | grep -q cgroupv2; then
-  fail "VG-03 the lab fixture emitted a probe accept without a cgroup level"
+rules="$(nft list ruleset 2>/dev/null || true)"
+if [[ "$rules" != *cgroupv2* || "$rules" != *'comment "probe"'* ]]; then
+  fail "VG-03 the ruleset has no probe accept for the verified service"
 elif [[ "$obs" == *READY* || "$obs" == *REACHABLE* ]]; then
   fail "VG-03 a probe marked the service ready without a dial identity"
 else
-  pass "VG-03 readiness stayed unknown and the ruleset has no probe accept"
+  pass "VG-03 readiness stayed unknown and the ruleset has a probe accept"
 fi
 
 spare="m7s$$"

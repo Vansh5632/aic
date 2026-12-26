@@ -114,10 +114,28 @@ WHERE id = ? AND generation = ? AND probe_sequence = ? AND observation != 'STOPP
 
 -- name: ListProbeTargets :many
 SELECT e.id, e.generation, e.address, e.observation, e.success_streak, e.failure_streak,
-  e.probe_sequence, e.attachment_id, d.port, d.protocol, d.path, d.revision, d.success_status
+  e.probe_sequence, e.attachment_id, e.updated_at, d.port, d.protocol, d.path, d.revision, d.success_status
 FROM service_endpoints e
 JOIN service_definitions d ON d.id = e.definition_id
 WHERE e.observation NOT IN ('STOPPED', 'UNBOUND');
+
+-- name: ListProbePolicyTargets :many
+SELECT a.id, a.ipv4, d.port, a.mac, a.veth_index
+FROM network_attachments a
+JOIN service_definitions d
+  ON d.environment_id = a.environment_id AND d.network_id = a.network_id
+WHERE a.authorization = 'AUTHORIZED'
+  AND a.state = 'ATTACHED'
+  AND a.ipv4 != ''
+  AND a.veth_index > 0;
+
+-- name: GetLiveAttachmentByEnvironment :one
+SELECT id, project_id, environment_id, network_id, runtime_id, generation, state, created_at,
+  authorization, ipv4, mac, veth_name, veth_index, policy_generation, verified_at, role
+FROM network_attachments
+WHERE environment_id = ? AND state = 'ATTACHED'
+ORDER BY generation DESC, created_at DESC, rowid DESC
+LIMIT 1;
 
 -- name: GetNetworkRequest :one
 SELECT project_id, operation_type, idempotency_key, fingerprint, resource_id, operation_id, created_at

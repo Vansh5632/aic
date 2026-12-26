@@ -15,7 +15,7 @@ import (
 
 // watchNetworks treats events as hints. A hint inspects immediately and does
 // not wait for the reconcile period, and it does not run probes. Probes run
-// only on the operator period, after drift inspection.
+// on the operator probe interval.
 func watchNetworks(ctx context.Context, nets *networkService, docker *broker.Client, cfg network.DaemonConfig) {
 	ticker := time.NewTicker(cfg.Reconcile)
 	defer ticker.Stop()
@@ -56,7 +56,6 @@ func watchNetworks(ctx context.Context, nets *networkService, docker *broker.Cli
 				continue
 			}
 			_ = nets.authorizePending(ctx)
-			_ = probeServices(ctx, nets, cfg)
 			if nets.Exposures != nil {
 				_ = nets.Exposures.Reconcile(ctx)
 			}
@@ -86,6 +85,60 @@ func commandHints(ctx context.Context, note func(), name string, args ...string)
 	}
 }
 
+// watchProbes expires stale observations and runs probes on the operator interval.
+func watchProbes(ctx context.Context, nets *networkService, cfg network.DaemonConfig) {
+	if cfg.Probe.Interval <= 0 {
+		return
+	}
+	_ = expireObservations(ctx, nets, cfg.Probe.Freshness)
+	_ = probeServices(ctx, nets, cfg)
+	ticker := time.NewTicker(cfg.Probe.Interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			closed, err := nets.DB.Closed(ctx)
+			if err != nil || closed {
+				continue
+			}
+			_ = expireObservations(ctx, nets, cfg.Probe.Freshness)
+			_ = probeServices(ctx, nets, cfg)
+		}
+	}
+}
+
+func expireObservations(ctx context.Context, nets *networkService, freshness time.Duration) error {
+	rows, err := nets.DB.Queries().ListProbeTargets(ctx)
+	if err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	for _, row := range rows {
+		updated, err := time.Parse(time.RFC3339Nano, row.UpdatedAt)
+		if err != nil {
+			updated, err = time.Parse(time.RFC3339, row.UpdatedAt)
+		}
+		if err != nil {
+			continue
+		}
+		health := network.Expire(network.Health{
+			State: network.Observation(row.Observation), Success: int(row.SuccessStreak),
+			Failure: int(row.FailureStreak), Sequence: row.ProbeSequence,
+		}, now.Sub(updated), freshness)
+		if health.State == network.Observation(row.Observation) && health.Sequence == row.ProbeSequence {
+			continue
+		}
+		_, _ = nets.DB.Queries().UpdateServiceObservation(ctx, sqlcgen.UpdateServiceObservationParams{
+			Observation: string(health.State), UpdatedAt: now.Format(time.RFC3339Nano),
+			SuccessStreak: int64(health.Success), FailureStreak: int64(health.Failure), ProbeSequence: health.Sequence,
+			ID: row.ID, Generation: row.Generation, ProbeSequence_2: row.ProbeSequence,
+		})
+	}
+	return nil
+}
+
 func probeServices(ctx context.Context, nets *networkService, cfg network.DaemonConfig) error {
 	text, err := os.ReadFile("/proc/self/cgroup")
 	policyText := ""
@@ -95,7 +148,7 @@ func probeServices(ctx context.Context, nets *networkService, cfg network.Daemon
 			policyText = string(body)
 		}
 	}
-	allowed := err == nil && network.ProbeAllowed(string(text), cfg.Probe.Cgroup, policyText)
+	allowed := cfg.Probe.Level > 0 && err == nil && network.ProbeAllowed(string(text), cfg.Probe.Cgroup, policyText)
 	rows, err := nets.DB.Queries().ListProbeTargets(ctx)
 	if err != nil {
 		return err

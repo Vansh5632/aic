@@ -115,6 +115,39 @@ func (q *Queries) GetAttachmentByEnvironment(ctx context.Context, arg GetAttachm
 	return i, err
 }
 
+const getLiveAttachmentByEnvironment = `-- name: GetLiveAttachmentByEnvironment :one
+SELECT id, project_id, environment_id, network_id, runtime_id, generation, state, created_at,
+  authorization, ipv4, mac, veth_name, veth_index, policy_generation, verified_at, role
+FROM network_attachments
+WHERE environment_id = ? AND state = 'ATTACHED'
+ORDER BY generation DESC, created_at DESC, rowid DESC
+LIMIT 1
+`
+
+func (q *Queries) GetLiveAttachmentByEnvironment(ctx context.Context, environmentID string) (NetworkAttachment, error) {
+	row := q.db.QueryRowContext(ctx, getLiveAttachmentByEnvironment, environmentID)
+	var i NetworkAttachment
+	err := row.Scan(
+		&i.ID,
+		&i.ProjectID,
+		&i.EnvironmentID,
+		&i.NetworkID,
+		&i.RuntimeID,
+		&i.Generation,
+		&i.State,
+		&i.CreatedAt,
+		&i.Authorization,
+		&i.Ipv4,
+		&i.Mac,
+		&i.VethName,
+		&i.VethIndex,
+		&i.PolicyGeneration,
+		&i.VerifiedAt,
+		&i.Role,
+	)
+	return i, err
+}
+
 const getNetworkInstance = `-- name: GetNetworkInstance :one
 SELECT id, project_id, network_id, generation, docker_id, subnet, bridge_name, state, operation_id, created_at
 FROM network_instances WHERE network_id = ? AND generation = ?
@@ -758,9 +791,57 @@ func (q *Queries) ListOccupiedSubnets(ctx context.Context) ([]SubnetAllocation, 
 	return items, nil
 }
 
+const listProbePolicyTargets = `-- name: ListProbePolicyTargets :many
+SELECT a.id, a.ipv4, d.port, a.mac, a.veth_index
+FROM network_attachments a
+JOIN service_definitions d
+  ON d.environment_id = a.environment_id AND d.network_id = a.network_id
+WHERE a.authorization = 'AUTHORIZED'
+  AND a.state = 'ATTACHED'
+  AND a.ipv4 != ''
+  AND a.veth_index > 0
+`
+
+type ListProbePolicyTargetsRow struct {
+	ID        string
+	Ipv4      string
+	Port      int64
+	Mac       string
+	VethIndex int64
+}
+
+func (q *Queries) ListProbePolicyTargets(ctx context.Context) ([]ListProbePolicyTargetsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listProbePolicyTargets)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListProbePolicyTargetsRow
+	for rows.Next() {
+		var i ListProbePolicyTargetsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Ipv4,
+			&i.Port,
+			&i.Mac,
+			&i.VethIndex,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listProbeTargets = `-- name: ListProbeTargets :many
 SELECT e.id, e.generation, e.address, e.observation, e.success_streak, e.failure_streak,
-  e.probe_sequence, e.attachment_id, d.port, d.protocol, d.path, d.revision, d.success_status
+  e.probe_sequence, e.attachment_id, e.updated_at, d.port, d.protocol, d.path, d.revision, d.success_status
 FROM service_endpoints e
 JOIN service_definitions d ON d.id = e.definition_id
 WHERE e.observation NOT IN ('STOPPED', 'UNBOUND')
@@ -775,6 +856,7 @@ type ListProbeTargetsRow struct {
 	FailureStreak int64
 	ProbeSequence int64
 	AttachmentID  string
+	UpdatedAt     string
 	Port          int64
 	Protocol      string
 	Path          string
@@ -800,6 +882,7 @@ func (q *Queries) ListProbeTargets(ctx context.Context) ([]ListProbeTargetsRow, 
 			&i.FailureStreak,
 			&i.ProbeSequence,
 			&i.AttachmentID,
+			&i.UpdatedAt,
 			&i.Port,
 			&i.Protocol,
 			&i.Path,
