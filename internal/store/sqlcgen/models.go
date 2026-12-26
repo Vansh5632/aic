@@ -132,6 +132,14 @@ type ExposureRoute struct {
 	CreatedAt           string
 }
 
+type FirewallVerification struct {
+	ID                int64
+	BootID            string
+	OperationalDigest string
+	QuarantineDigest  string
+	VerifiedAt        string
+}
+
 type GatewayDestinationGrant struct {
 	ID              string
 	ProjectID       string

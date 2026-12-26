@@ -22,3 +22,16 @@ WHERE environment_id = ? AND desired_revision = ?;
 -- name: ListOpenQuarantines :many
 SELECT id, scope, resource_id, generation, reason, state, detected_at, verified_at, resolved_at
 FROM quarantine_records WHERE state != 'RELEASED' ORDER BY detected_at, id;
+
+-- name: GetFirewallVerification :one
+SELECT id, boot_id, operational_digest, quarantine_digest, verified_at
+FROM firewall_verification WHERE id = 1;
+
+-- name: PutFirewallVerification :exec
+INSERT INTO firewall_verification (id, boot_id, operational_digest, quarantine_digest, verified_at)
+VALUES (1, ?, ?, ?, ?)
+ON CONFLICT (id) DO UPDATE SET
+  boot_id = excluded.boot_id,
+  operational_digest = excluded.operational_digest,
+  quarantine_digest = excluded.quarantine_digest,
+  verified_at = excluded.verified_at;

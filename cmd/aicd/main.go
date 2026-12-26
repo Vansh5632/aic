@@ -122,6 +122,9 @@ func main() {
 	quarantineInet := flag.String("fw-quarantine-inet-table", "", "Quarantine inet nft table name")
 	quarantineBridge := flag.String("fw-quarantine-bridge-table", "", "Quarantine bridge nft table name")
 	quarantinePriority := flag.String("fw-quarantine-priority", "", "Quarantine hook priority expression")
+	driftInterval := flag.Duration("drift-interval", 0, "How often firewall and bridge drift is inspected")
+	driftTimeout := flag.Duration("drift-timeout", 0, "How long one drift inspection may wait")
+	driftStale := flag.Duration("drift-stale-limit", 0, "How long a missing inspection may last before traffic is blocked")
 	removeTimeout := flag.Duration("network-remove-timeout", 0, "Bound on one network removal")
 	exposurePortMin := flag.Int("exposure-port-min", 0, "First host port in the exposure pool")
 	exposurePortMax := flag.Int("exposure-port-max", 0, "Last host port in the exposure pool")
@@ -159,6 +162,7 @@ func main() {
 		"fw-bridge-table", "fw-bridge-chain", "fw-bridge-priority",
 		"fw-boot-inet-table", "fw-boot-bridge-table", "fw-boot-priority",
 		"fw-quarantine-inet-table", "fw-quarantine-bridge-table", "fw-quarantine-priority",
+		"drift-interval", "drift-timeout", "drift-stale-limit",
 		"network-remove-timeout",
 		"exposure-port-min", "exposure-port-max", "exposure-drain-deadline",
 		"gateway-socket", "gateway-uid", "gateway-gid",
@@ -212,6 +216,7 @@ func main() {
 			},
 			BootInetTable: *bootInet, BootBridgeTable: *bootBridge, BootPriority: *bootPriority,
 			QuarantineInet: *quarantineInet, QuarantineBridge: *quarantineBridge, QuarantinePriority: *quarantinePriority,
+			Drift: network.DriftConfig{Interval: *driftInterval, Timeout: *driftTimeout, Stale: *driftStale},
 		},
 		Exposure: gateway.Config{
 			PortMin: *exposurePortMin, PortMax: *exposurePortMax, DrainDeadline: *exposureDrain,
@@ -491,10 +496,14 @@ func run(cfg daemonConfig) error {
 		Hooks: cfg.Network.Hooks, Resolver: cfg.Network.Resolver, Timeout: cfg.Network.RemoveTimeout,
 		BootInet: cfg.Network.BootInetTable, BootBridge: cfg.Network.BootBridgeTable,
 		QuarantineInet: cfg.Network.QuarantineInet, QuarantineBridge: cfg.Network.QuarantineBridge,
-		Apply:       applyFirewall(cfg.Network.Helper, cfg.Network.Dir, cfg.Network.Hooks.InetTable, cfg.Network.Hooks.BridgeTable),
-		RetireBoot:  retireBoot(cfg.Network.Helper, cfg.Network.BootInetTable, cfg.Network.BootBridgeTable),
-		Quarantine:  quarantineFirewall(cfg.Network),
-		GuardLoaded: guardLoaded(cfg.Network.Helper, cfg.Network.BootInetTable, cfg.Network.BootBridgeTable),
+		QuarantinePriority: cfg.Network.QuarantinePriority,
+		Apply:              applyFirewall(cfg.Network.Helper, cfg.Network.Dir, cfg.Network.Hooks.InetTable, cfg.Network.Hooks.BridgeTable),
+		RetireBoot:         retireBoot(cfg.Network.Helper, cfg.Network.BootInetTable, cfg.Network.BootBridgeTable),
+		Quarantine:         quarantineFirewall(cfg.Network),
+		GuardLoaded:        guardLoaded(cfg.Network.Helper, cfg.Network.BootInetTable, cfg.Network.BootBridgeTable),
+		Inspect:            inspectFirewall(cfg.Network.Helper),
+		BootID:             strings.TrimSpace(string(bootID)),
+		Drift:              cfg.Network.Drift,
 		EndpointCurrent: func(ctx context.Context, networkID, containerID string, saved journal.Endpoint) (bool, error) {
 			return docker.EndpointCurrent(ctx, networkID, containerID, broker.EndpointView{IP: saved.IP, MAC: saved.MAC, Veth: saved.Veth, IfIndex: saved.IfIndex})
 		},
@@ -563,6 +572,7 @@ func run(cfg daemonConfig) error {
 	go reconcile(ctx, loop)
 	go watchPressure(ctx, catalog, cfg.Host)
 	go watchNetworks(ctx, nets, docker, cfg.Network)
+	go watchDrift(ctx, nets, func(ctx context.Context, note func()) { _ = docker.WatchHints(ctx, note) }, cfg.Network)
 	srv := api.NewGRPCServer(api.BuildInfo{Version: buildinfo.Version, Commit: buildinfo.Commit}, catalog, loop, files, nets)
 	apiv1.RegisterExposureServiceServer(srv, &api.ExposureAPI{Exposures: exposures})
 	apiv1.RegisterBackupServiceServer(srv, &api.BackupAPI{Exports: exports})

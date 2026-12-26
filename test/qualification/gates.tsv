@@ -205,8 +205,35 @@ VG-06	host reboot and power cut	reboot	PASS ADR-0011 Docker crash: the environme
 VG-06	host reboot and power cut	reboot	PASS ADR-0011 Docker crash: the environment stays stopped in the same boot
 VG-06	host reboot and power cut	reboot	PASS VG-06 Docker crash: no witness frame passed
 VG-06	host reboot and power cut	reboot	PASS VG-06 Docker crash: an owner start works again
+VG-06	damaged rules and a missing bridge	drift	PASS VG-06 drift settings that miss the 10 second limit are refused
+VG-06	damaged rules and a missing bridge	drift	PASS VG-06 aicd listened with the drift settings
+VG-06	damaged rules and a missing bridge	drift	PASS VG-06 the connected environments started
+VG-06	damaged rules and a missing bridge	drift	PASS VG-06 an added accept blocked every managed network
+VG-06	damaged rules and a missing bridge	drift	PASS VG-06 an added accept stayed while repair waited
+VG-06	damaged rules and a missing bridge	drift	PASS VG-06 an added accept was repaired
+VG-06	damaged rules and a missing bridge	drift	PASS VG-06 a deleted rule blocked every managed network
+VG-06	damaged rules and a missing bridge	drift	PASS VG-06 a deleted rule stayed gone while repair waited
+VG-06	damaged rules and a missing bridge	drift	PASS VG-06 a deleted rule was repaired
+VG-06	damaged rules and a missing bridge	drift	PASS VG-06 a replaced rule blocked every managed network
+VG-06	damaged rules and a missing bridge	drift	PASS VG-06 a replaced rule stayed while repair waited
+VG-06	damaged rules and a missing bridge	drift	PASS VG-06 a replaced rule was repaired
+VG-06	damaged rules and a missing bridge	drift	PASS VG-06 a changed chain priority blocked every managed network
+VG-06	damaged rules and a missing bridge	drift	PASS VG-06 a changed chain priority stayed while repair waited
+VG-06	damaged rules and a missing bridge	drift	PASS VG-06 a changed chain priority was repaired
+VG-06	damaged rules and a missing bridge	drift	PASS VG-06 deleted operational tables blocked every managed network
+VG-06	damaged rules and a missing bridge	drift	PASS VG-06 deleted operational tables was repaired
+VG-06	damaged rules and a missing bridge	drift	PASS VG-06 a missing bridge is quarantined
+VG-06	damaged rules and a missing bridge	drift	PASS VG-06 a missing bridge is blocked in the kernel
+VG-06	damaged rules and a missing bridge	drift	PASS VG-06 only the missing bridge is quarantined
+VG-06	damaged rules and a missing bridge	drift	PASS VG-06 damaged rules beside a missing bridge blocked every managed network
+VG-06	damaged rules and a missing bridge	drift	PASS VG-06 the missing bridge stayed quarantined during the rule fault
+VG-06	damaged rules and a missing bridge	drift	PASS VG-06 damaged rules beside a missing bridge was repaired
+VG-06	damaged rules and a missing bridge	drift	PASS VG-06 the missing bridge stayed quarantined after the rule repair
+VG-06	damaged rules and a missing bridge	drift	PASS VG-06 a deleted quarantine table is put back
+VG-06	damaged rules and a missing bridge	drift	PASS VG-06 the restored quarantine is in the kernel
+VG-06	damaged rules and a missing bridge	drift	PASS VG-06 the missing bridge stayed quarantined after the table was restored
 VG-06	unplanned interface reuse	-	stage 8: needs drift containment first
-VG-06	drift detection, containment and recovery times	-	stages 4 and 5
+VG-06	drift detection, containment and recovery times	-	stage 8: the timed measurement has not been run
 VG-07	slices and placement	m6	PASS VG-07 workload cgroup parent is the project slice
 VG-07	slices and placement	m6	PASS VG-07 sidecar cgroup parent is platform-control.slice
 VG-07	slices and placement	m6	PASS VG-07 workload cgroup is under the project slice

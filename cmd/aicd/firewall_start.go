@@ -15,11 +15,11 @@ import (
 // ruleFaults are the quarantine reasons caused by the platform's own rules. A
 // verified rebuild releases them. The other reasons concern the bridge itself
 // and stay until `aic network recover`.
-var ruleFaults = map[string]bool{"policy_unverified": true, "boot_guard": true, "endpoint_unverified": true}
+var ruleFaults = map[string]bool{"policy_unverified": true, "boot_guard": true, "endpoint_unverified": true, "policy_drift": true}
 
 // FirewallReady reports whether connected environments may start.
 func (s *networkService) FirewallReady() bool {
-	return s.firewallReady.Load() && !s.quarantineWide.Load()
+	return s.firewallReady.Load() && !s.quarantineWide.Load() && !s.inspectUnknown.Load()
 }
 
 // StartFirewall rebuilds the host firewall from the database and removes the
@@ -78,6 +78,8 @@ func (s *networkService) StartFirewall(ctx context.Context) error {
 		}
 	}
 	s.firewallReady.Store(true)
+	s.inspectUnknown.Store(false)
+	s.lastGood.Store(s.Now().UnixNano())
 	// With no managed network there is nothing to open. The guard stays until
 	// the first network is verified.
 	if len(live) > 0 {

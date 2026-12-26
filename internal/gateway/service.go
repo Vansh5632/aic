@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	apiv1 "github.com/vansh5632/aic/gen/go/api/v1"
@@ -67,6 +68,11 @@ type Service struct {
 	Inspect Inspector
 	Now     func() time.Time
 	NewID   func() string
+
+	// mu keeps realize, reconcile, and retirement from overlapping. A second
+	// activate that sees a PENDING route retires it, so an in-progress grant
+	// would be revoked before it could become VERIFIED.
+	mu sync.Mutex
 }
 
 func (s *Service) now() time.Time {
@@ -167,7 +173,10 @@ func (s *Service) Expose(ctx context.Context, req *apiv1.ExposeRequest) (*apiv1.
 	if err != nil {
 		return nil, err
 	}
-	if err := s.realize(ctx, exposure.ID); err != nil {
+	s.mu.Lock()
+	err = s.realize(ctx, exposure.ID)
+	s.mu.Unlock()
+	if err != nil {
 		return nil, err
 	}
 	return s.view(ctx, exposure.ID)
@@ -594,7 +603,10 @@ func (s *Service) retire(ctx context.Context, id, key, opType string, desired Ex
 		return nil, err
 	}
 	deadline := s.now().Add(s.Config.DrainDeadline)
-	if _, err := s.retireExposure(ctx, exposure, mode, deadline); err != nil {
+	s.mu.Lock()
+	_, err = s.retireExposure(ctx, exposure, mode, deadline)
+	s.mu.Unlock()
+	if err != nil {
 		return nil, err
 	}
 	return s.view(ctx, id)
@@ -603,6 +615,8 @@ func (s *Service) retire(ctx context.Context, id, key, opType string, desired Ex
 // RetireEnvironment is ADR-0002 step 1. It returns true only after gateway
 // references are gone or the gateway has been fenced.
 func (s *Service) RetireEnvironment(ctx context.Context, envID string, runtimeGen int64, mode string, deadline time.Time) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	rows, err := s.DB.Queries().ListLiveExposuresByEnvironment(ctx, envID)
 	if err != nil {
 		return false, err
@@ -628,6 +642,8 @@ func (s *Service) RetireEnvironment(ctx context.Context, envID string, runtimeGe
 
 // RetireNetwork revokes exposures on one network.
 func (s *Service) RetireNetwork(ctx context.Context, networkID, mode string, deadline time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	rows, err := s.DB.Queries().ListLiveExposuresByNetwork(ctx, networkID)
 	if err != nil {
 		return err
@@ -831,6 +847,8 @@ func (s *Service) fence(ctx context.Context) error {
 // Reconcile revalidates listeners and routes. It does not trust saved state.
 // One failed exposure does not stop the others.
 func (s *Service) Reconcile(ctx context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	rows, err := s.DB.Queries().ListLiveExposures(ctx)
 	if err != nil {
 		return err

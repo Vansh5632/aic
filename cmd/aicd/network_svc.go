@@ -45,6 +45,7 @@ type networkService struct {
 	BootBridge           string
 	QuarantineInet       string
 	QuarantineBridge     string
+	QuarantinePriority   string
 	Resolver             string
 	Timeout              time.Duration
 	Apply                func(string) ([]byte, error)
@@ -62,6 +63,10 @@ type networkService struct {
 	// EndpointCurrent reports whether a saved endpoint is still that container's
 	// interface. An error means unknown.
 	EndpointCurrent func(ctx context.Context, networkID, containerID string, saved journal.Endpoint) (bool, error)
+	// Inspect lists one platform ruleset. An error means nftables did not answer.
+	Inspect func(inetTable, bridgeTable string) ([]byte, error)
+	BootID  string
+	Drift   network.DriftConfig
 
 	policyMu       sync.Mutex
 	quarantineMu   sync.Mutex
@@ -69,6 +74,8 @@ type networkService struct {
 	firewallReady  atomic.Bool
 	quarantineWide atomic.Bool
 	stale          atomic.Pointer[map[string]network.EndpointIdentity]
+	inspectUnknown atomic.Bool
+	lastGood       atomic.Int64
 }
 
 type exposureRetirer interface {
@@ -682,28 +689,6 @@ func (s *networkService) DeclareService(ctx context.Context, req *apiv1.DeclareS
 		return "", "", err
 	}
 	return id, alias, nil
-}
-
-// inspectDrift quarantines a network whose bridge is missing or replaced. No
-// answer from Docker is unknown, not drift.
-func (s *networkService) inspectDrift(ctx context.Context) error {
-	live, err := s.liveNetworks(ctx)
-	if err != nil {
-		return err
-	}
-	for _, item := range live {
-		if !item.settled() {
-			continue
-		}
-		drifted, err := s.bridgeDrifted(ctx, item)
-		if err != nil || !drifted {
-			continue
-		}
-		if err := s.noteQuarantine(ctx, item.res.ID, item.res.Generation, "drift"); err != nil {
-			log.Printf("quarantine %s: %v", item.res.ID, err)
-		}
-	}
-	return nil
 }
 
 func (s *networkService) policyVerified(ctx context.Context, op sqlcgen.Operation) (bool, error) {

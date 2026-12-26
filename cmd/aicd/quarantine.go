@@ -122,6 +122,9 @@ func (s *networkService) syncQuarantine(ctx context.Context, release map[string]
 	if wide {
 		return fmt.Errorf("every managed network is blocked, because the narrow quarantine was not confirmed: %w", err)
 	}
+	if err := s.recordQuarantineDigest(ctx, scope); err != nil {
+		return err
+	}
 	for _, row := range drop {
 		if err := s.moveQuarantine(ctx, row, network.EvQReleaseVerified); err != nil {
 			return err
@@ -189,6 +192,42 @@ func (s *networkService) moveQuarantine(ctx context.Context, row *sqlcgen.Quaran
 	}
 	row.State = string(next)
 	return nil
+}
+
+func (s *networkService) recordQuarantineDigest(ctx context.Context, scope network.QuarantineScope) error {
+	digest, err := s.quarantineDigest(scope)
+	if err != nil {
+		return err
+	}
+	if s.BootID == "" {
+		return nil
+	}
+	operational := ""
+	if row, err := s.DB.Queries().GetFirewallVerification(ctx); err == nil {
+		operational = row.OperationalDigest
+	}
+	if operational == "" {
+		return nil
+	}
+	return s.DB.Queries().PutFirewallVerification(ctx, sqlcgen.PutFirewallVerificationParams{
+		BootID: s.BootID, OperationalDigest: operational, QuarantineDigest: digest,
+		VerifiedAt: s.stamp(),
+	})
+}
+
+func (s *networkService) quarantineDigest(scope network.QuarantineScope) (string, error) {
+	if scope.Empty() {
+		return network.RulesDigest([]byte(`{"nftables":[]}`))
+	}
+	body, err := network.QuarantineGuard(s.QuarantineInet, s.QuarantineBridge, s.QuarantinePriority, s.BridgePrefix, scope)
+	if err != nil {
+		return "", err
+	}
+	listing, err := network.ListingFromText(body)
+	if err != nil {
+		return "", err
+	}
+	return network.RulesDigest(listing)
 }
 
 func (s *networkService) stamp() string { return s.Now().UTC().Format(time.RFC3339Nano) }

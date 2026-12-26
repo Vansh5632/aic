@@ -89,7 +89,7 @@ func inspect(args []string) int {
 		fmt.Fprintln(os.Stderr, "inet table and bridge table are required")
 		return 2
 	}
-	out, err := observed(*inetTable, *bridgeTable)
+	out, err := inspectTables(*inetTable, *bridgeTable)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
@@ -270,6 +270,49 @@ func deleteTables(inetTable, bridgeTable string) int {
 		return 1
 	}
 	return 0
+}
+
+// inspectTables lists both tables. A missing table is an empty listing, not an
+// error, so a deleted ruleset is drift rather than silence.
+func inspectTables(inetTable, bridgeTable string) ([]byte, error) {
+	loaded, err := nft("-j", "list", "tables")
+	if err != nil {
+		return nil, err
+	}
+	var doc struct {
+		NFTables []struct {
+			Table struct{ Family, Name string }
+		}
+	}
+	if err := json.Unmarshal([]byte(loaded), &doc); err != nil {
+		return nil, err
+	}
+	haveInet, haveBridge := false, false
+	for _, item := range doc.NFTables {
+		if item.Table.Family == "inet" && item.Table.Name == inetTable {
+			haveInet = true
+		}
+		if item.Table.Family == "bridge" && item.Table.Name == bridgeTable {
+			haveBridge = true
+		}
+	}
+	empty := []byte(`{"nftables":[]}`)
+	inet, bridge := empty, empty
+	if haveInet {
+		text, err := nft("-j", "list", "table", "inet", inetTable)
+		if err != nil {
+			return nil, err
+		}
+		inet = []byte(text)
+	}
+	if haveBridge {
+		text, err := nft("-j", "list", "table", "bridge", bridgeTable)
+		if err != nil {
+			return nil, err
+		}
+		bridge = []byte(text)
+	}
+	return mergeJSON(inet, bridge)
 }
 
 func observed(inetTable, bridgeTable string) ([]byte, error) {

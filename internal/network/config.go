@@ -24,11 +24,45 @@ type DaemonConfig struct {
 	QuarantineInet     string
 	QuarantineBridge   string
 	QuarantinePriority string
+	Drift              DriftConfig
+}
+
+// DriftConfig is the separate drift inspection. The values are required.
+// They are not compiled defaults.
+type DriftConfig struct {
+	Interval time.Duration
+	Timeout  time.Duration
+	Stale    time.Duration
+}
+
+// Validate rejects settings that cannot meet the 10 second detection limit
+// and the 15 second containment limit. A change is seen only after the next
+// inspection finishes, and containment still has to install the quarantine.
+func (c DriftConfig) Validate() error {
+	if c.Interval <= 0 || c.Timeout <= 0 || c.Stale <= 0 {
+		return fmt.Errorf("drift interval, drift timeout, and drift stale limit are required")
+	}
+	if c.Interval+c.Timeout > 10*time.Second {
+		return fmt.Errorf("drift interval plus timeout must be at most 10 seconds")
+	}
+	if c.Interval+2*c.Timeout > 15*time.Second {
+		return fmt.Errorf("drift interval plus two timeouts must be at most 15 seconds")
+	}
+	if c.Stale > 10*time.Second {
+		return fmt.Errorf("drift stale limit must be at most 10 seconds")
+	}
+	if c.Stale < c.Timeout {
+		return fmt.Errorf("drift stale limit must be at least the drift timeout")
+	}
+	return nil
 }
 
 // Validate rejects a configuration that would need a compiled default.
 func (c DaemonConfig) Validate() (Interval, error) {
 	if err := c.Probe.Validate(); err != nil {
+		return Interval{}, err
+	}
+	if err := c.Drift.Validate(); err != nil {
 		return Interval{}, err
 	}
 	if c.Reconcile <= 0 || c.RemoveTimeout <= 0 || c.Helper == "" || c.Dir == "" {

@@ -45,6 +45,24 @@ func (q *Queries) GetEnvironmentStart(ctx context.Context, environmentID string)
 	return i, err
 }
 
+const getFirewallVerification = `-- name: GetFirewallVerification :one
+SELECT id, boot_id, operational_digest, quarantine_digest, verified_at
+FROM firewall_verification WHERE id = 1
+`
+
+func (q *Queries) GetFirewallVerification(ctx context.Context) (FirewallVerification, error) {
+	row := q.db.QueryRowContext(ctx, getFirewallVerification)
+	var i FirewallVerification
+	err := row.Scan(
+		&i.ID,
+		&i.BootID,
+		&i.OperationalDigest,
+		&i.QuarantineDigest,
+		&i.VerifiedAt,
+	)
+	return i, err
+}
+
 const listOpenQuarantines = `-- name: ListOpenQuarantines :many
 SELECT id, scope, resource_id, generation, reason, state, detected_at, verified_at, resolved_at
 FROM quarantine_records WHERE state != 'RELEASED' ORDER BY detected_at, id
@@ -110,6 +128,33 @@ func (q *Queries) PutEnvironmentStart(ctx context.Context, arg PutEnvironmentSta
 		arg.Generation,
 		arg.PriorStartedAt,
 		arg.CreatedAt,
+	)
+	return err
+}
+
+const putFirewallVerification = `-- name: PutFirewallVerification :exec
+INSERT INTO firewall_verification (id, boot_id, operational_digest, quarantine_digest, verified_at)
+VALUES (1, ?, ?, ?, ?)
+ON CONFLICT (id) DO UPDATE SET
+  boot_id = excluded.boot_id,
+  operational_digest = excluded.operational_digest,
+  quarantine_digest = excluded.quarantine_digest,
+  verified_at = excluded.verified_at
+`
+
+type PutFirewallVerificationParams struct {
+	BootID            string
+	OperationalDigest string
+	QuarantineDigest  string
+	VerifiedAt        string
+}
+
+func (q *Queries) PutFirewallVerification(ctx context.Context, arg PutFirewallVerificationParams) error {
+	_, err := q.db.ExecContext(ctx, putFirewallVerification,
+		arg.BootID,
+		arg.OperationalDigest,
+		arg.QuarantineDigest,
+		arg.VerifiedAt,
 	)
 	return err
 }

@@ -868,6 +868,58 @@ func (p portInspect) ListenerBound(port int, uid uint32) (bool, error) {
 	return p.fakeInspect.ListenerBound(port, uid)
 }
 
+// A reconcile that runs while expose is still applying the grant must not
+// retire that PENDING route. The reboot suite hit this: expose then failed
+// because the grant was no longer PENDING.
+func TestFR82ReconcileDoesNotRetireAnInProgressGrant(t *testing.T) {
+	svc, seed := newService(t)
+	hold := &holdPolicy{entered: make(chan struct{}), release: make(chan struct{})}
+	svc.Policy = hold
+	svc.Gateway.(*fakeGateway).policy = nil
+
+	exposed := make(chan error, 1)
+	go func() {
+		_, err := svc.Expose(context.Background(), &apiv1.ExposeRequest{
+			IdempotencyKey: "race", ProjectId: seed.project, Alias: "web", ContainerPort: 3000,
+		})
+		exposed <- err
+	}()
+	select {
+	case <-hold.entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("expose did not apply the grant")
+	}
+	reconciled := make(chan error, 1)
+	go func() { reconciled <- svc.Reconcile(context.Background()) }()
+	time.Sleep(50 * time.Millisecond)
+	close(hold.release)
+	if err := <-exposed; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-reconciled; err != nil {
+		t.Fatal(err)
+	}
+	grants, err := svc.DB.Queries().ListLiveGatewayGrants(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(grants) != 1 || grants[0].State != string(GrantVerified) {
+		t.Fatalf("grants %+v", grants)
+	}
+}
+
+type holdPolicy struct {
+	entered chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (p *holdPolicy) ReapplyPolicy(context.Context) error {
+	p.once.Do(func() { close(p.entered) })
+	<-p.release
+	return nil
+}
+
 // One exposure that cannot be reconciled does not leave the others unrepaired.
 func TestFR81ReconcileContinuesPastOneFailedExposure(t *testing.T) {
 	ctx := context.Background()

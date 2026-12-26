@@ -317,8 +317,9 @@ func renderOperational(hooks Hooks, prefix string, rules []Rule) string {
 	inChain := hooks.InetChain + "_in"
 	outChain := hooks.InetChain + "_out"
 	var b strings.Builder
-	fmt.Fprintf(&b, "table inet %s\nflush table inet %s\n", hooks.InetTable, hooks.InetTable)
-	fmt.Fprintf(&b, "table bridge %s\nflush table bridge %s\n", hooks.BridgeTable, hooks.BridgeTable)
+	// Flush keeps an existing chain, so a changed hook or priority would stay.
+	// Delete and recreate in the same transaction replaces the chain as well.
+	b.WriteString(replaceTables(hooks.InetTable, hooks.BridgeTable))
 	fmt.Fprintf(&b, "table inet %s {\n", hooks.InetTable)
 	fmt.Fprintf(&b, "  chain %s {\n    type filter hook forward priority %s; policy accept;\n", hooks.InetChain, hooks.InetPriority)
 	for _, rule := range rules {

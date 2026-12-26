@@ -2,15 +2,14 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/vansh5632/aic/internal/journal"
 	"github.com/vansh5632/aic/internal/network"
@@ -29,38 +28,11 @@ type fakeKernel struct {
 	hide   bool
 }
 
-var nftMatch = regexp.MustCompile(`(meta iifname|iifname|ibrname|oifname|meta iif|meta oif|iif|oif|ether saddr|ether daddr|ether type|arp saddr ip|ip saddr|ip daddr|tcp dport|udp dport|tcp sport|udp sport|meta skuid|ct state) (\{[^}]*\}|"[^"]*"|\S+)`)
-
 func listing(body string) []byte {
-	var rules []map[string]any
-	for _, line := range strings.Split(body, "\n") {
-		_, comment, ok := strings.Cut(line, ` comment "`)
-		if !ok {
-			continue
-		}
-		var expr []any
-		for _, m := range nftMatch.FindAllStringSubmatch(line, -1) {
-			right := strings.Trim(m[2], `"`)
-			var left map[string]any
-			words := strings.Fields(m[1])
-			switch words[0] {
-			case "ether", "ip", "tcp", "udp", "arp":
-				left = map[string]any{"payload": map[string]any{"protocol": words[0], "field": strings.Join(words[1:], " ")}}
-			case "ct":
-				left = map[string]any{"ct": map[string]any{"key": "state"}}
-			default:
-				left = map[string]any{"meta": map[string]any{"key": words[len(words)-1]}}
-			}
-			expr = append(expr, map[string]any{"match": map[string]any{"left": left, "right": right}})
-		}
-		verdict := "drop"
-		if strings.Contains(line, " accept ") {
-			verdict = "accept"
-		}
-		expr = append(expr, map[string]any{verdict: nil})
-		rules = append(rules, map[string]any{"rule": map[string]any{"comment": strings.TrimSuffix(comment, `"`), "expr": expr}})
+	out, err := network.ListingFromText(body)
+	if err != nil {
+		panic(err)
 	}
-	out, _ := json.Marshal(map[string]any{"nftables": rules})
 	return out
 }
 
@@ -145,6 +117,27 @@ func newStart(t *testing.T) *startFixture {
 		return listing(body), nil
 	}
 	f.svc.EndpointCurrent = func(context.Context, string, string, journal.Endpoint) (bool, error) { return f.current, nil }
+	f.svc.BootID = "boot"
+	f.svc.Drift = network.DriftConfig{Interval: 3 * time.Second, Timeout: 3 * time.Second, Stale: 10 * time.Second}
+	f.svc.QuarantinePriority = "filter - 30"
+	f.svc.Inspect = func(inetTable, bridgeTable string) ([]byte, error) {
+		if f.kernel.refuse == "inspect" {
+			return nil, errors.New("nft did not answer")
+		}
+		switch inetTable {
+		case "aic_filter":
+			if f.kernel.policy == "" {
+				return []byte(`{"nftables":[]}`), nil
+			}
+			return listing(f.kernel.policy), nil
+		case "aic_quarantine":
+			if f.kernel.quarantine == "" {
+				return []byte(`{"nftables":[]}`), nil
+			}
+			return listing(f.kernel.quarantine), nil
+		}
+		return nil, errors.New("unknown table")
+	}
 	digest := strings.Repeat("a", 64)
 	f.exec(`INSERT INTO network_resources (id, project_id, name, profile, state, generation, quarantined, created_at) VALUES
 		('n1','p','one','INTERNAL','READY',1,0,'t'), ('n2','p','two','INTERNAL','READY',1,0,'t')`)
@@ -248,11 +241,14 @@ func TestVG06NoAnswerFromDockerIsNotDrift(t *testing.T) {
 	f := newStart(t)
 	f.bridges.down = true
 	f.start(false)
-	if err := f.svc.inspectDrift(context.Background()); err != nil {
-		t.Fatal(err)
+	if err := f.svc.inspectDriftPass(context.Background()); err == nil {
+		t.Fatal("a missing answer was treated as a finished inspection")
 	}
 	if got := f.reasons(); len(got) != 0 {
 		t.Fatalf("quarantined without an answer: %v", got)
+	}
+	if f.svc.FirewallReady() {
+		t.Fatal("connected starts stayed open without an answer")
 	}
 	f.bridges.down = false
 	f.start(true)

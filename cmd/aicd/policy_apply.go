@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/vansh5632/aic/internal/network"
 	"github.com/vansh5632/aic/internal/store/sqlcgen"
@@ -85,6 +86,10 @@ type policyDigests struct {
 func (s *networkService) applyPolicy(ctx context.Context) (policyDigests, error) {
 	s.policyMu.Lock()
 	defer s.policyMu.Unlock()
+	return s.applyPolicyLocked(ctx)
+}
+
+func (s *networkService) applyPolicyLocked(ctx context.Context) (policyDigests, error) {
 	var out policyDigests
 	if s.Apply == nil {
 		return out, fmt.Errorf("firewall helper is required")
@@ -123,7 +128,46 @@ func (s *networkService) applyPolicy(ctx context.Context) (policyDigests, error)
 	if err := network.RulesCover(snap, parsed); err != nil {
 		return out, fmt.Errorf("%w: %w", errPolicyUncovered, err)
 	}
+	if err := network.ListingExact(body, observed); err != nil {
+		return out, fmt.Errorf("%w: %w", errPolicyUncovered, err)
+	}
+	digest, err := network.RulesDigest(observed)
+	if err != nil {
+		return out, fmt.Errorf("%w: %w", errPolicyUncovered, err)
+	}
+	out.observed = digest
+	if err := s.storeFirewall(ctx, digest, ""); err != nil {
+		return out, err
+	}
 	return out, nil
+}
+
+// storeFirewall records the last verified ruleset. An empty quarantine digest
+// keeps the one already stored.
+func (s *networkService) storeFirewall(ctx context.Context, operational, quarantine string) error {
+	if s.DB == nil || s.BootID == "" {
+		return nil
+	}
+	if quarantine == "" {
+		row, err := s.DB.Queries().GetFirewallVerification(ctx)
+		if err == nil {
+			quarantine = row.QuarantineDigest
+		}
+	}
+	if quarantine == "" {
+		empty, err := network.RulesDigest([]byte(`{"nftables":[]}`))
+		if err != nil {
+			return err
+		}
+		quarantine = empty
+	}
+	if operational == "" {
+		return nil
+	}
+	return s.DB.Queries().PutFirewallVerification(ctx, sqlcgen.PutFirewallVerificationParams{
+		BootID: s.BootID, OperationalDigest: operational, QuarantineDigest: quarantine,
+		VerifiedAt: s.Now().UTC().Format(time.RFC3339Nano),
+	})
 }
 
 // ReapplyPolicy compiles every live network plus the current gateway grants,

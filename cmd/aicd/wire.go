@@ -83,6 +83,12 @@ func quarantineFirewall(cfg network.DaemonConfig) func(network.QuarantineScope) 
 	}
 }
 
+func inspectFirewall(helper string) func(string, string) ([]byte, error) {
+	return func(inetTable, bridgeTable string) ([]byte, error) {
+		return runFirewall(helper, "inspect", "--inet-table", inetTable, "--bridge-table", bridgeTable)
+	}
+}
+
 func guardLoaded(helper, inetTable, bridgeTable string) func() (bool, error) {
 	return func() (bool, error) {
 		out, err := runFirewall(helper, "boot-state", "--inet-table", inetTable, "--bridge-table", bridgeTable)

@@ -158,6 +158,9 @@ func TestCompilePeersAndExternalDeny(t *testing.T) {
 	if strings.Contains(text, "policy drop") || strings.Contains(text, "aic_boot") || strings.Contains(text, "aic_quarantine") || strings.Contains(text, "cgroupv2") {
 		t.Fatalf("policy was not scoped:\n%s", text)
 	}
+	if strings.Contains(text, "flush table") || !strings.Contains(text, "delete table inet") || !strings.Contains(text, "delete table bridge") {
+		t.Fatalf("policy did not replace the operational tables:\n%s", text)
+	}
 	if err := RulesCover(snap, rules); err != nil {
 		t.Fatal(err)
 	}
