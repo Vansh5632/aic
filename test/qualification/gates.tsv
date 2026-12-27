@@ -267,7 +267,17 @@ VG-06	explicit bridge recover	recover	PASS VG-06 recover a replaced bridge succe
 VG-06	explicit bridge recover	recover	PASS VG-06 recover a replaced bridge got a new Docker id
 VG-06	explicit bridge recover	recover	PASS VG-06 recover a replaced bridge released the quarantine
 VG-06	unplanned interface reuse	-	stage 8: needs drift containment first
-VG-06	drift detection, containment and recovery times	-	stage 8: the timed measurement has not been run
+VG-06	drift detection, containment and recovery times	drift-time	PASS VG-06 damaged rules were detected within 10 seconds
+VG-06	drift detection, containment and recovery times	drift-time	PASS VG-06 damaged rules were contained within 15 seconds
+VG-06	drift detection, containment and recovery times	drift-time	PASS VG-06 a connected start stayed closed after damaged-rule containment
+VG-06	drift detection, containment and recovery times	drift-time	PASS VG-06 damaged rules recovered within 60 seconds
+VG-06	drift detection, containment and recovery times	drift-time	PASS VG-06 a connected start worked after damaged-rule recovery
+VG-06	drift detection, containment and recovery times	drift-time	PASS VG-06 no gateway packet passed after damaged-rule containment
+VG-06	drift detection, containment and recovery times	drift-time	PASS VG-06 a replaced bridge was detected within 10 seconds
+VG-06	drift detection, containment and recovery times	drift-time	PASS VG-06 a replaced bridge was contained within 15 seconds
+VG-06	drift detection, containment and recovery times	drift-time	PASS VG-06 a replaced bridge stayed quarantined through recovery
+VG-06	drift detection, containment and recovery times	drift-time	PASS VG-06 a connected start stayed closed while the replaced bridge stayed quarantined
+VG-06	drift detection, containment and recovery times	drift-time	PASS VG-06 no gateway packet passed after replaced-bridge containment
 VG-07	slices and placement	m6	PASS VG-07 workload cgroup parent is the project slice
 VG-07	slices and placement	m6	PASS VG-07 sidecar cgroup parent is platform-control.slice
 VG-07	slices and placement	m6	PASS VG-07 workload cgroup is under the project slice
