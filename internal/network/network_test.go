@@ -581,7 +581,9 @@ func TestVG03NoProbeLevelEmitsNoProbeAccept(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(text, "cgroupv2") || hasAccept(rules, func(r Rule) bool { return r.Comment == "probe" || r.Comment == "probe_reply" }) {
+	if strings.Contains(text, "cgroupv2") || strings.Contains(text, "probe_terminal") || hasAccept(rules, func(r Rule) bool {
+		return r.Comment == "probe" || r.Comment == "probe_reply" || r.Comment == "probe_terminal"
+	}) {
 		t.Fatalf("probe accept without a level:\n%s", text)
 	}
 }
@@ -594,7 +596,7 @@ func TestVG03TwoVerifiedServicesEmitTwoProbeAcceptsAndReplies(t *testing.T) {
 	if err := RulesCover(probeSnap(), rules); err != nil {
 		t.Fatal(err)
 	}
-	nProbe, nReply := 0, 0
+	nProbe, nReply, nDrop := 0, 0, 0
 	for _, rule := range rules {
 		if rule.Comment == "probe" {
 			nProbe++
@@ -602,15 +604,61 @@ func TestVG03TwoVerifiedServicesEmitTwoProbeAcceptsAndReplies(t *testing.T) {
 		if rule.Comment == "probe_reply" {
 			nReply++
 		}
+		if rule.Comment == "probe_terminal" {
+			nDrop++
+		}
 	}
-	if nProbe != 2 || nReply != 2 {
-		t.Fatalf("probe %d reply %d\n%s", nProbe, nReply, text)
+	if nProbe != 2 || nReply != 2 || nDrop != 2 {
+		t.Fatalf("probe %d reply %d drop %d\n%s", nProbe, nReply, nDrop, text)
+	}
+	if !strings.Contains(text, `ip daddr 10.210.0.2 tcp dport 8080 counter drop comment "probe_terminal"`) {
+		t.Fatalf("missing first probe terminal drop:\n%s", text)
+	}
+	if !strings.Contains(text, `ip daddr 10.210.0.3 tcp dport 8081 counter drop comment "probe_terminal"`) {
+		t.Fatalf("missing second probe terminal drop:\n%s", text)
 	}
 	if !strings.Contains(text, `socket cgroupv2 level 3 "/platform.slice/platform-control.slice/aicd.service" ip daddr 10.210.0.2 tcp dport 8080`) {
 		t.Fatalf("missing first probe accept:\n%s", text)
 	}
 	if !strings.Contains(text, `socket cgroupv2 level 3 "/platform.slice/platform-control.slice/aicd.service" ip daddr 10.210.0.3 tcp dport 8081`) {
 		t.Fatalf("missing second probe accept:\n%s", text)
+	}
+}
+
+func TestVG03RulesCoverRejectsMissingProbeTerminal(t *testing.T) {
+	_, rules, err := Compile(probeSnap())
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept := rules[:0]
+	for _, rule := range rules {
+		if rule.Comment != "probe_terminal" {
+			kept = append(kept, rule)
+		}
+	}
+	if err := RulesCover(probeSnap(), kept); err == nil {
+		t.Fatal("a missing probe terminal drop was accepted")
+	}
+}
+
+func TestFR79GatewayGrantStaysBeforeProbeTerminal(t *testing.T) {
+	snap := probeSnap()
+	snap.GatewayUID = 1001
+	snap.GatewayPorts = []int{20000}
+	snap.GatewayGrants = []GatewayGrant{{
+		Bridge: "aicbr0123456789", IfIndex: 10, MAC: "02:00:00:00:00:01", IP: "10.210.0.2", Port: 8080,
+	}}
+	text, rules, err := Compile(snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := RulesCover(snap, rules); err != nil {
+		t.Fatal(err)
+	}
+	out := chainBody(text, "chain c_fwd_out {")
+	grant, drop := strings.Index(out, `comment "gw_grant"`), strings.Index(out, `comment "probe_terminal"`)
+	if grant < 0 || drop < 0 || grant > drop {
+		t.Fatalf("gateway grant is not before the probe terminal drop:\n%s", out)
 	}
 }
 

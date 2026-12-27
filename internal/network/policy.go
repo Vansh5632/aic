@@ -262,6 +262,9 @@ func compileRules(snap PolicySnapshot) ([]Rule, error) {
 			rules = append(rules, Rule{
 				Saddr: target.IP, L4: "tcp", Sport: port, CT: true, Verdict: "accept", Comment: "probe_reply",
 			})
+			rules = append(rules, Rule{
+				Daddr: target.IP, L4: "tcp", Dport: port, Verdict: "drop", Comment: "probe_terminal",
+			})
 		}
 	}
 	gwRules, err := compileGateway(snap)
@@ -350,7 +353,7 @@ func renderOperational(hooks Hooks, prefix string, rules []Rule) string {
 	fmt.Fprintf(&b, "table inet %s {\n", hooks.InetTable)
 	fmt.Fprintf(&b, "  chain %s {\n    type filter hook forward priority %s; policy accept;\n", hooks.InetChain, hooks.InetPriority)
 	for _, rule := range rules {
-		if rule.L4 == "ip6" || rule.L4 == "arp" || rule.Comment == "probe" || rule.Comment == "probe_reply" || rule.Comment == "bridge_cross" || strings.HasPrefix(rule.Comment, "gw_") {
+		if rule.L4 == "ip6" || rule.L4 == "arp" || rule.Comment == "probe" || rule.Comment == "probe_reply" || rule.Comment == "probe_terminal" || rule.Comment == "bridge_cross" || strings.HasPrefix(rule.Comment, "gw_") {
 			continue
 		}
 		fmt.Fprintf(&b, "    %s\n", renderRule(rule))
@@ -376,6 +379,11 @@ func renderOperational(hooks Hooks, prefix string, rules []Rule) string {
 		}
 		if rule.Comment == "gw_loop" || rule.Comment == "gw_grant" || rule.Comment == "gw_terminal" {
 			fmt.Fprintf(&b, "    %s\n", renderGatewayRule(rule))
+		}
+	}
+	for _, rule := range rules {
+		if rule.Comment == "probe_terminal" {
+			fmt.Fprintf(&b, "    ip daddr %s tcp dport %s counter drop comment \"probe_terminal\"\n", rule.Daddr, rule.Dport)
 		}
 	}
 	b.WriteString("  }\n}\n")
@@ -547,7 +555,7 @@ func RulesCover(snap PolicySnapshot, rules []Rule) error {
 			if rule.Verdict != "accept" || i >= dropAt {
 				continue
 			}
-			if rule.Comment == "peer" || rule.Comment == "control" || rule.Comment == "probe" || rule.Comment == "probe_reply" || strings.HasPrefix(rule.Comment, "gw_") {
+			if rule.Comment == "peer" || rule.Comment == "control" || rule.Comment == "probe" || rule.Comment == "probe_reply" || rule.Comment == "probe_terminal" || strings.HasPrefix(rule.Comment, "gw_") {
 				continue
 			}
 			if rule.Comment == "dns" && rule.Daddr == snap.Resolver {
@@ -625,7 +633,9 @@ func RulesCover(snap PolicySnapshot, rules []Rule) error {
 
 func coverProbe(snap PolicySnapshot, rules []Rule) error {
 	if snap.ProbeLevel <= 0 {
-		if hasRule(rules, func(r Rule) bool { return r.Comment == "probe" || r.Comment == "probe_reply" }) {
+		if hasRule(rules, func(r Rule) bool {
+			return r.Comment == "probe" || r.Comment == "probe_reply" || r.Comment == "probe_terminal"
+		}) {
 			return fmt.Errorf("probe rule present without a cgroup level")
 		}
 		return nil
@@ -644,6 +654,11 @@ func coverProbe(snap PolicySnapshot, rules []Rule) error {
 			return r.Verdict == "accept" && r.Comment == "probe_reply" && r.Saddr == target.IP && r.Sport == port && r.CT
 		}) {
 			return fmt.Errorf("probe target %s:%s has no reply accept", target.IP, port)
+		}
+		if !hasRule(rules, func(r Rule) bool {
+			return r.Verdict == "drop" && r.Comment == "probe_terminal" && r.Daddr == target.IP && r.Dport == port
+		}) {
+			return fmt.Errorf("probe target %s:%s has no terminal drop", target.IP, port)
 		}
 	}
 	return nil

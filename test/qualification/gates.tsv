@@ -93,6 +93,9 @@ VG-03	aliases and readiness	m7	PASS VG-03 a duplicate alias was rejected
 VG-03	aliases and readiness	m7	PASS VG-03 readiness stayed unknown and the ruleset has a probe accept
 VG-03	an allowed probe reaches READY and expires	probe	PASS VG-03 an allowed probe reaches READY
 VG-03	an allowed probe reaches READY and expires	probe	PASS VG-03 a stale observation is UNKNOWN after freshness
+VG-03	the same request from another cgroup is dropped	probe	PASS VG-03 a request from another cgroup is dropped
+VG-03	the same request from another cgroup is dropped	probe	PASS VG-03 the probe terminal drop counted the foreign request
+VG-03	the same request from another cgroup is dropped	probe	PASS VG-03 the foreign request left the observation READY
 VG-03	fresh resolution after recreate	dns	PASS VG-03 fresh resolution after recreate returned the new address
 VG-03	external DNS boundary	m7	PASS VG-03 an internal-network lookup did not leave the host, including a forwarded query
 VG-03	external DNS boundary	dns	PASS VG-03 docker inspect shows only the approved resolver and no host search

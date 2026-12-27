@@ -40,6 +40,21 @@ db.commit()' "$db" "$1"
 stop_daemon() {
   systemctl stop "$unit" >/dev/null 2>&1 || true
   systemctl reset-failed "$unit" >/dev/null 2>&1 || true
+  systemctl stop aic-m9b-probe-other.service >/dev/null 2>&1 || true
+  systemctl reset-failed aic-m9b-probe-other.service >/dev/null 2>&1 || true
+}
+packets() {
+  nft list ruleset 2>/dev/null | python3 -c '
+import sys
+comment = sys.argv[1]
+total = 0
+for line in sys.stdin:
+    if ("comment \"" + comment + "\"") not in line or "packets" not in line:
+        continue
+    parts = line.split()
+    total += int(parts[parts.index("packets") + 1])
+print(total)
+' "$1"
 }
 trap 'stop_daemon; lab_reset' EXIT
 
@@ -128,6 +143,25 @@ else
   cat "$base/aicd.log" >&2 || true
   echo "probe: $fails failed"
   exit 1
+fi
+
+before_drop="$(packets probe_terminal)"
+if systemd-run --unit=aic-m9b-probe-other --wait --collect --quiet \
+  /usr/bin/timeout 2 /bin/bash -c "exec 3<>/dev/tcp/${addr}/3000"; then
+  fail "VG-03 a request from another cgroup reached the service"
+else
+  pass "VG-03 a request from another cgroup is dropped"
+fi
+after_drop="$(packets probe_terminal)"
+if [[ -n "$before_drop" && -n "$after_drop" && "$after_drop" -gt "$before_drop" ]]; then
+  pass "VG-03 the probe terminal drop counted the foreign request"
+else
+  fail "VG-03 probe_terminal packets before=${before_drop:-missing} after=${after_drop:-missing}"
+fi
+if ready; then
+  pass "VG-03 the foreign request left the observation READY"
+else
+  fail "VG-03 observation after the foreign request was $(sql "SELECT observation FROM service_endpoints")"
 fi
 
 stop_daemon

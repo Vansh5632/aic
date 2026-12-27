@@ -101,14 +101,20 @@ func TestVG03ParseAndExactListingAcceptTheProbeRule(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	found := false
+	found, dropped := false, false
 	for _, rule := range rules {
 		if rule.Comment == "probe" && rule.Daddr == "10.210.0.2" && rule.Dport == "8080" && rule.Iif == 3 {
 			found = true
 		}
+		if rule.Comment == "probe_terminal" && rule.Verdict == "drop" && rule.Daddr == "10.210.0.2" && rule.Dport == "8080" {
+			dropped = true
+		}
 	}
 	if !found {
 		t.Fatalf("probe rule was not parsed: %+v", rules)
+	}
+	if !dropped {
+		t.Fatalf("probe terminal drop was not parsed: %+v", rules)
 	}
 }
 
