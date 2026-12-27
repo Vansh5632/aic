@@ -16,10 +16,10 @@ import (
 type session struct {
 	installEpoch uint64
 	epoch        uint64
-	connect time.Duration
-	idle    time.Duration
-	buffer  int
-	lease   time.Duration
+	connect      time.Duration
+	idle         time.Duration
+	buffer       int
+	lease        time.Duration
 
 	mu        sync.Mutex
 	listeners map[string]*retained
@@ -214,7 +214,7 @@ func (s *session) install(ctx context.Context, stream gatewayv1.GatewayControlSe
 	}
 	item := &route{
 		id: req.GetRouteId(), exposureID: req.GetExposureId(), port: int(req.GetHostPort()),
-		upstream: net.JoinHostPort(req.GetUpstreamIpv4(), fmt.Sprintf("%d", req.GetUpstreamPort())),
+		upstream:   net.JoinHostPort(req.GetUpstreamIpv4(), fmt.Sprintf("%d", req.GetUpstreamPort())),
 		leaseUntil: time.Now().Add(lease), accepting: true, conns: map[net.Conn]struct{}{},
 	}
 	s.mu.Lock()

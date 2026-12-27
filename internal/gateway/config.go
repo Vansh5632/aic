@@ -10,19 +10,19 @@ import (
 // Config is the required daemon configuration for exposure. A zero value is
 // rejected. None of these fields is a compiled default.
 type Config struct {
-	PortMin         int
-	PortMax         int
-	ApprovedPorts   []int
-	DrainDeadline   time.Duration
-	SocketPath      string
-	UID             uint32
-	GID             uint32
-	GatewayUnit     string
-	CgroupPath      string
-	ConnectTimeout  time.Duration
-	IdleTimeout     time.Duration
-	GrantLease      time.Duration
-	BufferBytes     int
+	PortMin        int
+	PortMax        int
+	ApprovedPorts  []int
+	DrainDeadline  time.Duration
+	SocketPath     string
+	UID            uint32
+	GID            uint32
+	GatewayUnit    string
+	CgroupPath     string
+	ConnectTimeout time.Duration
+	IdleTimeout    time.Duration
+	GrantLease     time.Duration
+	BufferBytes    int
 }
 
 // Validate refuses a missing exposure configuration.
