@@ -97,8 +97,15 @@ func digestOf(chains []Chain, rules []placedRule) string {
 }
 
 func ruleKey(rule Rule) string {
+	iif, name := rule.Iif, rule.IifName
+	if rule.Comment == "probe" {
+		// The lab kernel lists the path without a leading slash and omits the
+		// level from JSON. The compiled text keeps both.
+		iif = 0
+		name = cgroupPath(name)
+	}
 	return strings.Join([]string{
-		rule.Saddr, rule.Daddr, strconv.Itoa(rule.Iif), rule.IifName, strconv.Itoa(rule.Oif), rule.OifName,
+		rule.Saddr, rule.Daddr, strconv.Itoa(iif), name, strconv.Itoa(rule.Oif), rule.OifName,
 		rule.MAC, rule.DstMAC, strconv.FormatUint(uint64(rule.Skuid), 10), rule.L4, rule.Dport, rule.Sport,
 		strconv.FormatBool(rule.CT), rule.Verdict, rule.Comment,
 	}, "\x1f")
@@ -444,17 +451,36 @@ func takeMatch(rule *Rule, head string) (string, error) {
 		addr, rest, _ := strings.Cut(strings.TrimSpace(head[len("ip daddr "):]), " ")
 		rule.Daddr = addr
 		return rest, nil
-	case strings.HasPrefix(head, "th dport "):
-		port, rest, _ := strings.Cut(strings.TrimSpace(head[len("th dport "):]), " ")
+	case strings.HasPrefix(head, "th dport "), strings.HasPrefix(head, "tcp dport "), strings.HasPrefix(head, "udp dport "):
+		port, rest, _ := strings.Cut(strings.TrimSpace(head[strings.Index(head, "dport ")+len("dport "):]), " ")
 		rule.Dport = port
+		if strings.HasPrefix(head, "tcp ") {
+			rule.L4 = "tcp"
+		} else if strings.HasPrefix(head, "udp ") {
+			rule.L4 = "udp"
+		}
 		return rest, nil
-	case strings.HasPrefix(head, "th sport "):
-		port, rest, _ := strings.Cut(strings.TrimSpace(head[len("th sport "):]), " ")
+	case strings.HasPrefix(head, "th sport "), strings.HasPrefix(head, "tcp sport "), strings.HasPrefix(head, "udp sport "):
+		port, rest, _ := strings.Cut(strings.TrimSpace(head[strings.Index(head, "sport ")+len("sport "):]), " ")
 		rule.Sport = port
+		if strings.HasPrefix(head, "tcp ") {
+			rule.L4 = "tcp"
+		} else if strings.HasPrefix(head, "udp ") {
+			rule.L4 = "udp"
+		}
 		return rest, nil
 	case strings.HasPrefix(head, "ct state established,related"):
 		rule.CT = true
 		return strings.TrimSpace(head[len("ct state established,related"):]), nil
+	case strings.HasPrefix(head, "socket cgroupv2 level "):
+		n, rest, err := number(head[len("socket cgroupv2 level "):])
+		if err != nil {
+			return "", err
+		}
+		path, rest, err := quoted(rest)
+		rule.Iif = n
+		rule.IifName = cgroupPath(path)
+		return rest, err
 	default:
 		return "", fmt.Errorf("unparsed match")
 	}
@@ -482,12 +508,16 @@ func ruleExpr(rule Rule) []map[string]any {
 	add := func(left map[string]any, right any) {
 		expr = append(expr, map[string]any{"match": map[string]any{"left": left, "right": right}})
 	}
-	if rule.IifName != "" {
-		key := "iifname"
-		add(map[string]any{"meta": map[string]any{"key": key}}, rule.IifName)
-	}
-	if rule.Iif > 0 {
-		add(map[string]any{"meta": map[string]any{"key": "iif"}}, rule.Iif)
+	if rule.Comment == "probe" && rule.Iif > 0 && rule.IifName != "" {
+		add(map[string]any{"socket": map[string]any{"key": "cgroupv2", "level": rule.Iif}}, rule.IifName)
+	} else {
+		if rule.IifName != "" {
+			key := "iifname"
+			add(map[string]any{"meta": map[string]any{"key": key}}, rule.IifName)
+		}
+		if rule.Iif > 0 {
+			add(map[string]any{"meta": map[string]any{"key": "iif"}}, rule.Iif)
+		}
 	}
 	if rule.OifName != "" {
 		add(map[string]any{"meta": map[string]any{"key": "oifname"}}, rule.OifName)

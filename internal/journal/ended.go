@@ -13,6 +13,10 @@ import (
 )
 
 const reasonMissing = "container is missing, recreate the environment"
+const reasonResolver = "container DNS does not match the approved resolver, run aic env recreate"
+
+// errStartHeld means start recorded why the container was not started.
+var errStartHeld = errors.New("start held")
 
 // settleEnded handles a runtime that is verified not running (ADR-0011, "A
 // runtime that ends without a stop request"). The job is resolved first, so no

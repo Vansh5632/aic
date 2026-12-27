@@ -817,6 +817,102 @@ func (x *DeclareServiceResponse) GetAlias() string {
 	return ""
 }
 
+type RecoverNetworkRequest struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	Id             string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	IdempotencyKey string                 `protobuf:"bytes,2,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *RecoverNetworkRequest) Reset() {
+	*x = RecoverNetworkRequest{}
+	mi := &file_api_v1_network_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RecoverNetworkRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RecoverNetworkRequest) ProtoMessage() {}
+
+func (x *RecoverNetworkRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_network_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RecoverNetworkRequest.ProtoReflect.Descriptor instead.
+func (*RecoverNetworkRequest) Descriptor() ([]byte, []int) {
+	return file_api_v1_network_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *RecoverNetworkRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *RecoverNetworkRequest) GetIdempotencyKey() string {
+	if x != nil {
+		return x.IdempotencyKey
+	}
+	return ""
+}
+
+type RecoverNetworkResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Network       *NetworkResource       `protobuf:"bytes,1,opt,name=network,proto3" json:"network,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RecoverNetworkResponse) Reset() {
+	*x = RecoverNetworkResponse{}
+	mi := &file_api_v1_network_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RecoverNetworkResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RecoverNetworkResponse) ProtoMessage() {}
+
+func (x *RecoverNetworkResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_network_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RecoverNetworkResponse.ProtoReflect.Descriptor instead.
+func (*RecoverNetworkResponse) Descriptor() ([]byte, []int) {
+	return file_api_v1_network_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *RecoverNetworkResponse) GetNetwork() *NetworkResource {
+	if x != nil {
+		return x.Network
+	}
+	return nil
+}
+
 var File_api_v1_network_proto protoreflect.FileDescriptor
 
 const file_api_v1_network_proto_rawDesc = "" +
@@ -886,14 +982,20 @@ const file_api_v1_network_proto_rawDesc = "" +
 	"\x0esuccess_status\x18\t \x01(\x03R\rsuccessStatus\">\n" +
 	"\x16DeclareServiceResponse\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
-	"\x05alias\x18\x02 \x01(\tR\x05alias2\xe4\x03\n" +
+	"\x05alias\x18\x02 \x01(\tR\x05alias\"P\n" +
+	"\x15RecoverNetworkRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12'\n" +
+	"\x0fidempotency_key\x18\x02 \x01(\tR\x0eidempotencyKey\"K\n" +
+	"\x16RecoverNetworkResponse\x121\n" +
+	"\anetwork\x18\x01 \x01(\v2\x17.api.v1.NetworkResourceR\anetwork2\xb5\x04\n" +
 	"\x0eNetworkService\x12L\n" +
 	"\rCreateNetwork\x12\x1c.api.v1.CreateNetworkRequest\x1a\x1d.api.v1.CreateNetworkResponse\x12L\n" +
 	"\rDeleteNetwork\x12\x1c.api.v1.DeleteNetworkRequest\x1a\x1d.api.v1.DeleteNetworkResponse\x12F\n" +
 	"\vBindNetwork\x12\x1a.api.v1.BindNetworkRequest\x1a\x1b.api.v1.BindNetworkResponse\x12L\n" +
 	"\rUnbindNetwork\x12\x1c.api.v1.UnbindNetworkRequest\x1a\x1d.api.v1.UnbindNetworkResponse\x12O\n" +
 	"\x0eInspectNetwork\x12\x1d.api.v1.InspectNetworkRequest\x1a\x1e.api.v1.InspectNetworkResponse\x12O\n" +
-	"\x0eDeclareService\x12\x1d.api.v1.DeclareServiceRequest\x1a\x1e.api.v1.DeclareServiceResponseB.Z,github.com/vansh5632/aic/gen/go/api/v1;apiv1b\x06proto3"
+	"\x0eDeclareService\x12\x1d.api.v1.DeclareServiceRequest\x1a\x1e.api.v1.DeclareServiceResponse\x12O\n" +
+	"\x0eRecoverNetwork\x12\x1d.api.v1.RecoverNetworkRequest\x1a\x1e.api.v1.RecoverNetworkResponseB.Z,github.com/vansh5632/aic/gen/go/api/v1;apiv1b\x06proto3"
 
 var (
 	file_api_v1_network_proto_rawDescOnce sync.Once
@@ -907,7 +1009,7 @@ func file_api_v1_network_proto_rawDescGZIP() []byte {
 	return file_api_v1_network_proto_rawDescData
 }
 
-var file_api_v1_network_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
+var file_api_v1_network_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
 var file_api_v1_network_proto_goTypes = []any{
 	(*NetworkResource)(nil),        // 0: api.v1.NetworkResource
 	(*CreateNetworkRequest)(nil),   // 1: api.v1.CreateNetworkRequest
@@ -922,28 +1024,33 @@ var file_api_v1_network_proto_goTypes = []any{
 	(*InspectNetworkResponse)(nil), // 10: api.v1.InspectNetworkResponse
 	(*DeclareServiceRequest)(nil),  // 11: api.v1.DeclareServiceRequest
 	(*DeclareServiceResponse)(nil), // 12: api.v1.DeclareServiceResponse
+	(*RecoverNetworkRequest)(nil),  // 13: api.v1.RecoverNetworkRequest
+	(*RecoverNetworkResponse)(nil), // 14: api.v1.RecoverNetworkResponse
 }
 var file_api_v1_network_proto_depIdxs = []int32{
 	0,  // 0: api.v1.CreateNetworkResponse.network:type_name -> api.v1.NetworkResource
 	0,  // 1: api.v1.DeleteNetworkResponse.network:type_name -> api.v1.NetworkResource
 	0,  // 2: api.v1.InspectNetworkResponse.network:type_name -> api.v1.NetworkResource
-	1,  // 3: api.v1.NetworkService.CreateNetwork:input_type -> api.v1.CreateNetworkRequest
-	5,  // 4: api.v1.NetworkService.DeleteNetwork:input_type -> api.v1.DeleteNetworkRequest
-	3,  // 5: api.v1.NetworkService.BindNetwork:input_type -> api.v1.BindNetworkRequest
-	7,  // 6: api.v1.NetworkService.UnbindNetwork:input_type -> api.v1.UnbindNetworkRequest
-	9,  // 7: api.v1.NetworkService.InspectNetwork:input_type -> api.v1.InspectNetworkRequest
-	11, // 8: api.v1.NetworkService.DeclareService:input_type -> api.v1.DeclareServiceRequest
-	2,  // 9: api.v1.NetworkService.CreateNetwork:output_type -> api.v1.CreateNetworkResponse
-	6,  // 10: api.v1.NetworkService.DeleteNetwork:output_type -> api.v1.DeleteNetworkResponse
-	4,  // 11: api.v1.NetworkService.BindNetwork:output_type -> api.v1.BindNetworkResponse
-	8,  // 12: api.v1.NetworkService.UnbindNetwork:output_type -> api.v1.UnbindNetworkResponse
-	10, // 13: api.v1.NetworkService.InspectNetwork:output_type -> api.v1.InspectNetworkResponse
-	12, // 14: api.v1.NetworkService.DeclareService:output_type -> api.v1.DeclareServiceResponse
-	9,  // [9:15] is the sub-list for method output_type
-	3,  // [3:9] is the sub-list for method input_type
-	3,  // [3:3] is the sub-list for extension type_name
-	3,  // [3:3] is the sub-list for extension extendee
-	0,  // [0:3] is the sub-list for field type_name
+	0,  // 3: api.v1.RecoverNetworkResponse.network:type_name -> api.v1.NetworkResource
+	1,  // 4: api.v1.NetworkService.CreateNetwork:input_type -> api.v1.CreateNetworkRequest
+	5,  // 5: api.v1.NetworkService.DeleteNetwork:input_type -> api.v1.DeleteNetworkRequest
+	3,  // 6: api.v1.NetworkService.BindNetwork:input_type -> api.v1.BindNetworkRequest
+	7,  // 7: api.v1.NetworkService.UnbindNetwork:input_type -> api.v1.UnbindNetworkRequest
+	9,  // 8: api.v1.NetworkService.InspectNetwork:input_type -> api.v1.InspectNetworkRequest
+	11, // 9: api.v1.NetworkService.DeclareService:input_type -> api.v1.DeclareServiceRequest
+	13, // 10: api.v1.NetworkService.RecoverNetwork:input_type -> api.v1.RecoverNetworkRequest
+	2,  // 11: api.v1.NetworkService.CreateNetwork:output_type -> api.v1.CreateNetworkResponse
+	6,  // 12: api.v1.NetworkService.DeleteNetwork:output_type -> api.v1.DeleteNetworkResponse
+	4,  // 13: api.v1.NetworkService.BindNetwork:output_type -> api.v1.BindNetworkResponse
+	8,  // 14: api.v1.NetworkService.UnbindNetwork:output_type -> api.v1.UnbindNetworkResponse
+	10, // 15: api.v1.NetworkService.InspectNetwork:output_type -> api.v1.InspectNetworkResponse
+	12, // 16: api.v1.NetworkService.DeclareService:output_type -> api.v1.DeclareServiceResponse
+	14, // 17: api.v1.NetworkService.RecoverNetwork:output_type -> api.v1.RecoverNetworkResponse
+	11, // [11:18] is the sub-list for method output_type
+	4,  // [4:11] is the sub-list for method input_type
+	4,  // [4:4] is the sub-list for extension type_name
+	4,  // [4:4] is the sub-list for extension extendee
+	0,  // [0:4] is the sub-list for field type_name
 }
 
 func init() { file_api_v1_network_proto_init() }
@@ -957,7 +1064,7 @@ func file_api_v1_network_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_api_v1_network_proto_rawDesc), len(file_api_v1_network_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   13,
+			NumMessages:   15,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

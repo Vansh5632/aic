@@ -48,9 +48,19 @@ lab_clear_scratch() {
   rm -rf "$TMPDIR"/tmp.*
 }
 
+# lab_ensure_probe_cgroup creates the empty lab probe cgroup. nftables refuses
+# a socket cgroupv2 match whose path is absent, even when aicd itself is not
+# in that cgroup.
+lab_ensure_probe_cgroup() {
+  if [[ -n "${PROBE_LEVEL:-}" && "${PROBE_LEVEL}" != 0 && -n "${PROBE_CGROUP:-}" ]]; then
+    mkdir -p "/sys/fs/cgroup${PROBE_CGROUP}"
+  fi
+}
+
 # lab_reset removes what an earlier suite left on this VM. It touches only
 # platform-labelled containers, managed bridges, and platform-owned tables.
 lab_reset() {
+  lab_ensure_probe_cgroup
   systemctl disable --now aicd.service aic-gateway.service >/dev/null 2>&1 || true
   pkill -9 -x aicd 2>/dev/null || true
   pkill -9 -x aic-gateway 2>/dev/null || true

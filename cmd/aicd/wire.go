@@ -155,7 +155,7 @@ func (d dockerRuntime) Create(ctx context.Context, spec journal.RuntimeSpec) (st
 		EnvironmentID: spec.EnvironmentID, ProjectID: spec.ProjectID,
 		Generation: spec.Generation, RuntimeID: spec.RuntimeID,
 		CPUMillis: spec.CPUMillis, MemoryBytes: spec.MemoryBytes, Pids: spec.Pids,
-		CgroupParent: spec.CgroupParent, Mounts: mounts, Network: spec.Network,
+		CgroupParent: spec.CgroupParent, Mounts: mounts, Network: spec.Network, Resolver: spec.Resolver, Alias: spec.Alias,
 	})
 }
 
@@ -224,6 +224,17 @@ func (d dockerRuntime) InspectMounts(ctx context.Context, id string) (journal.Mo
 		})
 	}
 	return out, nil
+}
+
+func (d dockerRuntime) InspectResolver(ctx context.Context, id string) (journal.ResolverInspection, error) {
+	seen, err := d.client.InspectResolver(ctx, id)
+	if err != nil {
+		if errors.Is(err, broker.ErrNotFound) {
+			return journal.ResolverInspection{}, journal.ErrNotFound
+		}
+		return journal.ResolverInspection{}, err
+	}
+	return journal.ResolverInspection{DNS: seen.DNS, Search: seen.Search}, nil
 }
 
 func dialLauncher(client *broker.Client) journal.Dial {

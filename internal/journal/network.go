@@ -11,8 +11,9 @@ import (
 )
 
 const (
-	opNetworkCreate = "NETWORK_CREATE"
-	opNetworkDelete = "NETWORK_DELETE"
+	opNetworkCreate  = "NETWORK_CREATE"
+	opNetworkDelete  = "NETWORK_DELETE"
+	opNetworkRecover = "NETWORK_RECOVER"
 )
 
 // BridgeSpec is the effect a network create asks the broker to perform.
@@ -67,6 +68,18 @@ func (e bridgeEffect) Do(ctx context.Context, op sqlcgen.Operation) error {
 			return err
 		}
 		return Hit("after_network_remove")
+	}
+	if op.OperationType == opNetworkRecover {
+		view, err := e.driver.InspectBridge(ctx, spec)
+		if err != nil {
+			return err
+		}
+		if view.Present {
+			if view.Subnet != spec.Subnet || view.ProjectID != spec.ProjectID || view.ResourceID != spec.ResourceID || view.Generation != spec.Generation {
+				return fmt.Errorf("bridge inspection did not match the recovered network")
+			}
+			return Hit("after_docker_network_create")
+		}
 	}
 	id, err := e.driver.CreateBridge(ctx, spec)
 	if err != nil {
@@ -146,7 +159,7 @@ func ReconcileNetworks(ctx context.Context, tx Tx, q Queries, driver Bridges, ti
 				return nil, err
 			}
 			for _, op := range rows {
-				if op.OperationType == opNetworkCreate || op.OperationType == opNetworkDelete {
+				if op.OperationType == opNetworkCreate || op.OperationType == opNetworkDelete || op.OperationType == opNetworkRecover {
 					out = append(out, op)
 				}
 			}
@@ -170,7 +183,7 @@ func (p policyGate) Do(ctx context.Context, op sqlcgen.Operation) error {
 
 func (p policyGate) Inspect(ctx context.Context, op sqlcgen.Operation) (Inspection, error) {
 	seen, err := p.inner.Inspect(ctx, op)
-	if err != nil || op.OperationType != opNetworkCreate || !seen.EffectDone {
+	if err != nil || (op.OperationType != opNetworkCreate && op.OperationType != opNetworkRecover) || !seen.EffectDone {
 		return seen, err
 	}
 	if p.verified == nil {

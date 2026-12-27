@@ -112,7 +112,11 @@ func (s *networkService) restoredNetwork(ctx context.Context, res sqlcgen.Networ
 }
 
 func (s *networkService) previousInstance(ctx context.Context, res sqlcgen.NetworkResource) (sqlcgen.NetworkInstance, error) {
-	rows, err := s.DB.Queries().ListNetworkInstances(ctx)
+	return s.previousInstanceQ(ctx, s.DB.Queries(), res)
+}
+
+func (s *networkService) previousInstanceQ(ctx context.Context, q *sqlcgen.Queries, res sqlcgen.NetworkResource) (sqlcgen.NetworkInstance, error) {
+	rows, err := q.ListNetworkInstances(ctx)
 	if err != nil {
 		return sqlcgen.NetworkInstance{}, err
 	}

@@ -322,18 +322,22 @@ func TestChangedLauncherInstanceRecordsVerificationFinding(t *testing.T) {
 }
 
 type fakeRuntime struct {
-	found      []Container
-	findErr    error
-	inspectErr error
-	mounts     MountInspection
-	creates    int
-	starts     int
-	stops      int
-	stopErr    error
-	stopHalts  bool
-	removeErr  error
-	stoppedID  string
-	last       RuntimeSpec
+	found              []Container
+	findErr            error
+	inspectErr         error
+	mounts             MountInspection
+	creates            int
+	starts             int
+	stops              int
+	stopErr            error
+	stopHalts          bool
+	removeErr          error
+	stoppedID          string
+	last               RuntimeSpec
+	dns                []string
+	search             []string
+	resolverSet        bool
+	inspectResolverErr error
 }
 
 func (f *fakeRuntime) ImageID(context.Context, string) (string, error) { return "sha256:abc", nil }
@@ -381,6 +385,15 @@ func (f *fakeRuntime) Inspect(context.Context, string) (Container, error) {
 }
 func (f *fakeRuntime) InspectMounts(context.Context, string) (MountInspection, error) {
 	return f.mounts, nil
+}
+func (f *fakeRuntime) InspectResolver(context.Context, string) (ResolverInspection, error) {
+	if f.inspectResolverErr != nil {
+		return ResolverInspection{}, f.inspectResolverErr
+	}
+	if f.resolverSet {
+		return ResolverInspection{DNS: f.dns, Search: f.search}, nil
+	}
+	return ResolverInspection{DNS: []string{f.last.Resolver}, Search: []string{"."}}, nil
 }
 
 type fakeLauncher struct {

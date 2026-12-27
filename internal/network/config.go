@@ -57,6 +57,19 @@ func (c DriftConfig) Validate() error {
 	return nil
 }
 
+// validApprovedResolver refuses an address that cannot be the only upstream.
+// Private addresses stay allowed. Loopback, unspecified, and multicast do not.
+func validApprovedResolver(text string) error {
+	addr, err := netip.ParseAddr(text)
+	if err != nil {
+		return fmt.Errorf("approved resolver: %w", err)
+	}
+	if addr.IsLoopback() || addr.IsUnspecified() || addr.IsMulticast() {
+		return fmt.Errorf("approved resolver %s is loopback, unspecified, or multicast", text)
+	}
+	return nil
+}
+
 // Validate rejects a configuration that would need a compiled default.
 func (c DaemonConfig) Validate() (Interval, error) {
 	if err := c.Probe.Validate(); err != nil {
@@ -68,8 +81,8 @@ func (c DaemonConfig) Validate() (Interval, error) {
 	if c.Reconcile <= 0 || c.RemoveTimeout <= 0 || c.Helper == "" || c.Dir == "" {
 		return Interval{}, fmt.Errorf("reconcile period, remove timeout, firewall helper, and firewall directory are required")
 	}
-	if _, err := netip.ParseAddr(c.Resolver); err != nil {
-		return Interval{}, fmt.Errorf("approved resolver: %w", err)
+	if err := validApprovedResolver(c.Resolver); err != nil {
+		return Interval{}, err
 	}
 	if err := ValidBridgePrefix(c.BridgePrefix); err != nil {
 		return Interval{}, err

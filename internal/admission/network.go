@@ -133,3 +133,13 @@ func (s *Service) NetworkName(ctx context.Context, environmentID string, generat
 	}
 	return instance.DockerID, nil
 }
+
+// AliasName is the reserved Docker DNS alias for an environment. Empty means
+// none is reserved.
+func (s *Service) AliasName(ctx context.Context, environmentID string, _ int64) (string, error) {
+	alias, err := s.DB.Queries().GetReservedAliasByEnvironment(ctx, environmentID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return alias, err
+}

@@ -33,6 +33,10 @@ func TestApplyNetworkRejectsUnlisted(t *testing.T) {
 	if !ok || next != Provisioning {
 		t.Fatalf("allocating -> %s ok=%v", next, ok)
 	}
+	next, ok = ApplyNetwork(Ready, EvRecover)
+	if !ok || next != RecoveryRequired {
+		t.Fatalf("ready recover -> %s ok=%v", next, ok)
+	}
 }
 
 func TestApplyAttachmentAndSubnet(t *testing.T) {
@@ -541,5 +545,153 @@ func TestDriftAndPeriod(t *testing.T) {
 	}
 	if Due(now, now.Add(time.Second), 30*time.Second, false) {
 		t.Fatal("the operator period was shortened without a hint")
+	}
+}
+
+func TestFR90ApprovedResolverRefusesLoopbackUnspecifiedAndMulticast(t *testing.T) {
+	if err := validApprovedResolver("192.168.121.1"); err != nil {
+		t.Fatal(err)
+	}
+	for _, addr := range []string{"127.0.0.1", "::1", "0.0.0.0", "::", "224.0.0.1", "ff02::1"} {
+		if err := validApprovedResolver(addr); err == nil {
+			t.Fatalf("%s was accepted", addr)
+		}
+	}
+}
+
+func probeSnap() PolicySnapshot {
+	return PolicySnapshot{
+		Hooks: testHooks(), BridgePrefix: "aicbr", Untouchable: []string{"aic_boot", "aic_quarantine"},
+		Resolver: "192.168.121.1", ControlIP: "172.19.0.2", ControlPort: 7443,
+		Protected: []string{"10.0.0.0/8"},
+		Managed:   []ManagedNet{{Prefix: "10.210.0.0/26", Gateway: "10.210.0.1", Bridge: "aicbr0123456789", Profile: "INTERNAL"}},
+		Endpoints: []EndpointIdentity{
+			{IfIndex: 10, MAC: "02:00:00:00:00:01", IP: "10.210.0.2", Bridge: "aicbr0123456789", Profile: "INTERNAL", Role: "WORKLOAD"},
+			{IfIndex: 11, MAC: "02:00:00:00:00:02", IP: "10.210.0.3", Bridge: "aicbr0123456789", Profile: "INTERNAL", Role: "WORKLOAD"},
+		},
+		ProbePath: "/platform.slice/platform-control.slice/aicd.service", ProbeLevel: 3,
+		ProbeTargets: []ProbeTarget{{IP: "10.210.0.2", Port: 8080}, {IP: "10.210.0.3", Port: 8081}},
+	}
+}
+
+func TestVG03NoProbeLevelEmitsNoProbeAccept(t *testing.T) {
+	snap := probeSnap()
+	snap.ProbeLevel = 0
+	text, rules, err := Compile(snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(text, "cgroupv2") || strings.Contains(text, "probe_terminal") || hasAccept(rules, func(r Rule) bool {
+		return r.Comment == "probe" || r.Comment == "probe_reply" || r.Comment == "probe_terminal"
+	}) {
+		t.Fatalf("probe accept without a level:\n%s", text)
+	}
+}
+
+func TestVG03TwoVerifiedServicesEmitTwoProbeAcceptsAndReplies(t *testing.T) {
+	text, rules, err := Compile(probeSnap())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := RulesCover(probeSnap(), rules); err != nil {
+		t.Fatal(err)
+	}
+	nProbe, nReply, nDrop := 0, 0, 0
+	for _, rule := range rules {
+		if rule.Comment == "probe" {
+			nProbe++
+		}
+		if rule.Comment == "probe_reply" {
+			nReply++
+		}
+		if rule.Comment == "probe_terminal" {
+			nDrop++
+		}
+	}
+	if nProbe != 2 || nReply != 2 || nDrop != 2 {
+		t.Fatalf("probe %d reply %d drop %d\n%s", nProbe, nReply, nDrop, text)
+	}
+	if !strings.Contains(text, `ip daddr 10.210.0.2 tcp dport 8080 counter drop comment "probe_terminal"`) {
+		t.Fatalf("missing first probe terminal drop:\n%s", text)
+	}
+	if !strings.Contains(text, `ip daddr 10.210.0.3 tcp dport 8081 counter drop comment "probe_terminal"`) {
+		t.Fatalf("missing second probe terminal drop:\n%s", text)
+	}
+	if !strings.Contains(text, `socket cgroupv2 level 3 "/platform.slice/platform-control.slice/aicd.service" ip daddr 10.210.0.2 tcp dport 8080`) {
+		t.Fatalf("missing first probe accept:\n%s", text)
+	}
+	if !strings.Contains(text, `socket cgroupv2 level 3 "/platform.slice/platform-control.slice/aicd.service" ip daddr 10.210.0.3 tcp dport 8081`) {
+		t.Fatalf("missing second probe accept:\n%s", text)
+	}
+}
+
+func TestVG03RulesCoverRejectsMissingProbeTerminal(t *testing.T) {
+	_, rules, err := Compile(probeSnap())
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept := rules[:0]
+	for _, rule := range rules {
+		if rule.Comment != "probe_terminal" {
+			kept = append(kept, rule)
+		}
+	}
+	if err := RulesCover(probeSnap(), kept); err == nil {
+		t.Fatal("a missing probe terminal drop was accepted")
+	}
+}
+
+func TestFR79GatewayGrantStaysBeforeProbeTerminal(t *testing.T) {
+	snap := probeSnap()
+	snap.GatewayUID = 1001
+	snap.GatewayPorts = []int{20000}
+	snap.GatewayGrants = []GatewayGrant{{
+		Bridge: "aicbr0123456789", IfIndex: 10, MAC: "02:00:00:00:00:01", IP: "10.210.0.2", Port: 8080,
+	}}
+	text, rules, err := Compile(snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := RulesCover(snap, rules); err != nil {
+		t.Fatal(err)
+	}
+	out := chainBody(text, "chain c_fwd_out {")
+	grant, drop := strings.Index(out, `comment "gw_grant"`), strings.Index(out, `comment "probe_terminal"`)
+	if grant < 0 || drop < 0 || grant > drop {
+		t.Fatalf("gateway grant is not before the probe terminal drop:\n%s", out)
+	}
+}
+
+func TestVG03MissingProbeLevelStillCompiles(t *testing.T) {
+	snap := probeSnap()
+	snap.ProbeLevel = 0
+	snap.ProbePath = ""
+	snap.ProbeTargets = nil
+	if _, _, err := Compile(snap); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestFR79StaleReadyObservationBecomesUnknown(t *testing.T) {
+	stale := Expire(Health{State: ObsReady, Sequence: 4}, 3*time.Second, 2*time.Second)
+	if stale.State != ObsUnknown || stale.Sequence == 4 {
+		t.Fatalf("stale observation stayed %+v", stale)
+	}
+}
+
+func TestFR79ProbeAllowedStaysFalseWithoutTheRule(t *testing.T) {
+	if ProbeAllowed("0::/aic.slice/aic-probe.service", "/aic.slice/aic-probe.service", "tcp dport 80 accept") {
+		t.Fatal("probe dialed without a cgroupv2 rule")
+	}
+}
+
+func TestFR79NegativeProbeLevelIsRefused(t *testing.T) {
+	cfg := ProbeConfig{
+		Interval: time.Second, Timeout: time.Second, SuccessThreshold: 2, FailureThreshold: 3,
+		Freshness: 2 * time.Second, Concurrency: 1, BodyLimit: 32, Identity: "cgroupv2",
+		Cgroup: "/aic.slice/aic-probe.service", Level: -1,
+	}
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("negative probe level was accepted")
 	}
 }
