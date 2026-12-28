@@ -2,20 +2,69 @@
 # M9b runner. Builds once, runs every suite on the lab VM with one configuration,
 # and keeps going after a failure. SUITES="m3 m4" runs a subset.
 # A subset, a dirty worktree, or a gate that did not run does not close M9b.
+# BR-07 restores onto M9B_RESTORE_LAB, a separately provisioned VM. The source
+# VM is kept. Power cuts reach only the M9B_LAB libvirt domain.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$root"
 lab="${M9B_LAB:-$root/lab}"
-all_suites="unit m1 m3 m4 m5 m5-runtime m5-hardlink m5b m5b-identity m6 m7 m8 m9 runtime reboot drift drift-time recover dns probe"
+restore_lab="${M9B_RESTORE_LAB:-}"
+all_suites="unit m1 m3 m4 m5 m5-runtime m5-hardlink m5b m5b-identity m6 m7 m8 m9 runtime reboot drift drift-time recover dns probe launcher storage network expose measure br07"
 suites="${SUITES:-$all_suites}"
 logs="${M9B_LOGS:-$(mktemp -d /tmp/aic-m9b-logs.XXXXXX)}"
 mkdir -p "$logs"
 
 guest() { (cd "$lab" && vagrant ssh -c "$1" 2>/dev/null); }
+guest_on() { (cd "$1" && vagrant ssh -c "$2"); }
+
+vagrant_uuid() {
+  local id_file="$1/.vagrant/machines/default/libvirt/id"
+  [[ -f "$id_file" ]] || return 1
+  tr -d '[:space:]' <"$id_file" | tr 'A-F' 'a-f'
+}
+
+virsh_domain() {
+  local name
+  name="$(virsh -q -c qemu:///system domname "$1")" || return 1
+  name="$(printf '%s' "$name" | tr -d '\r' | awk 'NF { print; exit }')"
+  [[ -n "$name" ]] || return 1
+  printf '%s\n' "$name"
+}
+
+virsh_uuid() {
+  local uuid
+  uuid="$(virsh -q -c qemu:///system domuuid "$1")" || return 1
+  uuid="$(printf '%s' "$uuid" | tr -d '[:space:]' | tr 'A-F' 'a-f')"
+  [[ "$uuid" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || return 1
+  printf '%s\n' "$uuid"
+}
+
+guest_product_uuid() {
+  guest_on "$1" "sudo cat /sys/class/dmi/id/product_uuid" | tr -d '\r[:space:]' | tr 'A-F' 'a-f' | grep -E '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+}
 
 if ! (cd "$lab" && vagrant status 2>/dev/null | grep -q 'running'); then
   echo "m9b: the lab VM is not running; nothing was run"
+  exit 1
+fi
+
+# Power cuts are bound to the M9B_LAB libvirt UUID. A default of lab_default
+# would cut the wrong guest if M9B_LAB is not that VM.
+lab_uuid="$(vagrant_uuid "$lab")" || {
+  echo "m9b: cannot read the M9B_LAB VM id; nothing was run"
+  exit 1
+}
+domain="$(virsh_domain "$lab_uuid")" || {
+  echo "m9b: cannot resolve the M9B_LAB libvirt domain; nothing was run"
+  exit 1
+}
+if [[ "$(virsh_uuid "$domain")" != "$lab_uuid" ]]; then
+  echo "m9b: M9B_LAB domain $domain does not match VM id $lab_uuid; nothing was run"
+  exit 1
+fi
+if [[ -n "${M9B_DOMAIN:-}" && "$M9B_DOMAIN" != "$domain" ]]; then
+  echo "m9b: M9B_DOMAIN=$M9B_DOMAIN is not the M9B_LAB domain $domain; nothing was run"
   exit 1
 fi
 
@@ -42,7 +91,7 @@ cp target/failpoints/x86_64-unknown-linux-musl/release/aic-launcher "$bin/aic-la
 make -s target/x86_64-unknown-linux-musl/release/aic-launcher
 cp target/x86_64-unknown-linux-musl/release/aic-launcher "$bin/aic-launcher"
 cp -a migrations "$bin/migrations"
-cp lab/pool-args.sh lab/m6-pools.env lab/m7-network.env lab/boot.nft test/qualification/lib.sh "$bin/"
+cp lab/pool-args.sh lab/m6-pools.env lab/m7-network.env lab/boot.nft test/qualification/lib.sh test/qualification/m9b/powerloss.sh "$bin/"
 mkdir -p "$bin/lab"
 cp -r lab/systemd lab/pool-args.sh lab/m6-pools.env lab/m7-network.env "$bin/lab/"
 
@@ -59,14 +108,23 @@ script_for() {
     recover) echo m9b/recover.sh ;;
     dns) echo m9b/dns.sh ;;
     probe) echo m9b/probe.sh ;;
+    launcher) echo m9b/launcher.sh ;;
+    storage) echo m9b/storage.sh ;;
+    network) echo m9b/network.sh ;;
+    expose) echo m9b/expose.sh ;;
+    measure) echo m9b/measure.sh ;;
     *) echo "$1/gates.sh" ;;
   esac
 }
 for suite in $suites; do
-  [[ "$suite" == unit ]] && continue
+  [[ "$suite" == unit || "$suite" == br07 ]] && continue
   cp "test/qualification/$(script_for "$suite")" "$stage/$suite.sh"
   chmod +x "$stage/$suite.sh"
 done
+if [[ " $suites " == *" br07 "* ]]; then
+  cp test/qualification/m9/prepare-clean.sh test/qualification/m9/clean-install.sh "$stage/"
+  chmod +x "$stage/prepare-clean.sh" "$stage/clean-install.sh"
+fi
 
 # The unit tests count as gate evidence only when they run on the lab VM. Each
 # package gets its compiled test next to its source, for the relative paths.
@@ -88,15 +146,36 @@ tar -C "$stage" -czf - . | (cd "$lab" && vagrant ssh -c \
 guest "for image in alpine:latest debian:bookworm-slim gcr.io/distroless/static-debian12:latest gcr.io/distroless/static:latest; do sudo docker image inspect \$image >/dev/null 2>&1 || sudo docker pull -q \$image >/dev/null; sudo docker image inspect --format '{{index .RepoDigests 0}}' \$image; done" | tee "$logs/images.txt"
 
 # The reboot suite restarts the VM between its phases. The disk is kept.
-domain="${M9B_DOMAIN:-lab_default}"
 boot_id() { guest "cat /proc/sys/kernel/random/boot_id" | tr -d '\r' | grep -E '^[0-9a-f-]{36}$'; }
 # restart_vm reboot|cut waits until the guest reports another boot id. Asking for
 # the id would delay a power cut, so the last known one is used.
 known_boot=""
+cut_lab_vm() {
+  local live_uuid live_domain
+  live_uuid="$(vagrant_uuid "$lab")" || return 1
+  live_domain="$(virsh_domain "$live_uuid")" || return 1
+  if [[ "$live_uuid" != "$lab_uuid" || "$live_domain" != "$domain" ]]; then
+    echo "FAIL power cut refused: M9B_LAB identity changed"
+    return 1
+  fi
+  if [[ "$(virsh_uuid "$domain")" != "$lab_uuid" ]]; then
+    echo "FAIL power cut refused: domain $domain is not the M9B_LAB VM"
+    return 1
+  fi
+  if [[ -n "$restore_lab" ]]; then
+    local restore_uuid
+    restore_uuid="$(vagrant_uuid "$restore_lab" || true)"
+    if [[ -n "$restore_uuid" && "$restore_uuid" == "$lab_uuid" ]]; then
+      echo "FAIL power cut refused: M9B_RESTORE_LAB is the same VM as M9B_LAB"
+      return 1
+    fi
+  fi
+  virsh -q -c qemu:///system destroy "$domain" && virsh -q -c qemu:///system start "$domain"
+}
 restart_vm() {
   local now
   if [[ "$1" == cut ]]; then
-    virsh -q -c qemu:///system destroy "$domain" && virsh -q -c qemu:///system start "$domain" || return 1
+    cut_lab_vm || return 1
   else
     guest "sudo systemctl reboot" || true
   fi
@@ -112,7 +191,7 @@ reboot_phase() { guest "sudo bash -c 'cd /var/tmp/aic-m9b/run && timeout 1200 ./
 reboot_suite() {
   local rc=0 phase
   known_boot="$(boot_id)" || return 1
-  guest "sudo bash -c 'cd /var/tmp/aic-m9b && rm -rf run && cp -al bin run && cp reboot.sh run/gates.sh && source run/lib.sh && lab_reset && lab_clear_scratch && ./run/gates.sh cleanup; cd run && timeout 1200 ./gates.sh setup 2>&1'" || rc=1
+  guest "sudo bash -c 'cd /var/tmp/aic-m9b && rm -rf run && cp -al bin run && cp reboot.sh run/gates.sh && source run/lib.sh && lab_reset && ./run/gates.sh cleanup; lab_clear_scratch && cd run && timeout 1200 ./gates.sh setup 2>&1'" || rc=1
   for phase in "reboot clean" "cut cut" "reboot held" "reboot broken"; do
     # A failed phase does not leave the state the next one needs.
     if [[ "$rc" -ne 0 ]]; then
@@ -123,6 +202,216 @@ reboot_suite() {
   done
   # M9B_KEEP leaves the state of a failed run for inspection.
   [[ "$rc" -ne 0 && -n "${M9B_KEEP:-}" ]] || reboot_phase cleanup
+  return "$rc"
+}
+power_phase() { guest "sudo bash -c 'cd /var/tmp/aic-m9b/run && timeout 1200 ./powerloss.sh $1 2>&1'"; }
+storage_suite() {
+  local rc=0
+  guest "sudo bash -c 'cd /var/tmp/aic-m9b && rm -rf run && cp -al bin run && cp storage.sh run/gates.sh && source run/lib.sh && lab_reset && lab_clear_scratch && cd run && timeout 3600 ./gates.sh 2>&1; rc=\$?; lab_reset; exit \$rc'" || rc=1
+  known_boot="$(boot_id)" || return 1
+  if [[ "$rc" -eq 0 ]]; then
+    guest "sudo bash -c 'cd /var/tmp/aic-m9b/run && source ./lib.sh && lab_reset && lab_clear_scratch && timeout 1200 ./powerloss.sh setup-import 2>&1'" || rc=1
+  fi
+  if [[ "$rc" -eq 0 ]]; then
+    { restart_vm cut && power_phase recover-import; } || rc=1
+  fi
+  if [[ "$rc" -eq 0 ]]; then
+    power_phase setup-backup || rc=1
+  fi
+  if [[ "$rc" -eq 0 ]]; then
+    { restart_vm cut && power_phase recover-backup; } || rc=1
+  fi
+  [[ "$rc" -ne 0 && -n "${M9B_KEEP:-}" ]] || power_phase cleanup
+  return "$rc"
+}
+
+copy_stage_to() {
+  tar -C "$stage" -czf - . | (cd "$1" && vagrant ssh -c \
+    'sudo rm -rf /var/tmp/aic-m9b && sudo mkdir -p /var/tmp/aic-m9b && sudo tar xzf - -C /var/tmp/aic-m9b && sudo chmod 0755 /var/tmp/aic-m9b /var/tmp/aic-m9b/bin && sudo install -d /vagrant/bin && sudo install -m 0755 /var/tmp/aic-m9b/bin/aic* /vagrant/bin/')
+}
+
+same_restore_pins() {
+  local name
+  for name in Vagrantfile versions.env provision.sh boot.nft m6-pools.env m7-network.env pool-args.sh; do
+    if [[ ! -f "$restore_lab/$name" ]] || ! cmp -s "$lab/$name" "$restore_lab/$name"; then
+      echo "FAIL BR-07 restore lab pin differs: $name"
+      return 1
+    fi
+  done
+  return 0
+}
+
+guest_bin_hash() {
+  guest_on "$1" "sudo sha256sum /var/tmp/aic-m9b/bin/$2" | tr -d '\r' | awk '{ print $1; exit }'
+}
+
+# br07_guest strips CR from guest stdout and returns the remote status.
+br07_guest() {
+  local status
+  guest_on "$1" "$2" | tr -d '\r'
+  status="${PIPESTATUS[0]}"
+  return "$status"
+}
+
+br07_guest_line() {
+  br07_guest "$1" "$2" | awk 'NF { print; exit }'
+}
+
+ssh_config_to() {
+  (cd "$1" && vagrant ssh-config) >"$2"
+}
+
+bundle_complete() {
+  [[ -f "$1/export/manifest.json" && -f "$1/old-certs/client.crt" && -f "$1/meta.env" ]]
+}
+
+br07_suite() {
+  local rc=0 out host_bundle ssh_cfg restore_uuid restore_domain
+  local source_product restore_product name host_hash source_hash restore_hash
+  local restore_clean restore_host line found
+  out="$(mktemp)" || { echo "FAIL BR-07 cannot create a log"; return 1; }
+  host_bundle="$(mktemp -d)" || { echo "FAIL BR-07 cannot create a bundle directory"; rm -f "$out"; return 1; }
+  ssh_cfg="$(mktemp)" || { echo "FAIL BR-07 cannot create an SSH config"; rm -rf "$out" "$host_bundle"; return 1; }
+
+  br07_fail() {
+    echo "FAIL BR-07 $*" >>"$out"
+    rc=1
+  }
+
+  if [[ -z "$restore_lab" ]]; then
+    br07_fail "M9B_RESTORE_LAB is not set"
+  elif [[ ! -d "$restore_lab" ]]; then
+    br07_fail "M9B_RESTORE_LAB is missing"
+  elif [[ "$(cd "$lab" && pwd -P)" == "$(cd "$restore_lab" && pwd -P)" ]]; then
+    br07_fail "restore lab is the source lab"
+  elif ! (cd "$restore_lab" && vagrant status 2>/dev/null | grep -q 'running'); then
+    br07_fail "the restore VM is not running"
+  elif ! same_restore_pins >>"$out"; then
+    rc=1
+  else
+    restore_uuid="$(vagrant_uuid "$restore_lab" || true)"
+    restore_domain=""
+    [[ -n "$restore_uuid" ]] && restore_domain="$(virsh_domain "$restore_uuid" || true)"
+    source_product="$(guest_product_uuid "$lab" || true)"
+    restore_product="$(guest_product_uuid "$restore_lab" || true)"
+    restore_host="$(br07_guest_line "$restore_lab" "hostname" || true)"
+    restore_clean="$(br07_guest_line "$restore_lab" "if sudo test -e /var/lib/aic/aic.db || sudo test -e /var/lib/aic/ca/ca.crt; then echo dirty; else echo clean; fi" || true)"
+    if [[ -z "$restore_uuid" ]]; then
+      br07_fail "cannot read the restore VM id"
+    elif [[ "$restore_uuid" == "$lab_uuid" ]]; then
+      br07_fail "restore VM id matches the source VM"
+    elif [[ -z "$restore_domain" || "$restore_domain" == "$domain" ]]; then
+      br07_fail "restore domain is missing or matches the source domain"
+    elif [[ "$(virsh_uuid "$restore_domain" || true)" != "$restore_uuid" ]]; then
+      br07_fail "restore domain does not match its VM id"
+    elif [[ -z "$source_product" || -z "$restore_product" ]]; then
+      br07_fail "product UUID was not readable"
+    elif [[ "$source_product" == "$restore_product" ]]; then
+      br07_fail "restore product UUID matches the source VM"
+    elif [[ "$restore_host" != "aic-lab" ]]; then
+      br07_fail "restore hostname is ${restore_host:-missing}"
+    elif [[ "$restore_clean" != "clean" ]]; then
+      br07_fail "restore target is not a clean installation"
+    else
+      echo "PASS BR-07 the restore VM is a distinct clean installation" >>"$out"
+    fi
+  fi
+
+  if [[ "$rc" -eq 0 ]]; then
+    echo "m9b: BR-07 prepare export on the source VM" >>"$out"
+    if ! br07_guest "$lab" "sudo bash -c 'cd /var/tmp/aic-m9b && source bin/lib.sh && lab_reset && lab_clear_scratch && rm -rf br07 && mkdir -p br07 && cp -a bin/. br07/ && cp prepare-clean.sh br07/ && chmod +x br07/prepare-clean.sh && cd br07 && timeout 1200 ./prepare-clean.sh 2>&1'" >>"$out" ||
+      grep -q '^FAIL' "$out"; then
+      br07_fail "source export failed; restore was not run"
+    fi
+  fi
+
+  if [[ "$rc" -eq 0 ]]; then
+    echo "m9b: copy the export off the source VM" >>"$out"
+    if ! ssh_config_to "$lab" "$ssh_cfg"; then
+      br07_fail "cannot read the source SSH config"
+    elif ! br07_guest "$lab" "sudo rm -f /var/tmp/aic-br07-bundle.tgz && sudo tar -C /var/tmp -czf /var/tmp/aic-br07-bundle.tgz aic-br07-bundle && sudo chown vagrant:vagrant /var/tmp/aic-br07-bundle.tgz" >>"$out"; then
+      br07_fail "cannot pack the export on the source VM"
+    elif ! scp -F "$ssh_cfg" default:/var/tmp/aic-br07-bundle.tgz "$host_bundle/aic-br07-bundle.tgz"; then
+      br07_fail "export did not arrive on this machine"
+    elif ! tar -C "$host_bundle" -xzf "$host_bundle/aic-br07-bundle.tgz"; then
+      br07_fail "export bundle could not be unpacked on this machine"
+    elif ! bundle_complete "$host_bundle/aic-br07-bundle"; then
+      br07_fail "export bundle is incomplete on this machine"
+    else
+      echo "PASS BR-07 the export left the source VM" >>"$out"
+    fi
+  fi
+
+  if [[ "$rc" -eq 0 ]]; then
+    echo "m9b: copy the staged binaries to the restore VM" >>"$out"
+    if ! copy_stage_to "$restore_lab" >>"$out"; then
+      br07_fail "staged binaries did not copy to the restore VM"
+    else
+      for name in aicd aic aic-fw aic-sidecar aic-gateway aic-launcher m4-claim; do
+        host_hash="$(sha256sum "$bin/$name" | awk '{ print $1 }')"
+        source_hash="$(guest_bin_hash "$lab" "$name" || true)"
+        restore_hash="$(guest_bin_hash "$restore_lab" "$name" || true)"
+        if [[ -z "$host_hash" || "$source_hash" != "$host_hash" || "$restore_hash" != "$host_hash" ]]; then
+          br07_fail "staged binary $name does not match on both VMs"
+        fi
+      done
+    fi
+  fi
+
+  if [[ "$rc" -eq 0 ]]; then
+    echo "m9b: BR-07 restore on the distinct clean VM" >>"$out"
+    if ! ssh_config_to "$restore_lab" "$ssh_cfg"; then
+      br07_fail "cannot read the restore SSH config"
+    elif ! scp -F "$ssh_cfg" "$host_bundle/aic-br07-bundle.tgz" default:/var/tmp/aic-br07-bundle.tgz; then
+      br07_fail "export did not copy to the restore VM"
+    elif ! br07_guest "$restore_lab" "sudo rm -rf /var/tmp/aic-br07-bundle && sudo tar -C /var/tmp -xzf /var/tmp/aic-br07-bundle.tgz && sudo bash -c 'cd /var/tmp/aic-m9b && rm -rf br07 && mkdir -p br07 && cp -a bin/. br07/ && cp clean-install.sh br07/ && chmod +x br07/clean-install.sh && cd br07 && timeout 1200 ./clean-install.sh 2>&1'" >>"$out" ||
+      grep -q '^FAIL' "$out"; then
+      br07_fail "restore on the clean installation failed"
+    fi
+  fi
+
+  if [[ "$rc" -eq 0 ]]; then
+    if ! (cd "$lab" && vagrant status 2>/dev/null | grep -q 'running'); then
+      br07_fail "the source VM is not running after restore"
+    elif [[ "$(vagrant_uuid "$lab" || true)" != "$lab_uuid" ]]; then
+      br07_fail "the source VM id changed"
+    elif [[ "$(guest_product_uuid "$lab" || true)" != "$source_product" ]]; then
+      br07_fail "the source product UUID changed"
+    else
+      echo "PASS BR-07 the source VM was preserved" >>"$out"
+    fi
+  fi
+
+  # A skipped or incomplete restore must not look like a pass.
+  if [[ "$rc" -eq 0 ]]; then
+    for line in \
+      'PASS BR-07 the restore VM is a distinct clean installation' \
+      'PASS BR-07 source export became AVAILABLE' \
+      'PASS BR-07 export and old sidecar certificate are ready to leave the VM' \
+      'PASS BR-07 the export left the source VM' \
+      'PASS BR-07 restore published onto the clean installation' \
+      'PASS BR-07 checksums and Git state match' \
+      'PASS BR-07 every restored environment is stopped' \
+      'PASS BR-07 the environment started and read its data' \
+      'PASS BR-07 the source VM was preserved'; do
+      if ! grep -Fxq -- "$line" "$out"; then
+        br07_fail "missing evidence: $line"
+      fi
+    done
+    found=0
+    while IFS= read -r line || [[ -n "$line" ]]; do
+      [[ "$line" == 'PASS BR-07 the server refused the old sidecar certificate (rejected:'*') and accepted the new one' ]] && found=1
+    done <"$out"
+    if [[ "$found" -ne 1 ]]; then
+      br07_fail "missing evidence: PASS BR-07 the server refused the old sidecar certificate (rejected:*) and accepted the new one"
+    fi
+    if grep -q '^FAIL' "$out"; then
+      rc=1
+    fi
+  fi
+
+  cat "$out"
+  rm -rf "$out" "$host_bundle" "$ssh_cfg"
   return "$rc"
 }
 
@@ -137,6 +426,10 @@ for suite in $suites; do
       tr -d '\r' | awk '/^PACKAGE /{pkg=$2; next} /^--- (PASS|FAIL): /{sub(":","",$2); print $2, "unit", pkg, $3; next} /^PASS$/{next} {print}' >"$logs/$suite.log"
   elif [[ "$suite" == reboot ]]; then
     reboot_suite >"$logs/$suite.log"
+  elif [[ "$suite" == storage ]]; then
+    storage_suite >"$logs/$suite.log"
+  elif [[ "$suite" == br07 ]]; then
+    br07_suite >"$logs/$suite.log"
   else
     guest "sudo bash -c 'cd /var/tmp/aic-m9b && rm -rf run && cp -al bin run && cp $suite.sh run/gates.sh && source run/lib.sh && lab_reset && lab_clear_scratch && cd run && timeout 3600 ./gates.sh 2>&1; rc=\$?; lab_reset; exit \$rc'" >"$logs/$suite.log"
   fi
@@ -150,10 +443,23 @@ for suite in $suites; do
   fi
 done
 
-echo "commit $(git rev-parse HEAD)"
-echo "worktree $([[ -z "$(git status --porcelain)" ]] && echo clean || echo dirty)"
+commit="$(git rev-parse HEAD 2>/dev/null || true)"
+dirty="$(git status --porcelain 2>/dev/null || true)"
+if [[ -z "$commit" ]]; then
+  echo "commit unknown"
+  echo "worktree unknown"
+  echo "logs $logs"
+  echo "failed suites:${failed:- none}"
+  exit 1
+fi
+echo "commit ${commit}"
+if [[ -n "$dirty" ]]; then
+  echo "worktree dirty"
+else
+  echo "worktree clean"
+fi
 echo "logs $logs"
 gates=0
 test/qualification/check-gates.sh "$logs" || gates=1
 echo "failed suites:${failed:- none}"
-[[ -z "$failed" && "$gates" -eq 0 ]]
+[[ -z "$failed" && "$gates" -eq 0 && -z "$dirty" ]]

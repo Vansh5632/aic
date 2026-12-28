@@ -35,6 +35,7 @@ func watchDrift(ctx context.Context, nets *networkService, dockerHints func(cont
 		go dockerHints(ctx, note)
 	}
 	go commandHints(ctx, note, "nft", "monitor")
+	go commandHints(ctx, note, "ip", "monitor", "route")
 	for {
 		select {
 		case <-ctx.Done():
@@ -70,6 +71,10 @@ func (s *networkService) inspectDriftPass(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	conflicts, err := s.routeConflicts(live, drifted)
+	if err != nil {
+		return s.noteUnknown(ctx, err)
+	}
 
 	s.inspectUnknown.Store(false)
 	s.lastGood.Store(s.Now().UnixNano())
@@ -80,6 +85,11 @@ func (s *networkService) inspectDriftPass(ctx context.Context) error {
 	// lock is not held here, or that reapply would wait on this pass.
 	for _, item := range drifted {
 		if err := s.noteQuarantine(ctx, item.res.ID, item.res.Generation, "drift"); err != nil {
+			return err
+		}
+	}
+	for _, item := range conflicts {
+		if err := s.noteRouteConflict(ctx, item); err != nil {
 			return err
 		}
 	}

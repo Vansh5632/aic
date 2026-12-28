@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"path/filepath"
 
 	apiv1 "github.com/vansh5632/aic/gen/go/api/v1"
 	"github.com/vansh5632/aic/internal/journal"
@@ -33,7 +34,11 @@ func (e createEffect) Do(ctx context.Context, op sqlcgen.Operation) error {
 		return err
 	}
 	host := Host{Root: e.s.Config.Root, UID: int(row.OwnerUid), GID: int(row.OwnerGid)}
-	ident, err := host.Publish(row.ID, e.s.fill(ctx, &req))
+	fill, row, err := e.s.prepareCreateFill(ctx, op, row, &req)
+	if err != nil {
+		return err
+	}
+	ident, err := host.Publish(row.ID, fill)
 	if err != nil {
 		if errors.Is(err, ErrDefinitive) && !errors.Is(err, journal.ErrCrashed) {
 			_, _ = e.s.DB.Queries().UpdateStorageResourceState(ctx, sqlcgen.UpdateStorageResourceStateParams{
@@ -219,6 +224,19 @@ func (s *Service) inspectCreate(ctx context.Context, op sqlcgen.Operation) (jour
 		if req.GetStorageBytes() > 0 || req.GetStorageInodes() > 0 {
 			open, err := s.DB.Queries().GetOpenStorageReservation(ctx, row.ID)
 			if errors.Is(err, sql.ErrNoRows) {
+				if _, ok := s.Quotas.(XFSQuota); ok {
+					dir := filepath.Join(s.Config.Root, "resources", row.ID)
+					if row.XfsProjid == nil || *row.XfsProjid <= 0 {
+						found, err := treeHasSymlink(dir)
+						if err != nil || found {
+							return journal.Inspection{Unavailable: true}, nil
+						}
+					} else if err := proveProjectSymlinks(dir, uint32(*row.XfsProjid)); err != nil {
+						// The published tree cannot take this quota. Leave
+						// the operation unresolved and continue other work.
+						return journal.Inspection{Unavailable: true}, nil
+					}
+				}
 				return journal.Inspection{SafeToRepeat: true}, nil
 			}
 			if err != nil {

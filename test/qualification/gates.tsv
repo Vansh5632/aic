@@ -1,24 +1,23 @@
 # gate	clause	suite	PASS line. A suite of - is a gap: the last column says what is missing.
 0006-1	launcher is PID 1 in each supported image	m1	PASS gate1-bootstrap
-0006-1	launcher is PID 1 in each supported image	m5b	PASS alpine:latest started under userns-remap
-0006-1	launcher is PID 1 in each supported image	m5b	PASS debian:bookworm-slim started under userns-remap
-0006-1	launcher is PID 1 in each supported image	m5b	PASS gcr.io/distroless/static-debian12 reached process start under userns-remap
 0006-2	detach and reattach	m1	PASS gate2-detach-reattach
 0006-2	detach and reattach	m3	PASS restart during a running job finished SUCCEEDED once
 0006-3	competing attachment	m1	PASS gate3-input-lifetime
-0006-3	stdin EOF	-	stage 8: no check closes only the input side
+0006-3	OpenStdin and StdinOnce	launcher	PASS ADR-0006 gate 3 docker inspect reports OpenStdin=true StdinOnce=false Tty=false on the spike container
+0006-3	OpenStdin and StdinOnce	launcher	PASS ADR-0006 gate 3 docker inspect reports OpenStdin=true StdinOnce=false Tty=false on the product workload
+0006-3	stdin EOF	launcher	PASS ADR-0006 gate 3 stdin EOF left the job running until a later attach cancelled it
 0006-4	same attempt is not launched twice	m1	PASS gate4-dedup
 0006-4	same attempt is not launched twice	m3	PASS launch dispatched once across the failpoint and the restart
 0006-5	spawn, exec and start acknowledgement windows	m1	PASS gate5-crash-windows
-0006-5	durable intent write	-	stage 8: gate5-intent-write
-0006-5	completion record	-	stage 8: gate5-completion-record
+0006-5	durable intent write	launcher	PASS ADR-0006 gate 5 durable intent write ran the command once
+0006-5	completion record	launcher	PASS ADR-0006 gate 5 completion record recovered without running the command again
 0006-5	ambiguous outcome becomes LOST	runtime	PASS ADR-0006 gate 5 an ambiguous outcome becomes LOST
 0006-5	ambiguous outcome becomes LOST	runtime	PASS FR-25 the lost attempt was not repeated
 0006-6	cancellation and escaped processes	m1	PASS gate6-cancellation
 0006-6	cancellation and escaped processes	unit	PASS unit internal/lifecycle TestFR26CancelReplyIncompleteNotCanceled
 0006-7	frame injection and control descriptors	m1	PASS gate7-channel-isolation
 0006-7	frame injection and control descriptors	m4	PASS workload filesystem, environment, and process list have no sidecar certificate
-0006-7	restricted launcher state is unreadable	-	stage 8: no check reads the launcher directory as the job user
+0006-7	restricted launcher state is unreadable	launcher	PASS ADR-0006 gate 7 the job user cannot read /run/aic-launcher
 0006-8	bounded logs and cancellation	m1	PASS gate8-backpressure
 0006-8	bounded logs and cancellation	m3	PASS log_max_bytes discarded output while the job kept running
 0006-9	Docker restart	m1	PASS gate9-docker-restart
@@ -29,58 +28,104 @@
 0007-1	concurrent read-only and read-write requests	unit	PASS unit internal/storage TestFR36MixedBindingsCannotBothCommit
 0007-1	concurrent read-only and read-write requests	m5-runtime	PASS second exclusive bind was rejected
 0007-1	concurrent read-only and read-write requests	m5-runtime	PASS read-only bind was rejected beside a writer
-0007-1	revoked binding races a runtime create	-	stage 8: no race check
+0007-1	revoked binding races a runtime create	storage	PASS FR-41 a revoked binding did not leave a usable mount
 0007-2	symlink and protected target	unit	PASS unit internal/storage TestFR51ReservedTargetSymlinkAndFifoAreRejected
 0007-2	symlink and protected target	m5	PASS reserved mount target was rejected
-0007-2	path swapped during resolution	-	stage 8: no TOCTOU check
+0007-2	path swapped during resolution	storage	PASS ADR-0007 gate 2 a path swapped during resolution wrote nothing outside the resource
 0007-2	cross-resource hard links	m5-hardlink	PASS a cross-resource hard link was refused
 0007-2	missing source is refused	m5-runtime	PASS missing payload was not recreated for the runtime
 0007-2	nested mount, propagation and read-only behavior	unit	PASS unit internal/broker TestReadOnlyBindIsPrivateAndDoesNotCreateTheTarget
-0007-2	nested mount, propagation and read-only behavior	-	stage 8: not checked in a real container
+0007-2	nested mount, propagation and read-only behavior	storage	PASS ADR-0007 gate 2 a real container kept the bind read-only and private
 0007-3	remap profile and job identity	m5b-identity	PASS environment reached RUNNING under dockremap
 0007-3	remap profile and job identity	m5b-identity	PASS job ran as the project container uid and gid
 0007-3	remap profile and job identity	m5b-identity	PASS chown set the host owner from the subordinate range
+0007-3	remap image compatibility	m5b	PASS alpine:latest started under userns-remap
+0007-3	remap image compatibility	m5b	PASS debian:bookworm-slim started under userns-remap
+0007-3	remap image compatibility	m5b	PASS gcr.io/distroless/static-debian12 reached process start under userns-remap
 0007-3	control path and secret isolation	m4	PASS workload filesystem, environment, and process list have no sidecar certificate
 0007-4	old runtime blocks the next writer	m5-runtime	PASS exclusive bind was rejected while the old container existed
 0007-4	old runtime blocks the next writer	m5-runtime	PASS exclusive bind was accepted after detach
 0007-4	old runtime blocks the next writer	unit	PASS unit internal/storage TestFR47UnknownWriterBlocksTheNextExclusivePlan
-0007-4	unreachable Docker daemon blocks handoff	-	stage 8: not run against a stopped daemon
+0007-4	unreachable Docker daemon blocks handoff	storage	PASS ADR-0007 gate 4 a stopped Docker daemon blocked writer handoff
 0007-5	create and inspect crashes	m5-runtime	PASS after_mount_create_before_inspect recovered one workload and the same resources
 0007-5	create and inspect crashes	m5-runtime	PASS after_mount_inspect_before_commit recovered one workload and the same resources
 0007-5	create and inspect crashes	m5-runtime	PASS detach crash released the runtime and kept the resource
 0007-5	create and inspect crashes	m5	PASS restart reconciled the storage create
 0007-5	staging publication, quarantine and partial purge	unit	PASS unit internal/storage TestFailpointAfterStagingPublishResumesTheSameResource
 0007-5	staging publication, quarantine and partial purge	unit	PASS unit internal/storage TestFailpointQuarantineAndPurgeKeepTheSameTombstone
-0007-5	those crashes on the real filesystem with a killed aicd	-	stage 8: publication, quarantine and purge have unit coverage only
+0007-5	those crashes on the real filesystem with a killed aicd	storage	PASS ADR-0007 gate 5 publication crash kept the same resource id
+0007-5	those crashes on the real filesystem with a killed aicd	storage	PASS ADR-0007 gate 5 quarantine crash kept the same resource id
+0007-5	those crashes on the real filesystem with a killed aicd	storage	PASS ADR-0007 gate 5 partial purge crash kept the same resource id
 0007-6	clone, local history and uncommitted work	m5-runtime	PASS anonymous clone is READY
 0007-6	clone, local history and uncommitted work	m5-runtime	PASS uncommitted file and local commit survived recreate
 0007-6	clone, local history and uncommitted work	m5-runtime	PASS deleting the environment left the resource
-0007-6	no shared object alternates	-	stage 8: no check reads objects/info/alternates
+0007-6	no shared object alternates	storage	PASS ADR-0007 gate 6 the clone has no object alternates
 0007-7	fsync failure and no space	m5	PASS fsync_error prevented a READY resource
 0007-7	fsync failure and no space	m5	PASS import failed when the XFS project quota was exhausted
-0007-7	EIO	-	stage 8: no failing block device
-0007-7	VM crash near commit and rename	-	stage 8: m5/powerloss.sh is not in the runner
+0007-7	EIO	storage	PASS ADR-0007 gate 7 EIO left the resource not READY
+0007-7	VM crash near commit and rename	storage	PASS ADR-0007 gate 7 power loss *
+0007-7	VM crash near commit and rename	storage	PASS ADR-0007 gate 7 the resource id was not replaced
+0007-7	VM crash near commit and rename	storage	PASS ADR-0007 gate 7 the interrupted export *
+0007-7	VM crash near commit and rename	storage	PASS ADR-0007 gate 7 a later export succeeded after the power cut
 0007-8	barrier and quiescence	m9	PASS BR-01 export refused a running environment
 0007-8	barrier and quiescence	m9	PASS BR-01 export refused an active job
+0007-8	barrier and quiescence	m9	PASS BR-01 export refused an unfinished operation
+0007-8	barrier and quiescence	m9	PASS BR-01 export refused an in-progress resource
+0007-8	barrier and quiescence	m9	PASS BR-01 a container started during the copy failed the export
 0007-8	barrier and quiescence	m9	PASS BR-02 a state-changing request was refused while the barrier was closed
+0007-8	barrier and quiescence	m9	PASS BR-02 a start racing the barrier was refused
+0007-8	barrier and quiescence	m9	PASS BR-02 reads worked while the barrier was closed
 0007-8	barrier and quiescence	m9	PASS BR-02 restart lifted the barrier
+0007-8	interruption	m9	PASS BR-03 after_barrier_commit left FAILED and an open platform
+0007-8	interruption	m9	PASS BR-03 after_backup_db_copy left FAILED and an open platform
 0007-8	interruption	m9	PASS BR-03 mid_backup_payload left FAILED and an open platform
+0007-8	interruption	m9	PASS BR-03 after_manifest_rename left a terminal export and an open platform
 0007-8	interruption	m9	PASS BR-03 a fresh export succeeded after the crashes
+0007-8	interruption	m9	PASS BR-03 a full destination left the platform open and no AVAILABLE export
+0007-8	interruption	m9	PASS BR-10 a payload crash published no database
 0007-8	interruption	m9	PASS BR-10 a crash before the database rename published no database
+0007-8	interruption	m9	PASS BR-10 first start crash left restore pending
+0007-8	interruption	m9	PASS BR-10 admission opened after the restore mark cleared
+0007-8	verified contents	m9	PASS BR-04 a FIFO refused the export
+0007-8	verified contents	m9	PASS BR-04 restore kept the non-UTF-8 name, the hard link, and the symlink target
+0007-8	verified contents	m9	PASS BR-04 restore kept Git state, links, socket, empty directory, and xattr
+0007-8	verified contents	m9	PASS BR-05 export refused a damaged resource by default
+0007-8	verified contents	m9	PASS BR-05 export accepted the damaged resource by id
+0007-8	verified contents	m9	PASS BR-05 restored damaged resource stayed RECOVERY_REQUIRED
 0007-8	verified contents	m9	PASS BR-06 restore rejected a changed manifest
+0007-8	verified contents	m9	PASS BR-06 restore rejected a changed file list
 0007-8	verified contents	m9	PASS BR-06 restore rejected a changed payload
 0007-8	verified contents	m9	PASS BR-06 restore rejected a changed database
-0007-8	verified contents	m9	PASS BR-04 restore kept Git state, links, socket, empty directory, and xattr
+0007-8	verified contents	m9	PASS BR-06 restore rejected a missing file
+0007-8	verified contents	m9	PASS BR-06 restore rejected an extra resource
+0007-8	verified contents	m9	PASS BR-06 restore rejected an unknown version
+0007-8	verified contents	m9	PASS BR-06 restore rejected a target that is not clean
+0007-8	verified contents	m9	PASS BR-09 restored PENDING job was canceled and the environment did not start
 0007-8	ownership and network translation	m9	PASS BR-08 owners moved into the changed subordinate range
 0007-8	ownership and network translation	m9	PASS BR-08 a subnet outside the new pool stayed RECOVERY_REQUIRED
-0007-8	clean install and environment startup	-	stage 9: BR-07 needs the VM destroyed, which needs approval
+0007-8	ownership and network translation	m9	PASS BR-08 an occupied saved port became PORT_CONFLICT and kept its port
+0007-8	ownership and network translation	m9	PASS BR-08 an overlapping subnet stayed RECOVERY_REQUIRED and the other network became READY
+0007-8	ownership and network translation	m9	PASS BR-08 unrelated objects stayed usable
+0007-8	ownership and network translation	m9	PASS BR-08 unrelated objects stayed usable with the port occupied
+0007-8	clean install and environment startup	br07	PASS BR-07 the restore VM is a distinct clean installation
+0007-8	clean install and environment startup	br07	PASS BR-07 source export became AVAILABLE
+0007-8	clean install and environment startup	br07	PASS BR-07 export and old sidecar certificate are ready to leave the VM
+0007-8	clean install and environment startup	br07	PASS BR-07 the export left the source VM
+0007-8	clean install and environment startup	br07	PASS BR-07 restore published onto the clean installation
+0007-8	clean install and environment startup	br07	PASS BR-07 checksums and Git state match
+0007-8	clean install and environment startup	br07	PASS BR-07 every restored environment is stopped
+0007-8	clean install and environment startup	br07	PASS BR-07 the server refused the old sidecar certificate (rejected:*) and accepted the new one
+0007-8	clean install and environment startup	br07	PASS BR-07 the environment started and read its data
+0007-8	clean install and environment startup	br07	PASS BR-07 the source VM was preserved
 VG-01	allocation and exhaustion	m7	PASS VG-01 allocated prefixes are distinct and do not overlap
 VG-01	allocation and exhaustion	m7	PASS VG-01 a /28 pool of /30 networks allocated four prefixes and rejected the fifth
 VG-01	allocation and exhaustion	unit	PASS unit internal/network TestFirstFitSkipsDefaultRouteAndOverlaps
-VG-01	concurrent creates	-	stage 8: creates run one at a time
-VG-01	a route that appears after creation	-	stage 8: no late route check
+VG-01	concurrent creates	network	PASS VG-01 concurrent creates kept distinct prefixes
+VG-01	VPN/LAN overlap	network	PASS VG-01 allocated networks stayed disjoint from a foreign host route and a foreign Docker network in the pool
+VG-01	a route that appears after creation	network	PASS VG-01 a late overlapping host route was not treated as still safe
 VG-01	project constraints and second private binding	m7	PASS VG-01 a cross-project binding was rejected
 VG-01	project constraints and second private binding	unit	PASS unit internal/store TestFR68_SecondWorkloadBindingRejected
+VG-01	shared peer access	m7	PASS VG-03 an authorized same-bridge peer received the TCP packet
 VG-01	lost create and deletion	m7	PASS VG-01 a lost create acknowledgement kept one subnet and was not repeated
 VG-01	lost create and deletion	m7	PASS VG-01 deleting a network released its subnet only after the bridge was gone
 VG-02	hooks and coexistence	m7	PASS VG-02 operational tables keep the prefix drop, terminal drop, IPv6 drop, and bridge forward drop
@@ -106,8 +151,9 @@ VG-04	unknown veth, link-local and capabilities	m7	PASS VG-04 an unknown veth on
 VG-04	unknown veth, link-local and capabilities	m7	PASS VG-04 a link-local IPv6 frame increased the bridge IPv6 drop
 VG-04	unknown veth, link-local and capabilities	m7	PASS VG-04 the job process has no effective capabilities
 VG-04	unknown veth, link-local and capabilities	m7	PASS VG-04 the workload container drops network and admin capabilities
-VG-04	forged ARP and source address	-	stage 8: no spoofed frame from a known veth
-VG-04	sidecar isolation from peers	-	stage 8: no workload-to-sidecar packet check
+VG-04	forged ARP and source address	network	PASS VG-04 a forged ARP from a known veth increased the arp_spoof drop
+VG-04	forged ARP and source address	network	PASS VG-04 a forged source from a known veth was not delivered
+VG-04	sidecar isolation from peers	network	PASS VG-04 a workload packet to the sidecar was dropped
 VG-05	ports and local access	m8	PASS VG-05 concurrent reservations kept distinct host ports
 VG-05	ports and local access	m8	PASS FR-81 a recovered port conflict stayed on the published port
 VG-05	ports and local access	m8	PASS FR-81 the listener is bound only on 127.0.0.1
@@ -122,13 +168,13 @@ VG-05	revocation, crash and replacement	m8	PASS VG-05 the restarted gateway rece
 VG-05	revocation, crash and replacement	m8	PASS VG-05 the restarted gateway reacquired the published listener
 VG-05	revocation, crash and replacement	m8	PASS FR-84 the managed replacement served the published port after retirement
 VG-05	revocation, crash and replacement	unit	PASS unit internal/gateway TestFR108StaleSessionEpochIsRejected
-VG-05	revoking one exposure leaves the others open	-	stage 8: the fencing fault went unseen because nothing checks this
+VG-05	revoking one exposure leaves the others open	expose	PASS VG-05 revoking one exposure left the other published port answering
 VG-05	unexpected address reuse	m8	PASS FR-84 the optional bridge output identity rule was installed
-VG-05	unexpected address reuse	-	stage 8: the packet result is not measured; the narrowed FR-84 claim stands
+VG-05	unexpected address reuse	expose	PASS VG-05 the unexpected-reuse packet result was recorded
 VG-06	bootstrap and daemon restart	m7	PASS VG-06 the boot guard is installed before a managed network exists
 VG-06	bootstrap and daemon restart	m7	PASS VG-06 the boot guard was removed only after the operational policy verified
 VG-06	bootstrap and daemon restart	m7	PASS VG-06 restarting the daemon kept the same subnet and the ready network
-VG-06	traffic stays blocked throughout policy updates	-	stage 8: no continuous packet stream
+VG-06	traffic stays blocked throughout policy updates	network	PASS VG-06 no forbidden packet was delivered during the policy update
 VG-06	host reboot and power cut	reboot	PASS VG-06 control: witness traffic passes without the guard
 VG-06	host reboot and power cut	reboot	PASS VG-06 control: the guard stops the witness traffic
 VG-06	host reboot and power cut	reboot	PASS VG-06 aicd runs in its configured cgroup
@@ -266,7 +312,7 @@ VG-06	explicit bridge recover	recover	PASS VG-06 recover a replaced bridge left 
 VG-06	explicit bridge recover	recover	PASS VG-06 recover a replaced bridge succeeded after the foreign network was removed
 VG-06	explicit bridge recover	recover	PASS VG-06 recover a replaced bridge got a new Docker id
 VG-06	explicit bridge recover	recover	PASS VG-06 recover a replaced bridge released the quarantine
-VG-06	unplanned interface reuse	-	stage 8: needs drift containment first
+VG-06	unplanned interface reuse	network	PASS VG-06 unplanned interface reuse dropped the old peer packet
 VG-06	drift detection, containment and recovery times	drift-time	PASS VG-06 damaged rules were detected within 10 seconds
 VG-06	drift detection, containment and recovery times	drift-time	PASS VG-06 damaged rules were contained within 15 seconds
 VG-06	drift detection, containment and recovery times	drift-time	PASS VG-06 a connected start stayed closed after damaged-rule containment
@@ -292,17 +338,28 @@ VG-08	OOM and launcher death	runtime	PASS VG-08 the kernel killed the launcher a
 VG-08	OOM and launcher death	runtime	PASS VG-08 the job of an OOM-killed launcher becomes LOST
 VG-08	OOM and launcher death	runtime	PASS VG-08 an OOM-killed launcher is not started again
 VG-08	OOM and launcher death	runtime	PASS VG-08 a job killed at the memory limit is FAILED
-VG-08	measured CPU throttling and sibling weights	-	stage 8: limits are read, not measured
+VG-08	measured CPU throttling and sibling weights	measure	PASS VG-08 the reserved cpu.max throttled a runnable environment
+VG-08	measured CPU throttling and sibling weights	measure	PASS VG-08 platform-control and platform-workload cpu.weight match the lab CPU_WEIGHT
+VG-08	control responsiveness during CPU saturation	measure	PASS VG-08 the control plane answered during concurrent CPU load
 VG-08	failed recreate, in place of live resize (ADR-0014)	m6	PASS VG-08 failed recreate left both generations charged
+VG-09	quotas and reuse	m6	PASS VG-09 resources received different projids
 VG-09	quotas and reuse	m6	PASS VG-09 filling the byte quota failed the write
+VG-09	quotas and reuse	m6	PASS VG-09 the other resource stayed writable
 VG-09	quotas and reuse	m6	PASS VG-09 filling the inode quota failed the write
+VG-09	quotas and reuse	m6	PASS VG-09 the other resource stayed writable after the inode write
 VG-09	quotas and reuse	m6	PASS VG-09 purge released the charge and did not reuse the projid
 VG-09	quotas and reuse	m6	PASS VG-09 xfs report matches the charged quota
+VG-09	quotas and reuse	m6	PASS VG-09 purge cleared the xfs charge
+VG-09	writable layer outside the storage projid	m6	PASS VG-09 the container writable layer is outside the storage projid
 VG-10	behavior under pressure	m6	PASS VG-10 critical pressure holds a new start
 VG-10	behavior under pressure	m6	PASS VG-10 cancel finished during critical pressure
 VG-10	behavior under pressure	m6	PASS VG-10 fork bomb cancel finished during critical pressure
 VG-10	behavior under pressure	m6	PASS VG-10 storage payload checksum is unchanged
-VG-10	combined network, output, FD and conntrack pressure	-	stage 8: only CPU, memory and PID pressure are run
+VG-10	combined CPU, memory, network, output, FD and conntrack pressure	measure	PASS VG-10 combined CPU, memory, log, FD, network, and conntrack pressure was observed
+VG-10	combined network, output, FD and conntrack pressure	measure	PASS VG-10 the control plane answered during combined pressure
+VG-10	combined network, output, FD and conntrack pressure	measure	PASS VG-10 cancel finished during combined pressure
+VG-10	combined network, output, FD and conntrack pressure	measure	PASS VG-10 storage delete finished during combined pressure
+VG-10	combined network, output, FD and conntrack pressure	measure	PASS VG-10 combined pressure left no unexpected project-file rewrite
 VG-11	admission	m6	PASS VG-11 one of two last-unit starts is charged
 VG-11	admission	m6	PASS VG-11 the other last-unit start waits
 VG-11	admission	m6	PASS VG-11 an idle environment keeps its reserved memory

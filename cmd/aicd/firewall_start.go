@@ -59,6 +59,15 @@ func (s *networkService) StartFirewall(ctx context.Context) error {
 			return err
 		}
 	}
+	conflicts, err := s.routeConflicts(live, drifted)
+	if err != nil {
+		return fmt.Errorf("inspect host routes: %w", err)
+	}
+	for _, item := range conflicts {
+		if err := s.noteRouteConflict(ctx, item); err != nil {
+			return err
+		}
+	}
 	if err := s.syncQuarantine(ctx, nil); err != nil {
 		return err
 	}

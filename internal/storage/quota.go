@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
 	"path/filepath"
 
 	apiv1 "github.com/vansh5632/aic/gen/go/api/v1"
@@ -37,6 +38,87 @@ type QuotaAdmission interface {
 	StorageAdmitted(ctx context.Context, resourceID string) (bool, error)
 }
 
+// prepareCreateFill stores the project id, admits the quota request, then sets
+// project inheritance on the staging directory before import or clone writes
+// files. Admission cannot reserve a storage head whose project id is still
+// missing. ADR-0015 uses the same inheritance order on restore: entries created
+// afterwards inherit the id, including symlink inodes. The quota limit itself
+// is still applied only after publish.
+func (s *Service) prepareCreateFill(ctx context.Context, op sqlcgen.Operation, row sqlcgen.StorageResource, req *apiv1.OperationRequest) (func(string) error, sqlcgen.StorageResource, error) {
+	fill := s.fill(ctx, req)
+	bytes, inodes := req.GetStorageBytes(), req.GetStorageInodes()
+	if bytes == 0 && inodes == 0 {
+		return fill, row, nil
+	}
+	if _, ok := s.Quotas.(XFSQuota); !ok {
+		return fill, row, nil
+	}
+	projid, err := s.ensureProjid(ctx, row)
+	if err != nil {
+		return nil, row, err
+	}
+	fresh, err := s.DB.Queries().GetStorageResource(ctx, row.ID)
+	if err != nil {
+		return nil, row, err
+	}
+	if err := s.admitStorage(ctx, op, fresh, req); err != nil {
+		return nil, fresh, err
+	}
+	inner := fill
+	return func(stage string) error {
+		if err := setProjectID(stage, projid); err != nil {
+			return err
+		}
+		if inner == nil {
+			return os.Mkdir(filepath.Join(stage, "payload"), 0o755)
+		}
+		return inner(stage)
+	}, fresh, nil
+}
+
+func (s *Service) admitStorage(ctx context.Context, op sqlcgen.Operation, row sqlcgen.StorageResource, req *apiv1.OperationRequest) error {
+	bytes, inodes := req.GetStorageBytes(), req.GetStorageInodes()
+	if bytes == 0 && inodes == 0 {
+		return nil
+	}
+	if bytes <= 0 || inodes <= 0 || bytes%quotaBlock != 0 {
+		return fmt.Errorf("storage quota must be a positive multiple of %d bytes: %w", quotaBlock, ErrRejected)
+	}
+	if s.Quotas == nil {
+		return fmt.Errorf("storage quota control is not configured: %w", ErrRejected)
+	}
+	if s.Admission == nil {
+		return nil
+	}
+	if err := s.Admission.EnqueueStorage(ctx, row.ProjectID, row.ID, op.ID, op.IdempotencyKey, bytes, inodes); err != nil {
+		return err
+	}
+	if err := s.Admission.Schedule(ctx); err != nil {
+		return err
+	}
+	ok, err := s.Admission.StorageAdmitted(ctx, row.ID)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("storage request is waiting: %w", ErrRejected)
+	}
+	return nil
+}
+
+// admitStorageUnlessReserved skips a second enqueue when prepareCreateFill
+// already reserved this resource. A retry still admits when no reservation is open.
+func (s *Service) admitStorageUnlessReserved(ctx context.Context, op sqlcgen.Operation, row sqlcgen.StorageResource, req *apiv1.OperationRequest) error {
+	_, err := s.DB.Queries().GetOpenStorageReservation(ctx, row.ID)
+	if err == nil {
+		return nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	return s.admitStorage(ctx, op, row, req)
+}
+
 func (s *Service) applyQuota(ctx context.Context, op sqlcgen.Operation, row sqlcgen.StorageResource, req *apiv1.OperationRequest) error {
 	bytes, inodes := req.GetStorageBytes(), req.GetStorageInodes()
 	if bytes == 0 && inodes == 0 {
@@ -52,20 +134,8 @@ func (s *Service) applyQuota(ctx context.Context, op sqlcgen.Operation, row sqlc
 	if err != nil {
 		return err
 	}
-	if s.Admission != nil {
-		if err := s.Admission.EnqueueStorage(ctx, row.ProjectID, row.ID, op.ID, op.IdempotencyKey, bytes, inodes); err != nil {
-			return err
-		}
-		if err := s.Admission.Schedule(ctx); err != nil {
-			return err
-		}
-		ok, err := s.Admission.StorageAdmitted(ctx, row.ID)
-		if err != nil {
-			return err
-		}
-		if !ok {
-			return fmt.Errorf("storage request is waiting: %w", ErrRejected)
-		}
+	if err := s.admitStorageUnlessReserved(ctx, op, row, req); err != nil {
+		return err
 	}
 	dir := filepath.Join(s.Config.Root, "resources", row.ID)
 	limit := QuotaLimit{Bytes: uint64(bytes), Inodes: uint64(inodes)}

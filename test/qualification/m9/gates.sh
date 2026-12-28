@@ -199,6 +199,24 @@ elapsed() {
 
 cli() { "$aic" --socket "$socket" "$@"; }
 
+serving() {
+  [[ -n "${pid:-}" ]] && kill -0 "$pid" 2>/dev/null && cli version >/dev/null 2>&1
+}
+
+wait_docker() {
+  local want="$1"
+  for _ in $(seq 1 30); do
+    if [[ "$want" == "up" ]] && docker info >/dev/null 2>&1; then
+      return 0
+    fi
+    if [[ "$want" == "down" ]] && ! docker info >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 1
+  done
+  return 1
+}
+
 wait_env() {
   local id="$1"
   local want="$2"
@@ -209,6 +227,34 @@ wait_env() {
     sleep 1
   done
   return 1
+}
+
+# env get reports RUNNING before the sidecar session is back. Submit then
+# fails with supervisor is not connected. env status is the same observation
+# the other lab gates use.
+supervisor_of() {
+  cli env status "$1" --project "$2" 2>/dev/null | awk '$1=="supervisor" {print $2}'
+}
+
+wait_supervisor() {
+  local name="$1"
+  local project="$2"
+  local want="$3"
+  for _ in $(seq 1 60); do
+    [[ "$(supervisor_of "$name" "$project")" == "$want" ]] && return 0
+    sleep 0.5
+  done
+  return 1
+}
+
+job_status_of() {
+  cli job get "$1" 2>/dev/null | awk 'NR==1 {print $2}'
+}
+
+job_is_active() {
+  local status
+  status="$(job_status_of "$1")"
+  [[ "$status" == "STARTING" || "$status" == "RUNNING" || "$status" == "CANCELING" ]]
 }
 
 export_state() {
@@ -232,19 +278,30 @@ fresh_restore_fs() {
   if mountpoint -q "$restore_mnt"; then
     if ! umount "$restore_mnt"; then
       fail "restore XFS image stayed mounted"
-      return 1
+      echo "m9 gates: ${fails} failed"
+      exit 1
     fi
   fi
-  dd if=/dev/zero of="$restore_img" bs=1M count=1024 status=none
-  mkfs.xfs -f "$restore_img" >/dev/null
+  if ! dd if=/dev/zero of="$restore_img" bs=1M count=1024 status=none; then
+    fail "restore XFS image was not created"
+    echo "m9 gates: ${fails} failed"
+    exit 1
+  fi
+  if ! mkfs.xfs -f "$restore_img" >/dev/null; then
+    fail "restore XFS image was not formatted"
+    echo "m9 gates: ${fails} failed"
+    exit 1
+  fi
   install -d -m 0755 "$restore_mnt"
   if ! mount -o loop,prjquota "$restore_img" "$restore_mnt"; then
     fail "restore XFS image did not mount"
-    return 1
+    echo "m9 gates: ${fails} failed"
+    exit 1
   fi
   if ! mountpoint -q "$restore_mnt"; then
     fail "restore mount point is missing"
-    return 1
+    echo "m9 gates: ${fails} failed"
+    exit 1
   fi
 }
 
@@ -311,25 +368,73 @@ fi
 
 # BR-01 quiet refusals
 if cli env start web --project "$proj" --idempotency-key m9-start >/tmp/aic-m9-start.txt 2>&1 && wait_env "$env_id" RUNNING; then
-  if cli backup create running >/tmp/aic-m9-br01-run.txt 2>&1; then
+  if ! serving; then
+    fail "BR-01 daemon was not serving while an environment was running"
+  elif cli backup create running >/tmp/aic-m9-br01-run.txt 2>&1; then
     fail "BR-01 export succeeded while an environment was running"
   else
     pass "BR-01 export refused a running environment"
   fi
-  job="$(cli job run --project "$proj" --env web --idempotency-key m9-job --log-max-bytes 65536 -- sleep 30 | awk '{print $1}')"
-  if cli backup create active-job >/tmp/aic-m9-br01-job.txt 2>&1; then
+  # A submitted job stays PENDING until the supervisor is connected and the
+  # attachment is AUTHORIZED. BR-01 refuses STARTING, RUNNING, and CANCELING.
+  # PENDING is not that evidence. Launch can wait on the lab reconcile period.
+  job=""
+  job_status=""
+  : >/tmp/aic-m9-job-run.txt
+  wait_supervisor web "$proj" connected || true
+  for _ in $(seq 1 45); do
+    [[ "$(sql "$db" "SELECT authorization FROM network_attachments WHERE environment_id = '$env_id'")" == "AUTHORIZED" ]] && break
+    sleep 1
+  done
+  for _ in $(seq 1 40); do
+    if cli job run --project "$proj" --env web --idempotency-key m9-job --log-max-bytes 65536 -- sleep 30 >/tmp/aic-m9-job-run.txt 2>&1; then
+      job="$(awk 'NR==1 {print $1}' /tmp/aic-m9-job-run.txt)"
+      [[ -n "$job" ]] && break
+    fi
+    sleep 0.5
+  done
+  if [[ -n "$job" ]]; then
+    for _ in $(seq 1 90); do
+      job_status="$(job_status_of "$job")"
+      job_is_active "$job" && break
+      sleep 1
+    done
+  fi
+  if [[ -z "$job" ]] || ! job_is_active "$job"; then
+    fail "BR-01 job was not active"
+    note "BR-01 job ${job:-missing} status ${job_status:-missing} supervisor $(supervisor_of web "$proj") env $(cli env get "$env_id" 2>/dev/null | awk '{print $4}') attachment $(sql "$db" "SELECT authorization FROM network_attachments WHERE environment_id = '$env_id'")"
+    cat /tmp/aic-m9-job-run.txt >&2 || true
+    if [[ -n "$job" ]]; then
+      cli job get "$job" >&2 || true
+    fi
+    tail -n 40 /tmp/aic-m9-daemon.log >&2 || true
+  elif ! serving; then
+    fail "BR-01 daemon was not serving while a job was active"
+  elif ! job_is_active "$job"; then
+    fail "BR-01 job was not active"
+    note "BR-01 job $job left ${job_status:-missing} before the export refusal"
+    cli job get "$job" >&2 || true
+  elif cli backup create active-job >/tmp/aic-m9-br01-job.txt 2>&1; then
     fail "BR-01 export succeeded while a job was active"
+    note "BR-01 job $job status $(job_status_of "$job") during the export"
+    cat /tmp/aic-m9-br01-job.txt >&2 || true
   else
     pass "BR-01 export refused an active job"
   fi
   cli job cancel "$job" >/dev/null 2>&1 || true
   cli env stop web --project "$proj" --idempotency-key m9-stop >/dev/null
-  wait_env "$env_id" STOPPED || true
+  if ! wait_env "$env_id" STOPPED; then
+    fail "BR-01 environment did not stop"
+  fi
 else
   fail "BR-01 environment did not start"
 fi
 
 stop_daemon
+env_obs="$(sql "$db" "SELECT observed_state FROM environments WHERE id = '$env_id'")"
+if [[ "$env_obs" != "STOPPED" && "$env_obs" != "ABSENT" ]]; then
+  fail "BR-01 environment was ${env_obs:-missing} before the later quiet checks"
+fi
 python3 - "$db" <<'PY'
 import sqlite3, sys
 con = sqlite3.connect(sys.argv[1])
@@ -337,7 +442,11 @@ con.execute("INSERT INTO operations (id, scope_type, scope_id, idempotency_key, 
 con.commit()
 PY
 if start_daemon; then
-  if cli backup create unfinished >/tmp/aic-m9-br01-op.txt 2>&1; then
+  if [[ "$env_obs" != "STOPPED" && "$env_obs" != "ABSENT" ]]; then
+    fail "BR-01 unfinished-operation refusal was not isolated"
+  elif ! serving; then
+    fail "BR-01 daemon was not serving with an unfinished operation"
+  elif cli backup create unfinished >/tmp/aic-m9-br01-op.txt 2>&1; then
     fail "BR-01 export succeeded with an unfinished operation"
   else
     pass "BR-01 export refused an unfinished operation"
@@ -354,7 +463,11 @@ con.execute("INSERT INTO storage_resources (id, project_id, kind, state, generat
 con.commit()
 PY
 if start_daemon; then
-  if cli backup create in-progress >/tmp/aic-m9-br01-res.txt 2>&1; then
+  if [[ "$env_obs" != "STOPPED" && "$env_obs" != "ABSENT" ]]; then
+    fail "BR-01 in-progress-resource refusal was not isolated"
+  elif ! serving; then
+    fail "BR-01 daemon was not serving with an in-progress resource"
+  elif cli backup create in-progress >/tmp/aic-m9-br01-res.txt 2>&1; then
     fail "BR-01 export succeeded with an in-progress resource"
   else
     pass "BR-01 export refused an in-progress resource"
@@ -370,23 +483,35 @@ con.execute("UPDATE storage_resources SET state = 'PROVISION_FAILED' WHERE id = 
 con.commit()
 PY
 
-systemctl stop docker.service docker.socket
-if start_daemon; then
-  if cli backup create nodocker >/tmp/aic-m9-br01-docker.txt 2>&1; then
+# aicd needs Docker to start. Stop Docker only after the daemon is serving,
+# then require a refused export. A daemon that never starts is not a refusal.
+if ! start_daemon; then
+  fail "BR-01 daemon did not restart before the unavailable Docker check"
+else
+  systemctl stop docker.service docker.socket
+  if [[ "$env_obs" != "STOPPED" && "$env_obs" != "ABSENT" ]]; then
+    fail "BR-01 unavailable-Docker refusal was not isolated"
+  elif ! wait_docker down; then
+    fail "BR-01 Docker remained available"
+  elif ! serving; then
+    fail "BR-01 daemon was not serving while Docker was unavailable"
+    cat /tmp/aic-m9-daemon.log >&2 || true
+  elif cli backup create nodocker >/tmp/aic-m9-br01-docker.txt 2>&1; then
     fail "BR-01 export succeeded with Docker unavailable"
+  elif docker info >/dev/null 2>&1; then
+    fail "BR-01 Docker returned before the unavailable-daemon refusal"
   else
     pass "BR-01 export refused an unavailable Docker daemon"
   fi
   stop_daemon
-else
-  pass "BR-01 export refused an unavailable Docker daemon"
 fi
 systemctl reset-failed docker.service docker.socket >/dev/null 2>&1 || true
 systemctl start docker.socket docker.service
-for _ in $(seq 1 30); do
-  docker info >/dev/null 2>&1 && break
-  sleep 1
-done
+if ! wait_docker up; then
+  fail "BR-01 Docker did not return"
+  echo "m9 gates: ${fails} failed"
+  exit 1
+fi
 if ! start_daemon; then
   fail "BR-01 daemon did not start after Docker returned"
   echo "m9 gates: ${fails} failed"
@@ -422,13 +547,16 @@ done
 if [[ "$running" != "1" ]]; then
   fail "BR-01 hand-started container did not run"
 fi
-if [[ "$(export_state during-copy)" != "CAPTURING" ]]; then
+held_capturing=0
+if [[ "$(export_state during-copy)" == "CAPTURING" ]]; then
+  held_capturing=1
+else
   fail "BR-01 export left CAPTURING before the hand-started container ran"
 fi
 wait "$copy_pid" || true
 docker rm -f aic-m9-hand >/dev/null 2>&1 || true
 state="$(export_state during-copy)"
-if [[ "$state" == "FAILED" ]]; then
+if [[ "$capturing" == "1" && "$running" == "1" && "$held_capturing" == "1" && "$state" == "FAILED" ]]; then
   pass "BR-01 a container started during the copy failed the export"
 else
   fail "BR-01 copy-time container left export state ${state:-missing}"
@@ -459,7 +587,11 @@ git -C "$payload/repo" commit -m one >/dev/null
 echo two > "$payload/repo/tracked.txt"
 echo local > "$payload/repo/untracked.txt"
 mkfifo "$payload/pipe"
-if cli backup create fifo >/tmp/aic-m9-br04-fifo.txt 2>&1; then
+if [[ ! -p "$payload/pipe" ]]; then
+  fail "BR-04 FIFO fixture was not created"
+elif ! serving; then
+  fail "BR-04 daemon was not serving for the FIFO refusal"
+elif cli backup create fifo >/tmp/aic-m9-br04-fifo.txt 2>&1; then
   fail "BR-04 export accepted a FIFO"
 else
   pass "BR-04 a FIFO refused the export"
@@ -485,21 +617,24 @@ if start_daemon mid_backup_payload; then
   done
   if [[ "$(barrier_closed)" != "1" ]]; then
     fail "BR-02 barrier did not close"
-  fi
-  if cli workspace create blocked --idempotency-key m9-blocked >/tmp/aic-m9-br02-ws.txt 2>&1; then
-    fail "BR-02 a workspace create succeeded while the barrier was closed"
   else
-    pass "BR-02 a state-changing request was refused while the barrier was closed"
-  fi
-  if cli env start web --project "$proj" --idempotency-key m9-race >/tmp/aic-m9-br02-start.txt 2>&1; then
-    fail "BR-02 a start succeeded while the barrier was closed"
-  else
-    pass "BR-02 a start racing the barrier was refused"
-  fi
-  if cli workspace list >/tmp/aic-m9-br02-list.txt 2>&1; then
-    pass "BR-02 reads worked while the barrier was closed"
-  else
-    fail "BR-02 a read failed while the barrier was closed"
+    if cli workspace create blocked --idempotency-key m9-blocked >/tmp/aic-m9-br02-ws.txt 2>&1; then
+      fail "BR-02 a workspace create succeeded while the barrier was closed"
+    else
+      pass "BR-02 a state-changing request was refused while the barrier was closed"
+    fi
+    if cli env start web --project "$proj" --idempotency-key m9-race >/tmp/aic-m9-br02-start.txt 2>&1; then
+      fail "BR-02 a start succeeded while the barrier was closed"
+    else
+      pass "BR-02 a start racing the barrier was refused"
+    fi
+    if [[ "$(barrier_closed)" != "1" ]]; then
+      fail "BR-02 barrier opened before the read check"
+    elif cli workspace list >/tmp/aic-m9-br02-list.txt 2>&1; then
+      pass "BR-02 reads worked while the barrier was closed"
+    else
+      fail "BR-02 a read failed while the barrier was closed"
+    fi
   fi
   kill_daemon
 else
@@ -567,24 +702,27 @@ fi
 install -d -m 0700 /tmp/aic-m9-full
 dd if=/dev/zero of=/tmp/aic-m9-full.img bs=1M count=8 status=none
 mkfs.ext4 -F /tmp/aic-m9-full.img >/dev/null
-mount -o loop /tmp/aic-m9-full.img /tmp/aic-m9-full
-chmod 0700 /tmp/aic-m9-full
-stop_daemon
-export_root=/tmp/aic-m9-full
-if start_daemon; then
-  dd if=/dev/zero of=/tmp/aic-m9-full/fill bs=1M count=7 status=none || true
-  if cli backup create full >/tmp/aic-m9-br03-full.txt 2>&1; then
-    fail "BR-03 export succeeded on a full destination"
-  else
-    state="$(export_state full)"
-    if [[ "$(barrier_closed)" == "0" && "$state" != "AVAILABLE" ]]; then
-      pass "BR-03 a full destination left the platform open and no AVAILABLE export"
-    else
-      fail "BR-03 full destination state ${state:-missing} barrier $(barrier_closed)"
-    fi
-  fi
+if ! mount -o loop /tmp/aic-m9-full.img /tmp/aic-m9-full; then
+  fail "BR-03 small export filesystem did not mount"
 else
-  fail "BR-03 daemon did not start on the small export filesystem"
+  chmod 0700 /tmp/aic-m9-full
+  stop_daemon
+  export_root=/tmp/aic-m9-full
+  if start_daemon; then
+    dd if=/dev/zero of=/tmp/aic-m9-full/fill bs=1M count=7 status=none || true
+    if cli backup create full >/tmp/aic-m9-br03-full.txt 2>&1; then
+      fail "BR-03 export succeeded on a full destination"
+    else
+      state="$(export_state full)"
+      if [[ "$(barrier_closed)" == "0" && "$state" == "FAILED" ]]; then
+        pass "BR-03 a full destination left the platform open and no AVAILABLE export"
+      else
+        fail "BR-03 full destination state ${state:-missing} barrier $(barrier_closed)"
+      fi
+    fi
+  else
+    fail "BR-03 daemon did not start on the small export filesystem"
+  fi
 fi
 stop_daemon
 umount /tmp/aic-m9-full >/dev/null 2>&1 || true
@@ -623,9 +761,8 @@ cli job run --project "$proj" --env web --idempotency-key m9-pending --log-max-b
 pending_job="$(awk '{print $1}' /tmp/aic-m9-pending.txt)"
 pending_status="$(cli job get "$pending_job" | awk '{print $2}')"
 if [[ "$pending_status" != "PENDING" ]]; then
-  note "BR-09 job status before export is ${pending_status:-missing}"
-fi
-if cli backup create waiting >/tmp/aic-m9-br09-export.txt 2>&1; then
+  fail "BR-09 job status before export is ${pending_status:-missing}"
+elif cli backup create waiting >/tmp/aic-m9-br09-export.txt 2>&1; then
   pass "BR-09 export accepted a PENDING job"
 else
   fail "BR-09 export with a PENDING job failed"
@@ -644,13 +781,14 @@ if start_daemon; then
   damaged="$(cli storage get "$data" | awk '{print $3}')"
   if [[ "$damaged" != "RECOVERY_REQUIRED" ]]; then
     fail "BR-05 resource state is ${damaged:-missing}"
-  fi
-  if cli backup create damaged >/tmp/aic-m9-br05.txt 2>&1; then
+  elif cli backup create damaged >/tmp/aic-m9-br05.txt 2>&1; then
     fail "BR-05 export accepted a damaged resource by default"
   else
     pass "BR-05 export refused a damaged resource by default"
   fi
-  if cli backup create damaged-ok --accept-missing "$data" >/tmp/aic-m9-br05-ok.txt 2>&1; then
+  if [[ "$damaged" != "RECOVERY_REQUIRED" ]]; then
+    fail "BR-05 accept-missing was not tried on a damaged resource"
+  elif cli backup create damaged-ok --accept-missing "$data" >/tmp/aic-m9-br05-ok.txt 2>&1; then
     pass "BR-05 export accepted the damaged resource by id"
   else
     fail "BR-05 accept-missing export failed"
@@ -671,12 +809,21 @@ if [[ ! -f "$export_root/fidelity/manifest.json" ]]; then
 fi
 copy_export() {
   rm -rf /tmp/aic-m9-bad
-  cp -a "$export_root/fidelity" /tmp/aic-m9-bad
+  if [[ ! -f "$export_root/fidelity/manifest.json" ]]; then
+    fail "BR-06 fidelity export is missing"
+    return 1
+  fi
+  if ! cp -a "$export_root/fidelity" /tmp/aic-m9-bad; then
+    fail "BR-06 fidelity export could not be copied"
+    return 1
+  fi
 }
 reject_restore() {
   local label="$1"
   restore_clean "$restore_mnt/target"
-  if do_restore /tmp/aic-m9-bad "$restore_mnt/target" /tmp/aic-m9-restore.sock >/tmp/aic-m9-br06.txt 2>&1; then
+  if [[ ! -e /tmp/aic-m9-bad ]]; then
+    fail "BR-06 $label was not prepared"
+  elif do_restore /tmp/aic-m9-bad "$restore_mnt/target" /tmp/aic-m9-restore.sock >/tmp/aic-m9-br06.txt 2>&1; then
     fail "BR-06 restore accepted $label"
   elif [[ -e "$restore_mnt/target/aic.db" ]]; then
     fail "BR-06 $label published a database"
@@ -692,12 +839,20 @@ printf 'x' >> /tmp/aic-m9-bad/manifest.json
 reject_restore "a changed manifest"
 copy_export
 list="$(find /tmp/aic-m9-bad/files -type f | head -n 1)"
-printf 'x' >> "$list"
-reject_restore "a changed file list"
+if [[ -z "$list" ]]; then
+  fail "BR-06 file list fixture is missing"
+else
+  printf 'x' >> "$list"
+  reject_restore "a changed file list"
+fi
 copy_export
 pay="$(find /tmp/aic-m9-bad/resources -type f | head -n 1)"
-printf 'x' >> "$pay"
-reject_restore "a changed payload"
+if [[ -z "$pay" ]]; then
+  fail "BR-06 payload fixture is missing"
+else
+  printf 'x' >> "$pay"
+  reject_restore "a changed payload"
+fi
 copy_export
 printf 'x' >> /tmp/aic-m9-bad/aic.db
 reject_restore "a changed database"
@@ -720,7 +875,9 @@ PY
 reject_restore "an unknown version"
 restore_clean "$restore_mnt/target"
 touch "$restore_mnt/target/aic.db"
-if do_restore "$export_root/fidelity" "$restore_mnt/target" /tmp/aic-m9-restore.sock >/tmp/aic-m9-br06-dirty.txt 2>&1; then
+if [[ ! -f "$export_root/fidelity/manifest.json" ]]; then
+  fail "BR-06 dirty-target check had no fidelity export"
+elif do_restore "$export_root/fidelity" "$restore_mnt/target" /tmp/aic-m9-restore.sock >/tmp/aic-m9-br06-dirty.txt 2>&1; then
   fail "BR-06 restore accepted a dirty target"
 else
   pass "BR-06 restore rejected a target that is not clean"
@@ -773,7 +930,10 @@ if start_daemon after_restore_authority; then
   stop_daemon
 else
   pending="$(sql "$db" "SELECT pending FROM restore_state WHERE id = 1")"
-  if [[ "$pending" == "1" ]]; then
+  if ! grep -q failpoint /tmp/aic-m9-daemon.log; then
+    fail "BR-10 first start crash did not stop at after_restore_authority"
+    cat /tmp/aic-m9-daemon.log >&2 || true
+  elif [[ "$pending" == "1" ]]; then
     pass "BR-10 first start crash left restore pending"
   else
     fail "BR-10 first start crash cleared the restore mark"
@@ -858,6 +1018,8 @@ if [[ -f "$export_root/damaged-ok/manifest.json" ]]; then
     fail "BR-05 restore of the accepted omission failed"
     cat /tmp/aic-m9-br05-restore.txt >&2 || true
   fi
+else
+  fail "BR-05 accepted omission export is missing"
 fi
 
 # BR-04 restore fidelity from the fidelity export
@@ -906,10 +1068,9 @@ if grep -q '^dockremap:' /etc/subuid; then
   sed -i 's/^dockremap:[0-9]*:/dockremap:300000:/' /etc/subgid
   systemctl reset-failed docker.service docker.socket >/dev/null 2>&1 || true
   systemctl restart docker
-  for _ in $(seq 1 30); do
-    docker info >/dev/null 2>&1 && break
-    sleep 1
-  done
+  if ! wait_docker up; then
+    fail "BR-08 Docker did not return after the subordinate range change"
+  fi
 fi
 fresh_restore_fs
 restore_clean "$restore_mnt/changed"
@@ -961,10 +1122,9 @@ if [[ -n "$saved_subuid" ]]; then
   sed -i "s/^dockremap:.*/${saved_subgid}/" /etc/subgid
   systemctl reset-failed docker.service docker.socket >/dev/null 2>&1 || true
   systemctl restart docker
-  for _ in $(seq 1 30); do
-    docker info >/dev/null 2>&1 && break
-    sleep 1
-  done
+  if ! wait_docker up; then
+    fail "BR-08 Docker did not return after the subordinate range restore"
+  fi
 fi
 
 # BR-08 overlapping subnet. A host route takes the first saved subnet. The

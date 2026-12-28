@@ -441,3 +441,85 @@ func TestFR73RecoverReplacesStoppedRuntimeThroughRecreate(t *testing.T) {
 		t.Fatalf("recreate calls %v", keys)
 	}
 }
+
+// oracle:fr71-recover-own-route
+func TestFR71RecoverAllowsTheManagedBridgeConnectedRoute(t *testing.T) {
+	f := newRecoverFixture(t)
+	created := f.create("net", "create")
+	before, inst, _ := f.snapshot(created.GetId())
+	saved, err := network.ParseCIDR(inst.Subnet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.quarantine(created.GetId())
+	f.svc.Routes = func() ([]network.Interval, error) { return []network.Interval{saved}, nil }
+	f.svc.RouteTable = func() ([]hostRoute, error) {
+		return []hostRoute{{Device: inst.BridgeName, Interval: saved}}, nil
+	}
+	got, err := f.svc.RecoverNetwork(context.Background(), created.GetId(), "own-route")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.GetState() != "READY" || got.GetGeneration() != before.Generation+1 || got.GetQuarantined() {
+		t.Fatalf("own connected route blocked recover: %+v", got)
+	}
+}
+
+// oracle:fr71-recover-own-route
+func TestFR71RecoverStillRefusesAForeignOverlappingRoute(t *testing.T) {
+	f := newRecoverFixture(t)
+	created := f.create("net", "create")
+	before, inst, open := f.snapshot(created.GetId())
+	saved, err := network.ParseCIDR(inst.Subnet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.bridges.hide(created.GetName())
+	f.quarantine(created.GetId())
+	_, _, open = f.snapshot(created.GetId())
+	f.svc.RouteTable = func() ([]hostRoute, error) {
+		return []hostRoute{
+			{Device: inst.BridgeName, Interval: saved},
+			{Device: "aiclate", Interval: saved},
+		}, nil
+	}
+	if _, err := f.svc.RecoverNetwork(context.Background(), created.GetId(), "foreign-route"); err == nil {
+		t.Fatal("foreign overlapping route was recovered")
+	}
+	after, now, still := f.snapshot(created.GetId())
+	if after.Generation != before.Generation || now.DockerID != inst.DockerID || still != open {
+		t.Fatalf("foreign route refusal changed state")
+	}
+}
+
+// oracle:fr71-recover-releases-route-conflict
+func TestFR71RecoverReleasesRouteConflictAfterVerifiedRebuild(t *testing.T) {
+	f := newRecoverFixture(t)
+	created := f.create("net", "create")
+	ctx := context.Background()
+	f.bridges.hide(created.GetName())
+	f.quarantine(created.GetId())
+	res, err := f.db.Queries().GetNetworkResource(ctx, created.GetId())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.noteQuarantine(ctx, res.ID, res.Generation, reasonRouteConflict); err != nil {
+		t.Fatal(err)
+	}
+	got, err := f.svc.RecoverNetwork(ctx, created.GetId(), "recover")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.GetState() != "READY" || got.GetQuarantined() {
+		t.Fatalf("recover left %+v", got)
+	}
+	rows, err := f.db.Queries().ListOpenQuarantines(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rows {
+		if row.ResourceID == created.GetId() {
+			t.Fatalf("recover left quarantine %+v", row)
+		}
+	}
+}

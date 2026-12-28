@@ -44,7 +44,7 @@ func main() {
 
 func newRoot() *cobra.Command {
 	root := &cobra.Command{Use: "aic-m1-driver", SilenceUsage: true, SilenceErrors: true}
-	root.AddCommand(newCreate(), newHello(), newLaunch(), newInspect(), newCancel(), newShutdown(), newRemove(), newState(), newCompete())
+	root.AddCommand(newCreate(), newHello(), newLaunch(), newInspect(), newCancel(), newShutdown(), newRemove(), newState(), newCompete(), newEOF())
 	return root
 }
 
@@ -400,6 +400,100 @@ func compete(id string) error {
 	out.Status = st.Status
 	out.SecondError = secondError
 	return printResult(out)
+}
+
+func newEOF() *cobra.Command {
+	var id, attempt string
+	var epoch uint64
+	cmd := &cobra.Command{
+		Use: "eof",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if id == "" {
+				return printErr(fmt.Errorf("container id is empty"))
+			}
+			if err := requireRunning(id); err != nil {
+				return printErr(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+			defer cancel()
+			cli, err := broker.New()
+			if err != nil {
+				return printErr(err)
+			}
+			defer cli.Close()
+			att, err := cli.Attach(ctx, id)
+			if err != nil {
+				return printErr(err)
+			}
+			go io.Copy(io.Discard, att.Stderr)
+			sess := launcherclient.New(att.Stdout, att.Stdin)
+			if _, err := sess.Hello(ctx, epoch); err != nil {
+				att.Close()
+				return printErr(err)
+			}
+			launch := &launcherv1.Launch{
+				EnvironmentId:     "spike",
+				RuntimeGeneration: 1,
+				JobId:             "spike-job",
+				AttemptId:         attempt,
+				Argv:              []string{"sleep", "600"},
+				LogMaxBytes:       1 << 20,
+			}
+			if _, err := sess.Launch(ctx, "launch-"+attempt, launch); err != nil {
+				att.Close()
+				return printErr(err)
+			}
+			closer, ok := att.Stdin.(interface{ CloseWrite() error })
+			if !ok {
+				att.Close()
+				return printErr(fmt.Errorf("attach stdin cannot close only the write side"))
+			}
+			if err := closer.CloseWrite(); err != nil {
+				att.Close()
+				return printErr(err)
+			}
+			time.Sleep(500 * time.Millisecond)
+			st, err := cli.Inspect(ctx, id)
+			if err != nil {
+				att.Close()
+				return printErr(err)
+			}
+			att.Close()
+			if !st.Running {
+				return printErr(fmt.Errorf("container stopped after stdin EOF"))
+			}
+			return withSession(id, func(ctx context.Context, sess *launcherclient.Session, _ *broker.Attach) error {
+				if _, err := sess.Hello(ctx, epoch+1); err != nil {
+					return err
+				}
+				inspected, err := sess.Inspect(ctx, "inspect-eof", attempt)
+				if err != nil {
+					return err
+				}
+				if !inspected.GetPresent() || inspected.GetObservation().GetPhase() != launcherv1.AttemptPhase_ATTEMPT_PHASE_RUNNING {
+					return fmt.Errorf("inspect after stdin EOF: present=%v phase=%s", inspected.GetPresent(), inspected.GetObservation().GetPhase())
+				}
+				canceled, err := sess.Cancel(ctx, "cancel-eof", attempt, 500)
+				if err != nil {
+					return err
+				}
+				after, err := cli.Inspect(ctx, id)
+				if err != nil {
+					return err
+				}
+				if !after.Running {
+					return fmt.Errorf("container stopped after cancel")
+				}
+				out := observationResult(id, sess.InstanceID(), false, canceled.GetObservation())
+				out.Running = after.Running
+				out.Status = after.Status
+				return printResult(out)
+			})
+		},
+	}
+	addSessionFlags(cmd, &id, &epoch)
+	cmd.Flags().StringVar(&attempt, "attempt", "eof1", "attempt id")
+	return cmd
 }
 
 type heldAttach struct {

@@ -41,11 +41,179 @@ LAB_ARGS=(
 lab_git_host=203.0.113.10
 ip addr replace "$lab_git_host/32" dev lo
 
+# lab_aicd_running reports a live daemon. Quota limits on this disk belong to
+# that process while it is running, including the reboot suite's service.
+lab_aicd_running() {
+  pgrep -x aicd >/dev/null 2>&1 && return 0
+  systemctl is-active --quiet aicd.service 2>/dev/null && return 0
+  return 1
+}
+
+# lab_scratch_quota_context is the dedicated lab XFS disk with project quotas,
+# and only when no daemon and no default installation can still own a limit.
+lab_scratch_quota_context() {
+  local opts
+  if lab_aicd_running; then
+    echo "FAIL scratch quota clear refused: aicd is still running"
+    return 1
+  fi
+  if [[ -e /var/lib/aic/aic.db ]]; then
+    echo "FAIL scratch quota clear refused: /var/lib/aic/aic.db is present"
+    return 1
+  fi
+  if ! mountpoint -q /var/lib/aic; then
+    echo "FAIL scratch quota clear refused: /var/lib/aic is not a mount point"
+    return 1
+  fi
+  if [[ "$(findmnt -n -o FSTYPE /var/lib/aic 2>/dev/null || true)" != xfs ]]; then
+    echo "FAIL scratch quota clear refused: /var/lib/aic is not XFS"
+    return 1
+  fi
+  opts="$(findmnt -n -o OPTIONS /var/lib/aic 2>/dev/null || true)"
+  case "$opts" in
+    *prjquota*|*pquota*) ;;
+    *)
+      echo "FAIL scratch quota clear refused: /var/lib/aic is missing project quotas"
+      return 1
+      ;;
+  esac
+  if ! command -v xfs_quota >/dev/null || ! command -v python3 >/dev/null; then
+    echo "FAIL scratch quota clear refused: xfs_quota or python3 is missing"
+    return 1
+  fi
+  return 0
+}
+
+# lab_scratch_projids prints XFS project ids recorded by leftover scratch
+# databases. The default installation database is skipped.
+lab_scratch_projids() {
+  local db
+  find /var/lib/aic -xdev -type f -name aic.db 2>/dev/null | sort | while IFS= read -r db; do
+    [[ "$db" == /var/lib/aic/aic.db ]] && continue
+    python3 - "$db" <<'PY'
+import sqlite3, sys
+path = sys.argv[1]
+try:
+    con = sqlite3.connect("file:%s?mode=ro" % path, uri=True, timeout=5)
+except sqlite3.Error:
+    raise SystemExit(0)
+ids = set()
+for table in ("storage_resources", "storage_quota_reservations"):
+    try:
+        rows = con.execute(
+            "select xfs_projid from %s where xfs_projid is not null" % table
+        )
+    except sqlite3.Error:
+        continue
+    for (val,) in rows:
+        try:
+            n = int(val)
+        except (TypeError, ValueError):
+            continue
+        if n > 0:
+            ids.add(n)
+for n in sorted(ids):
+    print(n)
+PY
+  done
+}
+
+# lab_xfs_limited_projects prints "id used_blocks hard_blocks used_inodes hard_inodes"
+# for every project id above 0 that currently has a hard limit.
+lab_xfs_limited_projects() {
+  local blocks inodes
+  blocks="$(xfs_quota -x -c 'report -p -N -n -b' /var/lib/aic)" || return 1
+  inodes="$(xfs_quota -x -c 'report -p -N -n -i' /var/lib/aic)" || return 1
+  awk '
+    FNR == NR {
+      if ($1 ~ /^#[1-9][0-9]*$/) {
+        id = $1
+        sub(/^#/, "", id)
+        bused[id] = $2 + 0
+        bhard[id] = $4 + 0
+      }
+      next
+    }
+    {
+      if ($1 ~ /^#[1-9][0-9]*$/) {
+        id = $1
+        sub(/^#/, "", id)
+        iused[id] = $2 + 0
+        ihard[id] = $4 + 0
+      }
+    }
+    END {
+      for (id in bhard) ids[id] = 1
+      for (id in ihard) ids[id] = 1
+      for (id in ids) {
+        bh = bhard[id] + 0
+        ih = ihard[id] + 0
+        if (bh > 0 || ih > 0) {
+          print id, bused[id] + 0, bh, iused[id] + 0, ih
+        }
+      }
+    }
+  ' <(printf '%s\n' "$blocks") <(printf '%s\n' "$inodes")
+}
+
+lab_clear_project_limit() {
+  local id="$1"
+  [[ "$id" =~ ^[1-9][0-9]*$ ]] || return 1
+  xfs_quota -x -c "limit -p bsoft=0 bhard=0 isoft=0 ihard=0 $id" /var/lib/aic
+}
+
+# lab_clear_scratch_quotas removes leftover test limits from the lab XFS disk.
+# A new scratch database reuses project ids from 1. Staging now inherits that
+# id before publish, so a leftover hard limit fails the next import with
+# ENOSPC while the disk still has free space. Limits are cleared only for ids
+# named by a leftover scratch database, or for a limited id with no remaining
+# usage after those scratch files are gone. Project 0 and a quota that still
+# has usage and is absent from every scratch database are left in place.
+lab_clear_scratch_quotas() {
+  local id used_b hard_b used_i hard_i report
+  local -A scratch=()
+  lab_scratch_quota_context || return 1
+  while IFS= read -r id; do
+    [[ "$id" =~ ^[1-9][0-9]*$ ]] || continue
+    scratch["$id"]=1
+  done < <(lab_scratch_projids)
+  rm -rf "$TMPDIR"/tmp.*
+  report="$(lab_xfs_limited_projects)" || {
+    echo "FAIL scratch quota clear could not read project quotas"
+    return 1
+  }
+  while read -r id used_b hard_b used_i hard_i; do
+    [[ "$id" =~ ^[1-9][0-9]*$ ]] || continue
+    if [[ -n "${scratch[$id]:-}" ]]; then
+      lab_clear_project_limit "$id" || return 1
+      continue
+    fi
+    if [[ "$used_b" == 0 && "$used_i" == 0 ]]; then
+      lab_clear_project_limit "$id" || return 1
+    fi
+  done <<<"$report"
+  # A scratch id whose dquot is already gone needs no clear. Recheck that
+  # every scratch id named above no longer has a hard limit.
+  report="$(lab_xfs_limited_projects)" || {
+    echo "FAIL scratch quota clear could not re-read project quotas"
+    return 1
+  }
+  while read -r id used_b hard_b used_i hard_i; do
+    [[ "$id" =~ ^[1-9][0-9]*$ ]] || continue
+    [[ -n "${scratch[$id]:-}" ]] || continue
+    echo "FAIL scratch project quota $id is still limited"
+    return 1
+  done <<<"$report"
+  return 0
+}
+
 # lab_clear_scratch deletes the scratch files of earlier suites. A new database
 # hands out XFS project ids from the start again, so old files would be charged
 # to the new resources. Call it before a suite, so a failed run can be inspected.
+# Project-quota limits survive that deletion, so the same call also clears the
+# leftover test limits after the lab-context checks above.
 lab_clear_scratch() {
-  rm -rf "$TMPDIR"/tmp.*
+  lab_clear_scratch_quotas
 }
 
 # lab_ensure_probe_cgroup creates the empty lab probe cgroup. nftables refuses

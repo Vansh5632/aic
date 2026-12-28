@@ -3,10 +3,14 @@ package storage
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/vansh5632/aic/internal/journal"
 	"github.com/vansh5632/aic/internal/lifecycle"
+	"github.com/vansh5632/aic/internal/store"
 	"github.com/vansh5632/aic/internal/store/sqlcgen"
 )
 
@@ -201,6 +205,73 @@ func TestStorageQueueWaitsBeforeReady(t *testing.T) {
 	}
 	if mustResources(t, ctx, svc)[0].State == string(ResReady) {
 		t.Fatal("ready while the storage request is waiting")
+	}
+}
+
+// projidAdmission refuses to admit a storage request until the resource row
+// already stores a positive XFS project id, matching reserveStorage.
+type projidAdmission struct {
+	db         *store.DB
+	sawMissing bool
+	sawPresent bool
+	admitted   bool
+}
+
+func (g *projidAdmission) EnqueueStorage(context.Context, string, string, string, string, int64, int64) error {
+	return nil
+}
+
+func (g *projidAdmission) Schedule(ctx context.Context) error {
+	rows, err := g.db.Queries().ListStorageResourcesByProject(ctx, "p")
+	if err != nil {
+		return err
+	}
+	if len(rows) == 0 || rows[0].XfsProjid == nil || *rows[0].XfsProjid <= 0 {
+		g.sawMissing = true
+		g.admitted = false
+		return nil
+	}
+	g.sawPresent = true
+	g.admitted = true
+	return nil
+}
+
+func (g *projidAdmission) StorageAdmitted(context.Context, string) (bool, error) {
+	return g.admitted, nil
+}
+
+// oracle:fr98-projid-before-storage-admit
+func TestFR98QuotaCreateAssignsProjectIdBeforeAdmission(t *testing.T) {
+	svc, ctx := readyService(t)
+	svc.Quotas = XFSQuota{}
+	gate := &projidAdmission{db: svc.DB}
+	svc.Admission = gate
+	_, err := svc.CreateResource(ctx, "first-quota", "p", KindData, "", "", 4096, 10)
+	row := mustResources(t, ctx, svc)[0]
+	if gate.sawMissing || !gate.sawPresent {
+		t.Fatalf("admission scheduled before project id: missing=%v present=%v projid=%v err=%v", gate.sawMissing, gate.sawPresent, row.XfsProjid, err)
+	}
+	if row.XfsProjid == nil || *row.XfsProjid <= 0 {
+		t.Fatalf("project id %v", row.XfsProjid)
+	}
+	if err != nil && strings.Contains(err.Error(), "storage request is waiting") {
+		t.Fatalf("first quota create stayed waiting: %v", err)
+	}
+}
+
+func TestFR98QuotaWaitDoesNotPublishBeforeAdmission(t *testing.T) {
+	svc, ctx := readyService(t)
+	svc.Quotas = XFSQuota{}
+	svc.Admission = &gateAdmission{}
+	if _, err := svc.CreateResource(ctx, "wait-xfs", "p", KindData, "", "", 4096, 10); err == nil {
+		t.Fatal("waiting request became ready")
+	}
+	row := mustResources(t, ctx, svc)[0]
+	if row.State == string(ResReady) {
+		t.Fatal("ready while the storage request is waiting")
+	}
+	if _, err := os.Stat(filepath.Join(svc.Config.Root, "resources", row.ID)); !os.IsNotExist(err) {
+		t.Fatalf("published before admission: %v", err)
 	}
 }
 

@@ -22,6 +22,9 @@ const (
 	qXSetQLim  = ('X' << 8) + 4
 	xqmProject = 2
 
+	// XFS_IOC_FSBULKSTAT_SINGLE = _IOWR('X', 102, struct xfs_fsop_bulkreq)
+	xfsIocFsBulkStatSingle = 0xc0205866
+
 	fsDquotVersion = 1
 	fsProjQuota    = 1 << 1
 	fsQuotaHard    = (1 << 0) | (1 << 1) | (1 << 2) | (1 << 3)
@@ -53,6 +56,51 @@ type fsDiskQuota struct {
 	Rtbwarns                       uint16
 	Pad3                           int16
 	Pad4                           [8]byte
+}
+
+// xfs_bstat from XFS_IOC_FSBULKSTAT_SINGLE. The qualified 6.8 kernel can
+// report a symlink inode project id this way; FS_IOC_FSGETXATTR cannot open
+// that inode.
+type xfsBstime struct {
+	TvSec  int64
+	TvNsec int32
+	pad    int32
+}
+
+type xfsBstat struct {
+	Ino        uint64
+	Mode       uint16
+	Nlink      uint16
+	Uid        uint32
+	Gid        uint32
+	Rdev       uint32
+	Blksize    int32
+	Size       int64
+	Atime      xfsBstime
+	Mtime      xfsBstime
+	Ctime      xfsBstime
+	Blocks     int64
+	Xflags     uint32
+	Extsize    int32
+	Extents    int32
+	Gen        uint32
+	ProjidLo   uint16
+	Forkoff    uint16
+	ProjidHi   uint16
+	Sick       uint16
+	Checked    uint16
+	Pad        [2]byte
+	Cowextsize uint32
+	Dmevmask   uint32
+	Dmstate    uint16
+	Aextents   uint16
+}
+
+type xfsFsOpBulkReq struct {
+	Lastip  *uint64
+	Icount  int32
+	Ubuffer unsafe.Pointer
+	Ocount  *int32
 }
 
 // XFSQuota applies project quotas with the Linux project-id ioctl and quotactl.
@@ -96,27 +144,132 @@ func ProjectInUse(dir string, projid uint32) (bool, error) {
 
 // setProjectTree stamps dir and the inodes already created under it.
 // Project inheritance does not move a child that existed before the flag.
+// A symlink inode is accepted only after its project id is proven.
 func setProjectTree(dir string, projid uint32) error {
+	if err := proveProjectSymlinks(dir, projid); err != nil {
+		return err
+	}
 	if err := setProjectID(dir, projid); err != nil {
 		return err
 	}
+	return setProjectEntries(dir, projid)
+}
+
+func setProjectEntries(dir string, projid uint32) error {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return err
 	}
 	for _, entry := range entries {
 		path := filepath.Join(dir, entry.Name())
-		if entry.IsDir() && entry.Type()&os.ModeSymlink == 0 {
+		var st unix.Stat_t
+		if err := unix.Lstat(path, &st); err != nil {
+			return err
+		}
+		switch st.Mode & unix.S_IFMT {
+		case unix.S_IFDIR:
 			if err := setProjectTree(path, projid); err != nil {
 				return err
 			}
-			continue
-		}
-		if err := setProjectFile(path, projid); err != nil {
-			return err
+		case unix.S_IFLNK:
+			if err := proveSymlinkProjid(path, st.Ino, projid); err != nil {
+				return err
+			}
+		default:
+			if err := setProjectFile(path, projid); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
+}
+
+// proveProjectSymlinks walks dir without following links and without changing
+// project ids. A symlink whose inode project id cannot be read, or does not
+// match, fails closed.
+func proveProjectSymlinks(dir string, projid uint32) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		path := filepath.Join(dir, entry.Name())
+		var st unix.Stat_t
+		if err := unix.Lstat(path, &st); err != nil {
+			return err
+		}
+		switch st.Mode & unix.S_IFMT {
+		case unix.S_IFDIR:
+			if err := proveProjectSymlinks(path, projid); err != nil {
+				return err
+			}
+		case unix.S_IFLNK:
+			if err := proveSymlinkProjid(path, st.Ino, projid); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func treeHasSymlink(dir string) (bool, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false, err
+	}
+	for _, entry := range entries {
+		path := filepath.Join(dir, entry.Name())
+		var st unix.Stat_t
+		if err := unix.Lstat(path, &st); err != nil {
+			return false, err
+		}
+		switch st.Mode & unix.S_IFMT {
+		case unix.S_IFDIR:
+			found, err := treeHasSymlink(path)
+			if err != nil || found {
+				return found, err
+			}
+		case unix.S_IFLNK:
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func proveSymlinkProjid(path string, ino uint64, projid uint32) error {
+	got, err := symlinkProjid(path, ino)
+	if err != nil {
+		return fmt.Errorf("symlink project id unproven: %w", err)
+	}
+	if got != projid {
+		return fmt.Errorf("symlink project id %d, want %d: %w", got, projid, ErrRejected)
+	}
+	return nil
+}
+
+func symlinkProjid(path string, ino uint64) (uint32, error) {
+	fd, err := unix.Open(filepath.Dir(path), unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return 0, err
+	}
+	defer unix.Close(fd)
+	last := ino
+	var st xfsBstat
+	var ocount int32
+	req := xfsFsOpBulkReq{
+		Lastip:  &last,
+		Icount:  1,
+		Ubuffer: unsafe.Pointer(&st),
+		Ocount:  &ocount,
+	}
+	_, _, errno := unix.Syscall(unix.SYS_IOCTL, uintptr(fd), uintptr(xfsIocFsBulkStatSingle), uintptr(unsafe.Pointer(&req)))
+	if errno != 0 {
+		return 0, errno
+	}
+	if ocount != 1 || st.Ino != ino {
+		return 0, unix.EIO
+	}
+	return uint32(st.ProjidHi)<<16 | uint32(st.ProjidLo), nil
 }
 
 func setProjectFile(path string, projid uint32) error {
@@ -144,7 +297,7 @@ func setProjectFile(path string, projid uint32) error {
 }
 
 func setProjectID(dir string, projid uint32) error {
-	fd, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY, 0)
+	fd, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)
 	if err != nil {
 		return err
 	}

@@ -425,7 +425,11 @@ func testNetwork(db *store.DB, bridges journal.Bridges, pool network.Interval, a
 			*n++
 			return fmt.Sprintf("id-%d", *n)
 		},
+		Routes:     func() ([]network.Interval, error) { return nil, nil },
+		HostAddrs:  func() ([]network.Interval, error) { return nil, nil },
+		DockerIPAM: func(context.Context) ([]network.Interval, error) { return nil, nil },
 	}
+	svc.guardCreates()
 	svc.firewallReady.Store(true)
 	return svc
 }

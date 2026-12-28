@@ -10,6 +10,7 @@ import (
 
 	apiv1 "github.com/vansh5632/aic/gen/go/api/v1"
 	"github.com/vansh5632/aic/internal/lifecycle"
+	"github.com/vansh5632/aic/internal/store"
 	"github.com/vansh5632/aic/internal/store/sqlcgen"
 	"google.golang.org/protobuf/proto"
 )
@@ -400,6 +401,7 @@ type fakeLauncher struct {
 	instance   string
 	helloErr   error
 	hellos     int
+	inspects   int
 	launches   int
 	cancels    int
 	hangCancel bool
@@ -416,6 +418,7 @@ func (f *fakeLauncher) Hello(context.Context, uint64) (string, error) {
 }
 func (f *fakeLauncher) InstanceID() string { return f.instance }
 func (f *fakeLauncher) Inspect(context.Context, string, string) (AttemptView, error) {
+	f.inspects++
 	return f.inspect, nil
 }
 func (f *fakeLauncher) Launch(context.Context, string, Command) (AttemptView, error) {
@@ -1352,5 +1355,144 @@ func TestFR94ReleasedEmptyContainerAllocatesTheNextCharge(t *testing.T) {
 	released, err := q.GetRuntimeAllocation(ctx, sqlcgen.GetRuntimeAllocationParams{EnvironmentID: "e", RuntimeGeneration: 1})
 	if err != nil || released.State != string(lifecycle.AllocReleased) {
 		t.Fatalf("released %+v err %v", released, err)
+	}
+}
+
+func seedReadyLaunch(t *testing.T, ctx context.Context, db *store.DB, now time.Time) *fakeLauncher {
+	t.Helper()
+	launcher := seedPendingLaunch(t, ctx, db, now.Add(time.Hour))
+	if err := db.Queries().InsertSupervisorSession(ctx, sqlcgen.InsertSupervisorSessionParams{
+		RuntimeInstanceID: "rt", SessionID: "sess", Epoch: 1, SupervisorInstanceID: "side", Connected: 1, UpdatedAt: "t",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return launcher
+}
+
+func launchLoop(db *store.DB, launcher *fakeLauncher, now time.Time) *Loop {
+	return &Loop{
+		DB: db, Runtime: &fakeRuntime{found: []Container{{ID: "c1", Running: true, Status: "running"}}},
+		Dial: func(context.Context, string) (Launcher, func(), error) {
+			return launcher, func() {}, nil
+		},
+		Now: func() time.Time { return now }, NewID: func() string { return "attempt-1" },
+		Policy: Policy{UID: 1, GID: 1},
+	}
+}
+
+// Crash after the attempt row is committed and before Inspect or Launch.
+// Recovery may send that attempt once, because the launcher still has no record of it.
+func TestFR25AfterAttemptCommitLaunchesOnce(t *testing.T) {
+	t.Setenv("AIC_FAILPOINT", "after_attempt_commit")
+	db := openDB(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)
+	launcher := seedReadyLaunch(t, ctx, db, now)
+	loop := launchLoop(db, launcher, now)
+	if err := loop.Pass(ctx); !errors.Is(err, ErrCrashed) {
+		t.Fatalf("got %v", err)
+	}
+	job, err := db.Queries().GetJob(ctx, "j")
+	if err != nil {
+		t.Fatal(err)
+	}
+	attempt, err := db.Queries().GetAttemptByJob(ctx, "j")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if job.Status != "STARTING" || attempt.ID == "" || launcher.inspects != 0 || launcher.launches != 0 {
+		t.Fatalf("status %s attempt %s inspects %d launches %d", job.Status, attempt.ID, launcher.inspects, launcher.launches)
+	}
+	t.Setenv("AIC_FAILPOINT", "")
+	if err := loop.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	job, err = db.Queries().GetJob(ctx, "j")
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := db.Queries().GetAttemptByJob(ctx, "j")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if job.Status != "RUNNING" || again.ID != attempt.ID || launcher.launches != 1 {
+		t.Fatalf("status %s attempt %s launches %d", job.Status, again.ID, launcher.launches)
+	}
+}
+
+// Crash after a terminal launcher observation and before the job row is updated.
+// Recovery records that observation and does not launch the attempt again.
+func TestFR25AfterCompletionObserveDoesNotRelaunch(t *testing.T) {
+	db := openDB(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)
+	launcher := seedReadyLaunch(t, ctx, db, now)
+	loop := launchLoop(db, launcher, now)
+	if err := loop.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := loop.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	attempt, err := db.Queries().GetAttemptByJob(ctx, "j")
+	if err != nil {
+		t.Fatal(err)
+	}
+	code := int32(0)
+	launcher.inspect = AttemptView{Present: true, Phase: "EXITED", GroupEmpty: true, ExitCode: &code}
+	t.Setenv("AIC_FAILPOINT", "after_completion_observe")
+	if err := loop.Pass(ctx); !errors.Is(err, ErrCrashed) {
+		t.Fatalf("got %v", err)
+	}
+	job, err := db.Queries().GetJob(ctx, "j")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if job.Status != "RUNNING" || launcher.launches != 1 {
+		t.Fatalf("status %s launches %d", job.Status, launcher.launches)
+	}
+	t.Setenv("AIC_FAILPOINT", "")
+	if err := loop.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	job, err = db.Queries().GetJob(ctx, "j")
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := db.Queries().GetAttemptByJob(ctx, "j")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if job.Status != "SUCCEEDED" || again.ID != attempt.ID || launcher.launches != 1 {
+		t.Fatalf("status %s attempt %s launches %d", job.Status, again.ID, launcher.launches)
+	}
+}
+
+// A STARTING job whose launcher already has the attempt is observed, not launched again.
+func TestFR25StartingPresentAttemptDoesNotLaunchAgain(t *testing.T) {
+	db := openDB(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)
+	launcher := seedReadyLaunch(t, ctx, db, now)
+	if _, err := db.SQL.Exec(`UPDATE jobs SET status = 'STARTING' WHERE id = 'j'`); err != nil {
+		t.Fatal(err)
+	}
+	generation := int64(1)
+	if err := db.Queries().InsertAttempt(ctx, sqlcgen.InsertAttemptParams{
+		ID: "attempt-1", JobID: "j", EnvironmentID: "e", ProjectID: "p", RuntimeGeneration: &generation, CreatedAt: "t",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	launcher.inspect = AttemptView{Present: true, Phase: "RUNNING", GroupEmpty: true}
+	loop := launchLoop(db, launcher, now)
+	if err := loop.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	job, err := db.Queries().GetJob(ctx, "j")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if job.Status != "RUNNING" || launcher.launches != 0 || launcher.inspects == 0 {
+		t.Fatalf("status %s inspects %d launches %d", job.Status, launcher.inspects, launcher.launches)
 	}
 }

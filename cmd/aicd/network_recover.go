@@ -143,14 +143,12 @@ func (s *networkService) refuseRecover(ctx context.Context, q *sqlcgen.Queries, 
 	if saved.Start < s.Pool.Start || saved.End > s.Pool.End {
 		return fmt.Errorf("subnet %s is outside the pool: %w", prev.Subnet, admission.ErrRejected)
 	}
-	routes, err := s.hostRouteList()
+	conflict, err := s.savedSubnetRouteConflict(prev)
 	if err != nil {
 		return err
 	}
-	for _, route := range routes {
-		if network.Overlaps(saved, route) {
-			return fmt.Errorf("subnet %s overlaps a host route: %w", prev.Subnet, admission.ErrRejected)
-		}
+	if conflict {
+		return fmt.Errorf("subnet %s overlaps a host route: %w", prev.Subnet, admission.ErrRejected)
 	}
 	return nil
 }
@@ -322,18 +320,12 @@ func (s *networkService) refuseRecoverResume(ctx context.Context, res sqlcgen.Ne
 	if err := s.refuseForeignBridge(ctx, res, prev); err != nil {
 		return err
 	}
-	saved, err := network.ParseCIDR(prev.Subnet)
+	conflict, err := s.savedSubnetRouteConflict(prev)
 	if err != nil {
 		return err
 	}
-	routes, err := s.hostRouteList()
-	if err != nil {
-		return err
-	}
-	for _, route := range routes {
-		if network.Overlaps(saved, route) {
-			return fmt.Errorf("subnet %s overlaps a host route: %w", prev.Subnet, admission.ErrRejected)
-		}
+	if conflict {
+		return fmt.Errorf("subnet %s overlaps a host route: %w", prev.Subnet, admission.ErrRejected)
 	}
 	return nil
 }
@@ -515,7 +507,7 @@ func (s *networkService) releaseBridgeQuarantine(ctx context.Context, networkID 
 	}
 	release := map[string]bool{}
 	for _, row := range rows {
-		if row.ResourceID == networkID && (bridgeQuarantine[row.Reason] || row.Reason == "policy_unverified") {
+		if row.ResourceID == networkID && (bridgeQuarantine[row.Reason] || row.Reason == "policy_unverified" || row.Reason == reasonRouteConflict) {
 			release[row.ID] = true
 		}
 	}
@@ -536,13 +528,6 @@ func (s *networkService) openBridgeQuarantine(ctx context.Context, q *sqlcgen.Qu
 		}
 	}
 	return false, nil
-}
-
-func (s *networkService) hostRouteList() ([]network.Interval, error) {
-	if s.Routes != nil {
-		return s.Routes()
-	}
-	return hostRoutes()
 }
 
 func recoverFingerprint(id string) []byte {

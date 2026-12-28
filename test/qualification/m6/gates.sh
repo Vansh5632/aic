@@ -640,6 +640,30 @@ xfs_hard() {
   xfs_quota -x -c "report -p -N -n $2" "$mount" 2>/dev/null | awk -v id="#$1" '$1 == id { print $4; exit }'
 }
 
+xfs_used() {
+  local mount
+  mount="$(findmnt -no TARGET -T "$storage")"
+  xfs_quota -x -c "report -p -N -n -b" "$mount" 2>/dev/null | awk -v id="#$1" '$1 == id { print $2; exit }'
+}
+
+# xfs_projid_of reads the project id the kernel stored on an XFS inode.
+# A non-XFS path has no project id; the caller treats that as outside the quota.
+xfs_projid_of() {
+  python3 -c 'import fcntl, os, struct, sys
+path = sys.argv[1]
+try:
+    fd = os.open(path, os.O_RDONLY)
+except OSError:
+    raise SystemExit
+try:
+    buf = fcntl.ioctl(fd, 0x801c581f, bytes(28))
+except OSError:
+    raise SystemExit
+finally:
+    os.close(fd)
+print(struct.unpack_from("I", buf, 12)[0])' "$1"
+}
+
 gate_vg09() {
   want VG-09 || return 0
   selected=1
@@ -746,6 +770,78 @@ gate_vg09() {
     pass "VG-09 purge cleared the xfs charge"
   else
     fail "VG-09 projid $p1 still reports byte hard $byte_hard"
+  fi
+
+  # ADR-0014 D10: the container writable layer is outside the resource projid
+  # and has no M6 quota. Measure that independence. Do not invent a bound.
+  local layer layer_id layer_cid layer_proj layer_gen used_before used_after
+  local upper layer_file bound_file layer_fs storage_fs layer_projid bound_projid
+  layer="$(storage_create "$proj" 1048576 100 m6-09-layer)"
+  layer_id="$(echo "$layer" | awk 'NR==1 {print $1}')"
+  layer_gen="$(echo "$layer" | awk 'NR==1 {print $4}')"
+  layer_proj="$(sql "SELECT xfs_projid FROM storage_resources WHERE id = '$layer_id'")"
+  layer_cid="$(cli env create layer --project "$proj" --idempotency-key m6-09-layer-create | awk '{print $1}')"
+  cli env config layer --project "$proj" --image "$image" --cpu-millis 100 --memory-bytes "$small_mem" --pids 32 --idempotency-key m6-09-layer-config >/dev/null || true
+  if [[ -z "$layer_id" || -z "$layer_proj" || -z "$layer_cid" ]] \
+    || ! cli env bind "$layer_cid" --project "$proj" --resource "$layer_id" --target /data --mode EXCLUSIVE_RW --generation "$layer_gen" --idempotency-key m6-09-layer-bind >/dev/null; then
+    fail "VG-09 writable-layer fixture did not bind resource=${layer_id:-missing} projid=${layer_proj:-missing}"
+    return 0
+  fi
+  cli env start layer --project "$proj" --idempotency-key m6-09-layer-start >/dev/null || true
+  if ! wait_observed layer "$proj" RUNNING; then
+    fail "VG-09 writable-layer environment did not reach RUNNING"
+    return 0
+  fi
+  layer_cid="$(workload_ids "$layer_cid" | head -n 1)"
+  used_before="$(xfs_used "$layer_proj")"
+  if [[ -z "$layer_cid" ]] || ! docker exec "$layer_cid" sh -c 'echo bound > /data/aic-bound'; then
+    fail "VG-09 bind-mount write failed cid=${layer_cid:-missing}"
+    return 0
+  fi
+  sync -f "$storage/resources/$layer_id/payload/aic-bound" 2>/dev/null || sync
+  bound_file="$storage/resources/$layer_id/payload/aic-bound"
+  bound_projid="$(xfs_projid_of "$bound_file")"
+  used_after=""
+  for _ in $(seq 1 20); do
+    used_after="$(xfs_used "$layer_proj")"
+    [[ -n "$used_before" && -n "$used_after" && "$used_after" -gt "$used_before" ]] && break
+    sleep 0.25
+  done
+  if [[ ! -f "$bound_file" || "$bound_projid" != "$layer_proj" ]]; then
+    fail "VG-09 bind-mount file projid ${bound_projid:-missing} want $layer_proj"
+    return 0
+  fi
+  if [[ -z "$used_before" || -z "$used_after" || "$used_after" -le "$used_before" ]]; then
+    fail "VG-09 bind-mount write did not charge projid $layer_proj used ${used_before:-missing}->${used_after:-missing}"
+    return 0
+  fi
+  if ! docker exec "$layer_cid" sh -c 'dd if=/dev/zero of=/tmp/aic-writable-layer bs=1024 count=64 >/dev/null 2>&1'; then
+    fail "VG-09 writable-layer write failed"
+    return 0
+  fi
+  upper="$(docker inspect -f '{{index .GraphDriver.Data "UpperDir"}}' "$layer_cid" 2>/dev/null || true)"
+  layer_file="${upper}/tmp/aic-writable-layer"
+  storage_fs="$(findmnt -no SOURCE -T "$storage" 2>/dev/null || true)"
+  layer_fs=""
+  layer_projid=""
+  if [[ -n "$upper" && -f "$layer_file" ]]; then
+    layer_fs="$(findmnt -no SOURCE -T "$layer_file" 2>/dev/null || true)"
+    layer_projid="$(xfs_projid_of "$layer_file")"
+  fi
+  used_before="$used_after"
+  used_after="$(xfs_used "$layer_proj")"
+  if [[ -n "$upper" && -f "$layer_file" && "$layer_file" != "$storage/resources/$layer_id/"* \
+    && -n "$storage_fs" && -n "$layer_fs" \
+    && ( "$layer_fs" != "$storage_fs" || ( -n "$layer_projid" && "$layer_projid" != "$layer_proj" ) ) \
+    && -n "$used_after" && "$used_after" == "$used_before" ]]; then
+    if docker exec "$layer_cid" sh -c 'dd if=/dev/zero of=/tmp/aic-writable-layer-2 bs=1024 count=64 >/dev/null 2>&1' \
+      && [[ "$(xfs_used "$layer_proj")" == "$used_after" ]]; then
+      pass "VG-09 the container writable layer is outside the storage projid"
+    else
+      fail "VG-09 writable-layer write changed projid $layer_proj used from $used_after to $(xfs_used "$layer_proj")"
+    fi
+  else
+    fail "VG-09 writable layer upper=${upper:-missing} file=${layer_file:-missing} fs=${layer_fs:-missing} storage_fs=${storage_fs:-missing} projid=${layer_projid:-none} want-not $layer_proj used ${used_before:-missing}->${used_after:-missing}"
   fi
 }
 

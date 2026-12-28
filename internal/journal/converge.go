@@ -973,6 +973,9 @@ func (l *Loop) launch(ctx context.Context, env sqlcgen.Environment, runtime sqlc
 	if err != nil {
 		return err
 	}
+	if err := hit("after_attempt_commit"); err != nil {
+		return err
+	}
 	view, err := launcher.Inspect(ctx, l.NewID(), attempt.ID)
 	if err != nil {
 		return err
@@ -1315,7 +1318,22 @@ func (l *Loop) applyLauncher(ctx context.Context, job sqlcgen.Job, reason string
 		v := int64(*view.ExitCode)
 		code = &v
 	}
+	if terminalObservation(kind) {
+		if err := hit("after_completion_observe"); err != nil {
+			return err
+		}
+	}
 	return l.applyJob(ctx, job, kind, code)
+}
+
+func terminalObservation(kind lifecycle.JobEventKind) bool {
+	switch kind {
+	case lifecycle.JobNaturalSuccess, lifecycle.JobNaturalFailure, lifecycle.JobLaunchFailed,
+		lifecycle.JobCancelTermination, lifecycle.JobTimeoutTermination:
+		return true
+	default:
+		return false
+	}
 }
 
 func (l *Loop) noteDeadline(ctx context.Context, job sqlcgen.Job, attemptID string, term sqlcgen.Termination, haveTerm bool) error {

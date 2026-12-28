@@ -180,12 +180,35 @@ func (s *networkService) finishProvision(ctx context.Context, res sqlcgen.Networ
 	return s.moveNetwork(ctx, res.ID, network.Provisioning, network.EvVerified)
 }
 
+// hostRoute is one IPv4 route from /proc/net/route. Device is the kernel
+// interface that owns the route.
+type hostRoute struct {
+	Device   string
+	Interval network.Interval
+}
+
 func hostRoutes() ([]network.Interval, error) {
+	rows, err := hostRouteTable()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]network.Interval, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, row.Interval)
+	}
+	return out, nil
+}
+
+func hostRouteTable() ([]hostRoute, error) {
 	body, err := os.ReadFile("/proc/net/route")
 	if err != nil {
 		return nil, err
 	}
-	var out []network.Interval
+	return parseHostRoutes(body)
+}
+
+func parseHostRoutes(body []byte) ([]hostRoute, error) {
+	var out []hostRoute
 	for i, line := range strings.Split(string(body), "\n") {
 		if i == 0 || strings.TrimSpace(line) == "" {
 			continue
@@ -207,7 +230,7 @@ func hostRoutes() ([]network.Interval, error) {
 		}
 		start := dest & mask
 		end := start | ^mask
-		out = append(out, network.Interval{Start: start, End: end})
+		out = append(out, hostRoute{Device: fields[0], Interval: network.Interval{Start: start, End: end}})
 	}
 	return out, nil
 }

@@ -496,7 +496,37 @@ func run(cfg daemonConfig) error {
 	nets := &networkService{
 		DB: db, Bridges: bridges, Pool: pool, Prefix: cfg.Network.Prefix, BridgePrefix: cfg.Network.BridgePrefix,
 		Extra: []network.Interval{controlNet},
-		Hooks: cfg.Network.Hooks, Resolver: cfg.Network.Resolver, Timeout: cfg.Network.RemoveTimeout,
+		DockerIPAM: func(ctx context.Context) ([]network.Interval, error) {
+			rows, err := docker.ListNetworkIPAM(ctx)
+			if err != nil {
+				return nil, err
+			}
+			out := make([]network.Interval, 0, len(rows))
+			for _, row := range rows {
+				iv, err := network.ParseCIDR(row.Subnet)
+				if err != nil {
+					return nil, err
+				}
+				out = append(out, iv)
+			}
+			return out, nil
+		},
+		ControlNet: func(ctx context.Context) ([]network.Interval, error) {
+			view, err := docker.InspectNetwork(ctx, networkName)
+			if err != nil {
+				return nil, err
+			}
+			if !view.Present || view.Subnet == "" {
+				return nil, fmt.Errorf("control network subnet is unknown")
+			}
+			iv, err := network.ParseCIDR(view.Subnet)
+			if err != nil {
+				return nil, err
+			}
+			return []network.Interval{iv}, nil
+		},
+		HostAddrs: hostIPv4Networks,
+		Hooks:     cfg.Network.Hooks, Resolver: cfg.Network.Resolver, Timeout: cfg.Network.RemoveTimeout,
 		BootInet: cfg.Network.BootInetTable, BootBridge: cfg.Network.BootBridgeTable,
 		QuarantineInet: cfg.Network.QuarantineInet, QuarantineBridge: cfg.Network.QuarantineBridge,
 		QuarantinePriority: cfg.Network.QuarantinePriority,
@@ -530,6 +560,7 @@ func run(cfg daemonConfig) error {
 	nets.Exposures = exposures
 	loop.Exposures = exposures
 	loop.Attachments = nets
+	nets.guardCreates()
 	if err := nets.RestoreNetworks(context.Background()); err != nil {
 		_ = lis.Close()
 		return err

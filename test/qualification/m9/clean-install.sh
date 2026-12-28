@@ -73,6 +73,23 @@ source "$bundle/meta.env"
 # shellcheck disable=SC1091
 source "$dir/pool-args.sh"
 
+restore_uuid="$(tr -d '[:space:]' </sys/class/dmi/id/product_uuid 2>/dev/null | tr 'A-F' 'a-f' || true)"
+if [[ ! "${SOURCE_PRODUCT_UUID:-}" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]; then
+  fail "BR-07 source product UUID is missing from the bundle"
+  echo "m9 br07 restore: ${fails} failed"
+  exit 1
+fi
+if [[ ! "$restore_uuid" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]; then
+  fail "BR-07 restore product UUID was not readable"
+  echo "m9 br07 restore: ${fails} failed"
+  exit 1
+fi
+if [[ "$restore_uuid" == "$SOURCE_PRODUCT_UUID" ]]; then
+  fail "BR-07 restore target is the source installation"
+  echo "m9 br07 restore: ${fails} failed"
+  exit 1
+fi
+
 if ! getent group aic-gateway >/dev/null; then
   groupadd --system aic-gateway
 fi
@@ -211,7 +228,8 @@ else
     fail "BR-07 control network gateway was not found"
   else
     # Both probes trust the new authority, so only the server can refuse.
-    # The new certificate is the control for the same path.
+    # The new certificate is the control for the same path. A client-side
+    # error is not a rejection, and any result other than accepted is not a pass.
     control="$("$claim" --endpoint "$endpoint" --certs "$ca/runtimes/$new_runtime" --tls-probe-ca "$ca/ca.crt" 2>/tmp/aic-br07-control.err || true)"
     result="$("$claim" --endpoint "$endpoint" --certs "$bundle/old-certs" --tls-probe-ca "$ca/ca.crt" 2>/tmp/aic-br07-claim.err || true)"
     if [[ "$control" != "accepted" ]]; then

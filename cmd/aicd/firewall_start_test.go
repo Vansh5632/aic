@@ -119,6 +119,7 @@ func newStart(t *testing.T) *startFixture {
 	f.svc.EndpointCurrent = func(context.Context, string, string, journal.Endpoint) (bool, error) { return f.current, nil }
 	f.svc.BootID = "boot"
 	f.svc.Drift = network.DriftConfig{Interval: 3 * time.Second, Timeout: 3 * time.Second, Stale: 10 * time.Second}
+	f.svc.RouteTable = func() ([]hostRoute, error) { return nil, nil }
 	f.svc.QuarantinePriority = "filter - 30"
 	f.svc.Inspect = func(inetTable, bridgeTable string) ([]byte, error) {
 		if f.kernel.refuse == "inspect" {

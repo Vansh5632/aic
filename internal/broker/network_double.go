@@ -47,6 +47,21 @@ func (d *NetworkDouble) CreateNetwork(_ context.Context, spec NetworkSpec) (stri
 	return id, nil
 }
 
+// ListNetworkIPAM reports recorded IPv4 subnets, or unknown when that was the create outcome.
+func (d *NetworkDouble) ListNetworkIPAM(_ context.Context) ([]NetworkIPAM, error) {
+	if d.Mode == "unknown" {
+		return nil, ErrUnknown
+	}
+	var out []NetworkIPAM
+	for _, view := range d.bridges {
+		if view.Subnet == "" {
+			continue
+		}
+		out = append(out, NetworkIPAM{ID: view.ID, Name: view.Name, Subnet: view.Subnet})
+	}
+	return out, nil
+}
+
 // InspectNetwork reports the recorded bridge, or unknown when that was the create outcome.
 func (d *NetworkDouble) InspectNetwork(_ context.Context, id string) (NetworkView, error) {
 	for _, view := range d.bridges {

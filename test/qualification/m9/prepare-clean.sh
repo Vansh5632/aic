@@ -205,6 +205,11 @@ generation="$(sql "$db" "SELECT generation FROM runtime_instances WHERE environm
 if [[ -z "$runtime" || ! -f "$ca/runtimes/$runtime/client.crt" ]]; then
   fail "BR-07 source sidecar certificate was not issued"
 fi
+source_uuid="$(tr -d '[:space:]' </sys/class/dmi/id/product_uuid 2>/dev/null | tr 'A-F' 'a-f' || true)"
+if [[ ! "$source_uuid" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]; then
+  fail "BR-07 source product UUID was not readable"
+  source_uuid=""
+fi
 
 cli env stop web --project "$proj" --idempotency-key br07-stop >/dev/null
 if ! wait_env "$env_id" STOPPED; then
@@ -237,10 +242,11 @@ HELLO_SHA=$hello_sha
 GIT_HEAD=$git_head
 OLD_RUNTIME=$runtime
 OLD_GEN=$generation
+SOURCE_PRODUCT_UUID=$source_uuid
 EOF
 printf '%s\n' "$git_porcelain" > "$bundle/git.porcelain"
 chmod -R a+rX "$bundle"
-if [[ -f "$bundle/export/manifest.json" && -f "$bundle/old-certs/client.crt" && -f "$bundle/meta.env" ]]; then
+if [[ -f "$bundle/export/manifest.json" && -f "$bundle/old-certs/client.crt" && -f "$bundle/meta.env" && -n "$source_uuid" ]]; then
   pass "BR-07 export and old sidecar certificate are ready to leave the VM"
 else
   fail "BR-07 bundle is incomplete"

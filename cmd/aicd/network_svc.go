@@ -76,8 +76,19 @@ type networkService struct {
 	Recreate func(ctx context.Context, key, projectID, name, image string, cpu, memory, pids int64) error
 	// Routes lists host routes. Nil reads the host table.
 	Routes func() ([]network.Interval, error)
+	// RouteTable lists host routes with the device that owns each one. Nil
+	// reads /proc/net/route. Recover and restore keep using Routes.
+	RouteTable func() ([]hostRoute, error)
 	// BridgePresent reports whether the Linux bridge device exists. Nil reads sysfs.
 	BridgePresent func(name string) bool
+	// HostAddrs lists host IPv4 networks from interface addresses. Nil reads
+	// the host interfaces.
+	HostAddrs func() ([]network.Interval, error)
+	// DockerIPAM lists Docker IPv4 subnets. Required before allocation.
+	DockerIPAM func(context.Context) ([]network.Interval, error)
+	// ControlNet reads the live control-network subnet. Nil skips a second
+	// read when DockerIPAM already includes that network.
+	ControlNet func(context.Context) ([]network.Interval, error)
 
 	policyMu       sync.Mutex
 	quarantineMu   sync.Mutex
@@ -111,8 +122,27 @@ func (s *networkService) CreateNetwork(ctx context.Context, req *apiv1.CreateNet
 		return nil, fmt.Errorf("boot and quarantine table names are required: %w", admission.ErrRejected)
 	}
 	fp := requestFingerprint(req.GetProjectId(), req.GetName(), req.GetProfile())
+	if err := store.RequireOpen(ctx, s.DB.Queries()); err != nil {
+		return nil, err
+	}
+	got, err := s.DB.Queries().GetNetworkRequest(ctx, sqlcgen.GetNetworkRequestParams{
+		ProjectID: req.GetProjectId(), OperationType: opNetworkCreate, IdempotencyKey: req.GetIdempotencyKey(),
+	})
+	if err == nil {
+		if !bytes.Equal(got.Fingerprint, fp) {
+			return nil, fmt.Errorf("%w: %s", admission.ErrRejected, errRequestConflict)
+		}
+		return s.finishNetwork(ctx, got)
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	external, err := s.externalConflicts(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var stored sqlcgen.NetworkRequest
-	err := s.DB.WithImmediateTx(ctx, func(q *sqlcgen.Queries) error {
+	err = s.DB.WithImmediateTx(ctx, func(q *sqlcgen.Queries) error {
 		if err := store.RequireOpen(ctx, q); err != nil {
 			return err
 		}
@@ -129,7 +159,7 @@ func (s *networkService) CreateNetwork(ctx context.Context, req *apiv1.CreateNet
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		stored, err = s.reserveNetwork(ctx, q, req, fp)
+		stored, err = s.reserveNetwork(ctx, q, req, fp, external)
 		return err
 	})
 	if errors.Is(err, errRequestConflict) {
@@ -141,7 +171,7 @@ func (s *networkService) CreateNetwork(ctx context.Context, req *apiv1.CreateNet
 	return s.finishNetwork(ctx, stored)
 }
 
-func (s *networkService) reserveNetwork(ctx context.Context, q *sqlcgen.Queries, req *apiv1.CreateNetworkRequest, fp []byte) (sqlcgen.NetworkRequest, error) {
+func (s *networkService) reserveNetwork(ctx context.Context, q *sqlcgen.Queries, req *apiv1.CreateNetworkRequest, fp []byte, external []network.Interval) (sqlcgen.NetworkRequest, error) {
 	id := s.NewID()
 	opID := s.NewID()
 	stamp := s.Now().UTC().Format(time.RFC3339Nano)
@@ -165,6 +195,7 @@ func (s *networkService) reserveNetwork(ctx context.Context, q *sqlcgen.Queries,
 		return sqlcgen.NetworkRequest{}, err
 	}
 	used := append([]network.Interval{}, s.Extra...)
+	used = append(used, external...)
 	for _, row := range occupied {
 		used = append(used, network.Interval{Start: uint32(row.StartAddr), End: uint32(row.EndAddr)})
 	}
@@ -247,6 +278,9 @@ func (s *networkService) finishNetwork(ctx context.Context, req sqlcgen.NetworkR
 	}
 	effect := journal.NewBridgeEffect(s.Bridges, s.Timeout)
 	if op.State == string(lifecycle.OpPending) {
+		if err := s.reverifyBeforeCreate(ctx, spec); err != nil {
+			return nil, err
+		}
 		if err := effect.Do(ctx, op); err != nil {
 			view, ierr := s.Bridges.InspectBridge(ctx, spec)
 			if ierr != nil || view.Present {

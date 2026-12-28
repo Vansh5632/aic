@@ -54,6 +54,13 @@ type NetworkView struct {
 	Present    bool
 }
 
+// NetworkIPAM is one Docker network IPv4 subnet observed at inspection time.
+type NetworkIPAM struct {
+	ID     string
+	Name   string
+	Subnet string
+}
+
 // EndpointView is one container attachment on a bridge.
 type EndpointView struct {
 	IP      string
@@ -123,6 +130,38 @@ func (c *Client) CreateNetwork(ctx context.Context, spec NetworkSpec) (string, e
 		return "", err
 	}
 	return created.ID, nil
+}
+
+// ListNetworkIPAM inspects every Docker network and returns its IPv4
+// subnets. A list or inspect failure is ErrUnknown. Networks without an
+// IPv4 subnet are omitted.
+func (c *Client) ListNetworkIPAM(ctx context.Context) ([]NetworkIPAM, error) {
+	listed, err := c.cli.NetworkList(ctx, client.NetworkListOptions{})
+	if err != nil {
+		return nil, ErrUnknown
+	}
+	var out []NetworkIPAM
+	for _, item := range listed.Items {
+		inspected, err := c.cli.NetworkInspect(ctx, item.ID, client.NetworkInspectOptions{})
+		if err != nil {
+			return nil, ErrUnknown
+		}
+		for _, subnet := range ipv4IPAMSubnets(inspected.Network.IPAM.Config) {
+			out = append(out, NetworkIPAM{ID: inspected.Network.ID, Name: inspected.Network.Name, Subnet: subnet})
+		}
+	}
+	return out, nil
+}
+
+func ipv4IPAMSubnets(configs []network.IPAMConfig) []string {
+	var out []string
+	for _, cfg := range configs {
+		if !cfg.Subnet.IsValid() || !cfg.Subnet.Addr().Is4() {
+			continue
+		}
+		out = append(out, cfg.Subnet.Masked().String())
+	}
+	return out
 }
 
 // InspectNetwork reads one bridge. A missing network is present=false.
