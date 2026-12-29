@@ -669,13 +669,13 @@ VG-01 through VG-06 keep the definitions in section 14. They are not renumbered.
 | VG-01 | Network identity, IPAM, overlap, exhaustion, same-project bindings, lost create, deletion under unknown state | PASS for the checks named in `docs/qualification/m7-2026-12-12.md` |
 | VG-02 | Pinned Docker and firewall integration, positive and negative path tests, unrelated host traffic | PASS for the checks named there |
 | VG-03 | Alias ownership, embedded DNS, readiness distinct from reachability, internal DNS boundary | PASS for the checks named there |
-| VG-04 | Bridge identity, ARP, unknown veth, interface reuse, IPv6 deny, capabilities, sidecar isolation | PASS for unknown veth, injected link-local IPv6, and the capability checks named there. Unplanned interface reuse was not run. |
+| VG-04 | Bridge identity, ARP, unknown veth, interface reuse, IPv6 deny, capabilities, sidecar isolation | PASS for unknown veth, injected link-local IPv6, and the capability checks named there. Unplanned interface reuse was not run then. It passed in `docs/qualification/m9b-2026-12-29.md`. |
 | VG-05 | Exposure routing. This is M8. It is not implemented here | NOT_RUN in the M7 record. Later recorded in `docs/qualification/m8-2026-12-24.md`. |
-| VG-06 | No unauthorized packet on supported bootstrap and policy transitions. Drift detection is a separate measurement | PASS for boot-guard install, boot-guard removal after verification, and daemon restart, as named there. Host reboot was not run. The drift limits are recorded in section 18.6. The harness is `test/qualification/m9b/drift-time.sh`. No file under `docs/qualification/` records an accepted measurement. |
+| VG-06 | No unauthorized packet on supported bootstrap and policy transitions. Drift detection is a separate measurement | PASS for boot-guard install, boot-guard removal after verification, and daemon restart, as named there. Host reboot was not run then. It passed in `docs/qualification/m9b-2026-12-29.md`. The drift limits are recorded in section 18.6. The VG-06 drift measurement passed and is recorded in `docs/qualification/m9b-2026-12-29.md`. |
 
-Section 18.6 records the detection, containment, and recovery limits. Those limits were chosen before the measurement. The harness is `test/qualification/m9b/drift-time.sh`. No file under `docs/qualification/` records an accepted measurement, so the drift window is not accepted.
+Section 18.6 records the detection, containment, and recovery limits. Those limits were chosen before the measurement. The VG-06 drift measurement passed and is recorded in `docs/qualification/m9b-2026-12-29.md`.
 
-These also stay open: `DOCKER-USER` alone and Docker's native nftables backend, whether Docker's embedded resolver on `INTERNET_ENABLED` can be confined to the approved resolver, unplanned interface reuse on the pinned kernel, the cgroupv2 probe match on the pinned nftables, and boot ordering across a Docker socket activation. The recorded checks used iptables-nft plus platform nftables. An internal-network lookup did not leave the host. A failed check blocks the affected admission. It does not widen the policy.
+These also stay open: `DOCKER-USER` alone and Docker's native nftables backend, and boot ordering across a Docker socket activation. Resolver confinement on `INTERNET_ENABLED`, unplanned interface reuse on the pinned kernel, and the cgroupv2 probe match on the pinned nftables passed in `docs/qualification/m9b-2026-12-29.md`. The recorded checks used iptables-nft plus platform nftables. An internal-network lookup did not leave the host. A failed check blocks the affected admission. It does not widen the policy.
 
 The clean run is the M7 record. Section 18.6 does not close the drift window. The M8 guest checks are recorded in `docs/qualification/m8-2026-12-24.md`. That run closes M8.
 
@@ -702,7 +702,7 @@ The lab reconcile period of 30 seconds does not meet the 10-second detection lim
 
 The exposure port pool and the planned-shutdown drain deadline are required daemon configuration. A missing value refuses that configuration. The lab fixture is ports 20000 through 29999 and a drain deadline of 10 seconds. Those values are not compiled in. Explicit approved ports remain allowed. ADR-0002 step 1 is the shutdown order that uses the drain deadline. The M8 guest checks are recorded in `docs/qualification/m8-2026-12-24.md`. That run closes M8.
 
-The compiler emits a `socket cgroupv2` match only when a level is supplied. The M7 runner does not supply it. Section 18.7 replaces the path and level this section first named. The match is not accepted by this section.
+The compiler emits a `socket cgroupv2` match only when a level is supplied. The M7 runner does not supply it. Section 18.7 replaces the path and level this section first named. The match is not accepted by this section. It passed in `docs/qualification/m9b-2026-12-29.md`.
 
 ### 18.7 Containment, repair, resolver, and probe identity (2026-12-24)
 

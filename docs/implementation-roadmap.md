@@ -133,7 +133,7 @@ Exit rule for every milestone: gate tests pass on the pinned lab VM and the resu
 - Go `internal/launcherclient`: decode launcher frames and hold the session epoch. It sees an `io.Reader` and an `io.Writer`, not the Docker client.
 - A small Go driver command used only by the spike tests.
 
-The lab run on 2026-11-27 recorded gates 1 through 9 as pass. The two gate 5 windows that need the execution journal were not run. The record is `docs/qualification/m1-2026-11-27.md`. It names a dirty worktree at 5ee8935, so this milestone is not closed.
+The lab run on 2026-11-27 recorded gates 1 through 9 as pass. The two gate 5 windows that need the execution journal passed in `docs/qualification/m9b-2026-12-29.md`. The record is `docs/qualification/m1-2026-11-27.md`. It names a dirty worktree at 5ee8935. The M9b run repeats gates 1 through 9 on a clean commit.
 
 **Concepts to learn:** PID 1 duties, process groups and sessions, pidfds, Docker stdio multiplexing, application-level session fencing.
 
@@ -301,7 +301,7 @@ M5 is two stages. M5a runs on the current Docker daemon. M5b enables `userns-rem
 
 ### M6 — Resource enforcement, host capacity, and scheduling
 
-M6 is in V1. The contract is ADR-0014. M7 is complete. The closing run is `docs/qualification/m7-2026-12-12.md`. M8 is complete. The closing run is `docs/qualification/m8-2026-12-24.md`. M9a is complete. The closing run is `docs/qualification/m9a-2026-12-24.md`. M9b is in progress and open. The runner is `test/qualification/m9b.sh`. No file under `docs/qualification/` records a passing M9b run. No pool size, PSI threshold, or overcommit factor is compiled in. The first CPU overcommit experiment uses 1.0. A 4 GB workload pool is a lab fixture for one check, not a platform default.
+M6 is in V1. The contract is ADR-0014. M7 is complete. The closing run is `docs/qualification/m7-2026-12-12.md`. M8 is complete. The closing run is `docs/qualification/m8-2026-12-24.md`. M9a is complete. The closing run is `docs/qualification/m9a-2026-12-24.md`. M9b is complete. The closing run is `docs/qualification/m9b-2026-12-29.md`. No pool size, PSI threshold, or overcommit factor is compiled in. The first CPU overcommit experiment uses 1.0. A 4 GB workload pool is a lab fixture for one check, not a platform default.
 
 **Build, in order:**
 
@@ -329,7 +329,7 @@ M6 is in V1. The contract is ADR-0014. M7 is complete. The closing run is `docs/
 
 ### M7 — Networks, discovery, and firewall
 
-M7 is complete. The closing run is `docs/qualification/m7-2026-12-12.md`, on a clean tree at `90c6116`. The contract is ADR-0008 section 18. VG-05 is M8 and was not part of this close. The drift measurement, host reboot, unplanned interface reuse, and the probe cgroup match have no accepted record under `docs/qualification/`. Earlier records `docs/qualification/m7-gate-a-2026-12-10.md`, `docs/qualification/m7-gate-a2-2026-12-11.md`, and `docs/qualification/m7-2026-12-11.md` do not accept the gates.
+M7 is complete. The closing run is `docs/qualification/m7-2026-12-12.md`, on a clean tree at `90c6116`. The contract is ADR-0008 section 18. VG-05 is M8 and was not part of this close. The drift measurement, host reboot, unplanned interface reuse, and the probe cgroup match passed later, in `docs/qualification/m9b-2026-12-29.md`. Earlier records `docs/qualification/m7-gate-a-2026-12-10.md`, `docs/qualification/m7-gate-a2-2026-12-11.md`, and `docs/qualification/m7-2026-12-11.md` do not accept the gates.
 
 **Built:**
 - `NetworkResource`, `NetworkBinding`, `NetworkInstance`, and `NetworkAttachment` records. Subnet allocation from configured IPv4 pools with overlap checks. The prefix is operator configuration per pool. A `/26` is a lab illustration, not a compiled size.
@@ -344,7 +344,7 @@ M7 is complete. The closing run is `docs/qualification/m7-2026-12-12.md`, on a c
 - `nft list ruleset` shows the platform tables. The policy file matches what is applied.
 - An external DNS query from an `INTERNAL` network does not leave the host, including a query that dockerd or the host resolver forwards.
 
-**Requirements covered:** FR-67 through FR-80, FR-87 through FR-92, and the VG-01, VG-02, VG-03, VG-04, and VG-06 checks named in `docs/qualification/m7-2026-12-12.md`. VG-05 is M8. The VG-06 drift limits are recorded. The harness is `test/qualification/m9b/drift-time.sh`. No file under `docs/qualification/` records an accepted measurement.
+**Requirements covered:** FR-67 through FR-80, FR-87 through FR-92, and the VG-01, VG-02, VG-03, VG-04, and VG-06 checks named in `docs/qualification/m7-2026-12-12.md`. VG-05 is M8. The VG-06 drift limits are recorded. The VG-06 drift measurement passed and is recorded in `docs/qualification/m9b-2026-12-29.md`.
 
 ### M8 — Exposure gateway
 
@@ -384,7 +384,7 @@ M8 is complete. The closing run is `docs/qualification/m8-2026-12-24.md`, on a c
 - Every gate in ADR-0006, ADR-0007 (FR-66), and ADR-0008 (FR-111) on one pinned VM configuration and one clean commit.
 - The checks no record has accepted, as listed in ADR-0015 D9.
 
-M9b is in progress and open. The runner is `test/qualification/m9b.sh`. No file under `docs/qualification/` records a passing M9b run. ADR-0008 section 18.7 records the drift inspection settings that can meet the 10-second detection limit. The VG-06 harness is `test/qualification/m9b/drift-time.sh`. No file under `docs/qualification/` records an accepted measurement.
+M9b is complete. The closing run is `docs/qualification/m9b-2026-12-29.md`. ADR-0008 section 18.7 records the drift inspection settings that can meet the 10-second detection limit. The VG-06 drift measurement passed and is recorded in `docs/qualification/m9b-2026-12-29.md`.
 
 **Requirements covered:** FR-64, FR-65 except selective import, FR-109, VG-12, VG-14.
 
@@ -394,9 +394,8 @@ M9b is in progress and open. The runner is `test/qualification/m9b.sh`. No file 
 | --- | --- | --- |
 | Certificate renewal within a generation, and authority rotation | After the M4 issuance recorded in ADR-0012 | ADR-0004, ADR-0012 |
 | Terminal session model and reconnect | After M4 | `ARCHITECTURE.MD` |
-| Host reboot across Docker socket activation, unplanned interface reuse, and the measured cgroupv2 probe match | A claim that those passed | Level 3 is the lab fixture for `/platform.slice/platform-control.slice/aicd.service`. It is not compiled in. The M7 record did not reboot the guest. No file under `docs/qualification/` records those later checks. |
-| The VG-06 drift measurement | A claim that the window passed | ADR-0008 section 18.6 records 10 seconds to detect, 15 seconds from the change to contain, and 60 seconds after containment to recover. The harness is `test/qualification/m9b/drift-time.sh`. No file under `docs/qualification/` records an accepted measurement. |
-| Live profile restriction, an ICMP type list, and probe timing | Still unqualified | The internal-network DNS check is in the M7 record. `INTERNET_ENABLED` resolver confinement, live restriction, and an ICMP allow-list were not accepted. |
+| Boot ordering across a Docker socket activation | A claim that it passed | Host reboot passed in `docs/qualification/m9b-2026-12-29.md`. No check there starts Docker through its socket at boot. |
+| Live profile restriction, an ICMP type list, and probe timing | Still unqualified | The internal-network DNS check is in the M7 record. `INTERNET_ENABLED` resolver confinement passed in `docs/qualification/m9b-2026-12-29.md`. Live restriction and an ICMP allow-list were not accepted. |
 | Subnet prefix, port pool, and exposure drain deadline | Compiling any of them | The prefix stays per-pool operator configuration. The port pool and drain deadline are required daemon configuration. The lab fixture is 20000–29999 and 10 seconds. VG-05 is recorded in `docs/qualification/m8-2026-12-24.md`. |
 | M6 numeric configuration (pool sizes, `memory.low`, `cpu.weight`, PSI thresholds) | Compiling a default | FR-101, FR-105. The policy is decided. The numbers stay daemon configuration. `internal/systemd` and `github.com/coreos/go-systemd/v22/dbus` are the resolved D-Bus placement. |
 | Launcher heartbeat and reconnect | Not an open launcher item. `aicd` opens a fresh launcher connection for each operation. The sidecar session is separate; `--sidecar-redial` is required daemon configuration. | ADR-0010, ADR-0012 |
@@ -406,4 +405,4 @@ M9b is in progress and open. The runner is `test/qualification/m9b.sh`. No file 
 
 ## Scope note
 
-The requirements contain 111 functional requirements. M3 is the first slice that is usable day to day. M6 is in V1 and its gates are recorded in `docs/qualification/m6-2026-12-10.md`. M7 is complete. The closing run is `docs/qualification/m7-2026-12-12.md`. Writing ADR-0008 section 17 did not complete it. M8 is complete. The closing run is `docs/qualification/m8-2026-12-24.md`. The stronger FR-84 no-misdelivery claim is not accepted. The VG-06 harness is `test/qualification/m9b/drift-time.sh`. No file under `docs/qualification/` records an accepted measurement. M9a is complete. The closing run is `docs/qualification/m9a-2026-12-24.md`. M9b is in progress and open. No file under `docs/qualification/` records a passing M9b run. M6 is not complete when ADR-0014 is accepted.
+The requirements contain 111 functional requirements. M3 is the first slice that is usable day to day. M6 is in V1 and its gates are recorded in `docs/qualification/m6-2026-12-10.md`. M7 is complete. The closing run is `docs/qualification/m7-2026-12-12.md`. Writing ADR-0008 section 17 did not complete it. M8 is complete. The closing run is `docs/qualification/m8-2026-12-24.md`. The stronger FR-84 no-misdelivery claim is not accepted. The VG-06 drift measurement passed and is recorded in `docs/qualification/m9b-2026-12-29.md`. M9a is complete. The closing run is `docs/qualification/m9a-2026-12-24.md`. M9b is complete. The closing run is `docs/qualification/m9b-2026-12-29.md`. M6 is not complete when ADR-0014 is accepted.
