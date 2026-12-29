@@ -4,12 +4,12 @@
 
 AIC is a single-host Linux platform. Project-owned durable data stays separate from replaceable execution environments. A job is one tracked, bounded command inside an environment.
 
-The repository has an M0 skeleton that builds: `aicd` and `aic` exchange a version call over a Unix socket, and `aic-launcher` is a static binary. An M0 qualification run is recorded under `docs/qualification/`. Milestones M0 through M9 are build stages in `docs/implementation-roadmap.md`. M1 implements the launcher protocol proposed in ADR-0010. ADR-0006 gates 1 through 9 were run on the lab VM and recorded in `docs/qualification/m1-2026-11-27.md`. The two gate 5 windows that need the execution journal were not run. The record names a dirty worktree at 5ee8935, so the milestone is not closed.
+The repository builds `aicd`, `aic`, and a static `aic-launcher`. Qualification records through M9a are under `docs/qualification/`. Milestones M0 through M9 are build stages in `docs/implementation-roadmap.md`. M1 implements the launcher protocol proposed in ADR-0010. ADR-0006 gates 1 through 9 were run on the lab VM and recorded in `docs/qualification/m1-2026-11-27.md`. The two gate 5 windows that need the execution journal were not run. The record names a dirty worktree at 5ee8935, so the milestone is not closed.
 
 ## Which document wins
 
 - **Behavior.** `REQUIREMENTS.MD`. A **V1 invariant** means the platform must enforce it. **V1 direction** means the mechanism is selected and still unproven. **Deferred** means out of scope. A requirement that names a pending mechanism is not a test that has already passed.
-- **Decision and status.** The ADR named by `ARCHITECTURE.MD`. The status line on that ADR is the status. ADR-0008 is proposed for acceptance. The M7 guest checks are recorded in `docs/qualification/m7-2026-12-12.md`. The M8 guest checks are recorded in `docs/qualification/m8-2026-12-24.md`. That run closes M8. The stronger FR-84 no-misdelivery claim is not accepted. The VG-06 drift limits are recorded in ADR-0008 section 18.6, and the measurement has not been run. The M9a guest checks are recorded in `docs/qualification/m9a-2026-12-24.md`. That run closes M9a.
+- **Decision and status.** The ADR named by `ARCHITECTURE.MD`. The status line on that ADR is the status. ADR-0008 is proposed for acceptance. The M7 guest checks are recorded in `docs/qualification/m7-2026-12-12.md`. The M8 guest checks are recorded in `docs/qualification/m8-2026-12-24.md`. That run closes M8. The stronger FR-84 no-misdelivery claim is not accepted. The VG-06 drift limits are recorded in ADR-0008 section 18.6. The harness is `test/qualification/m9b/drift-time.sh`. No file under `docs/qualification/` records an accepted measurement. The M9a guest checks are recorded in `docs/qualification/m9a-2026-12-24.md`. That run closes M9a.
 - **Picture and open list.** `ARCHITECTURE.MD`, section "Accepted direction and open decisions".
 - **Build order, languages, and directories.** `docs/implementation-roadmap.md`, as a working plan.
 - **Purpose and non-goals.** `PROJECT_VISION.MD`.
@@ -18,9 +18,9 @@ When the roadmap and an ADR disagree, the ADR and the requirements win for behav
 
 Go for orchestration and Rust for `aic-launcher` are proposed in ADR-0009. Describe them as the proposed selection. ADR-0009 is not yet accepted.
 
-ADR-0015 is accepted for the M9 backup and restore decisions. M9a is implemented. The qualification run is `docs/qualification/m9a-2026-12-24.md`. M9b is unstarted.
+ADR-0015 is accepted for the M9 backup and restore decisions. M9a is implemented. The qualification run is `docs/qualification/m9a-2026-12-24.md`. M9b is in progress and open. The runner is `test/qualification/m9b.sh`. No file under `docs/qualification/` records a passing M9b run.
 
-ADR-0011 is accepted, including its executable contract. An unlisted transition is rejected. Its qualification run is not recorded.
+ADR-0011 is accepted, including its executable contract. An unlisted transition is rejected. The lab run is `docs/qualification/m2-2026-11-30.md`. That record names a dirty worktree, so M2 is not closed.
 
 ## Read before editing
 
@@ -103,7 +103,7 @@ Reject a change that breaks any of these. The requirement text in `REQUIREMENTS.
 
 - **FR-32.** V1 is owner-operated isolation. It is not a sandbox for deliberately hostile code, and it is not multi-tenant or kernel-level isolation.
 - **FR-18, FR-31.** Live process memory and undeclared container writable-layer data are outside the durability guarantee.
-- A verification gate in ADR-0006, ADR-0007, or ADR-0008 is unrun until a file under `docs/qualification/` records that run. ADR-0006 gates 1 through 9 are recorded in `docs/qualification/m1-2026-11-27.md`. The M6 cgroup and admission gates are recorded in `docs/qualification/m6-2026-12-10.md`. The M7 guest checks are recorded in `docs/qualification/m7-2026-12-12.md`. The M8 guest checks are recorded in `docs/qualification/m8-2026-12-24.md`. That run closes M8. The stronger FR-84 no-misdelivery claim is not accepted. The VG-06 drift limits are recorded in ADR-0008 section 18.6, and the measurement has not been run. The M9a guest checks are recorded in `docs/qualification/m9a-2026-12-24.md`. That run closes M9a. `userns-remap` stays unrun. The two gate 5 windows that need the execution journal were not run.
+- A verification gate in ADR-0006, ADR-0007, or ADR-0008 is unrun until a file under `docs/qualification/` records that run. ADR-0006 gates 1 through 9 are recorded in `docs/qualification/m1-2026-11-27.md`. The M6 cgroup and admission gates are recorded in `docs/qualification/m6-2026-12-10.md`. The M7 guest checks are recorded in `docs/qualification/m7-2026-12-12.md`. The M8 guest checks are recorded in `docs/qualification/m8-2026-12-24.md`. That run closes M8. The stronger FR-84 no-misdelivery claim is not accepted. The VG-06 drift limits are recorded in ADR-0008 section 18.6. The harness is `test/qualification/m9b/drift-time.sh`. No file under `docs/qualification/` records an accepted measurement. The M9a guest checks are recorded in `docs/qualification/m9a-2026-12-24.md`. That run closes M9a. The M5 storage and `userns-remap` identity gates are recorded in `docs/qualification/m5-2026-12-03.md`. The two gate 5 windows that need the execution journal were not run.
 - Subnet prefix length stays per-pool operator configuration. The port pool and the exposure drain deadline are required daemon configuration. The lab fixture is ports 20000 through 29999 and a drain deadline of 10 seconds. Those values are not compiled defaults. M6 pool sizes, `memory.low`, `cpu.weight`, and PSI thresholds are required daemon configuration and are not compiled defaults. The first CPU overcommit experiment is 1.0. Scheduler bypass and aging are deferred.
 - The three ADR-0002 termination durations are daemon configuration. The lab values of 10 seconds, 15 seconds, and 5 seconds are experimental and are not compiled in as platform defaults. A deadline or a delivered signal is not proof of termination.
 
@@ -113,11 +113,11 @@ The full list is "Open, and not part of a closed decision" in `ARCHITECTURE.MD` 
 
 | Item | Blocks |
 | --- | --- |
-| Certificate issuance and rotation, and sidecar responsibilities relative to the launcher | M4 |
+| Certificate renewal within a generation, and authority rotation | After the M4 issuance recorded in `docs/qualification/m4-2026-12-02.md` |
 | Host reboot ordering, unplanned interface reuse, and the measured cgroupv2 probe match | A claim that those passed. Level 3 is the lab fixture, not a compiled default. |
-| Compiling a subnet prefix, a port pool, or a drain deadline | The lab fixture may supply them. The binary may not. M8 has not been started. |
+| Compiling a subnet prefix, a port pool, or a drain deadline | The lab fixture may supply them. The binary may not. The M8 guest checks are recorded in `docs/qualification/m8-2026-12-24.md`. |
 | Compiling an M6 pool size, `memory.low`, `cpu.weight`, or PSI threshold | Any M6 change that needs a number the operator did not set |
-| Heartbeat timing and reconnect backoff | Launcher channel work beyond the M3 log read |
+| Launcher heartbeat and reconnect | Not an open launcher item. `aicd` opens a fresh launcher connection for each operation. The sidecar session is separate and long-lived. `--sidecar-redial` is required daemon configuration. |
 | Log retention, and retrieval from a stopped container | Any work that keeps logs after the launcher exits |
 
 When a task needs one of these, write the design note or ask. Do not invent the schema, the timeout, or the constant in an implementation change.

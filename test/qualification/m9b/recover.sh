@@ -221,5 +221,31 @@ fi
 check "VG-06 recover a replaced bridge got a new Docker id" test "$(docker_id "$lone")" != "$lone_docker"
 check "VG-06 recover a replaced bridge released the quarantine" test "$(quarantined "$lone")" = 0
 
+# A route conflict leaves the bridge in place, so it is the only quarantine.
+# The bridge owns a connected route. A second metric lets both coexist.
+route_enforced() { [[ "$(sql "SELECT state FROM quarantine_records WHERE resource_id = '$net' AND reason = 'route_conflict' AND state != 'RELEASED'")" == ENFORCED ]]; }
+route_gen="$(generation "$net")"
+ip link add aicrecover type dummy
+ip link set aicrecover up
+if ! ip route add "$saved_subnet" dev aicrecover metric 100; then
+  fail "VG-06 recover the late host route was not added"
+fi
+check "VG-06 recover a late host route is quarantined" until_true 15 route_enforced
+if cli network recover "$net" --idempotency-key recover-late-route >/tmp/aic-recover-late.err 2>&1; then
+  fail "VG-06 recover a late host route was accepted while it was present"
+else
+  pass "VG-06 recover a late host route is refused while it is present"
+fi
+check "VG-06 recover a late host route refusal left the generation" test "$(generation "$net")" = "$route_gen"
+ip link delete aicrecover >/dev/null 2>&1 || true
+if cli network recover "$net" --idempotency-key recover-late-route-gone >/tmp/aic-recover-late.out 2>&1; then
+  pass "VG-06 recover a route conflict succeeded after the route was removed"
+else
+  fail "VG-06 recover a route conflict failed after the route was removed"
+  cat /tmp/aic-recover-late.out >&2 || true
+  cat "$base/aicd.log" >&2 || true
+fi
+check "VG-06 recover a route conflict released the quarantine" test "$(quarantined "$net")" = 0
+
 echo "recover: $fails failed"
 [[ "$fails" == 0 ]]

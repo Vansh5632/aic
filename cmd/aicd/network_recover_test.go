@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -521,5 +522,41 @@ func TestFR71RecoverReleasesRouteConflictAfterVerifiedRebuild(t *testing.T) {
 		if row.ResourceID == created.GetId() {
 			t.Fatalf("recover left quarantine %+v", row)
 		}
+	}
+}
+
+// A route conflict leaves the bridge in place, so it is the only quarantine.
+func TestFR71RecoverAcceptsANetworkWithOnlyARouteConflict(t *testing.T) {
+	f := newRecoverFixture(t)
+	created := f.create("net", "create")
+	ctx := context.Background()
+	res, inst, _ := f.snapshot(created.GetId())
+	saved := cidr(t, inst.Subnet)
+	own := hostRoute{Device: inst.BridgeName, Interval: saved}
+	f.svc.RouteTable = func() ([]hostRoute, error) {
+		return []hostRoute{own, {Device: "aiclate", Interval: saved}}, nil
+	}
+	if err := f.svc.noteRouteConflict(ctx, liveNetwork{res: res, inst: inst}); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := f.svc.RecoverNetwork(ctx, created.GetId(), "while-overlapping")
+	if err == nil || !strings.Contains(err.Error(), "overlaps a host route") {
+		t.Fatalf("recover during the overlap: %v", err)
+	}
+	after, _, open := f.snapshot(created.GetId())
+	if after.State != "DEGRADED" || after.Generation != res.Generation || open != 1 {
+		t.Fatalf("refusal changed %+v open=%d", after, open)
+	}
+
+	f.svc.RouteTable = func() ([]hostRoute, error) { return []hostRoute{own}, nil }
+	got, err := f.svc.RecoverNetwork(ctx, created.GetId(), "after-overlap")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, now, open := f.snapshot(created.GetId())
+	if got.GetState() != "READY" || got.GetQuarantined() || open != 0 ||
+		got.GetGeneration() != res.Generation+1 || now.Subnet != inst.Subnet {
+		t.Fatalf("recovered %+v instance %+v open=%d", got, now, open)
 	}
 }
