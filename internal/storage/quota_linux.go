@@ -113,6 +113,20 @@ func (XFSQuota) SetProject(dir string, projid uint32, limit QuotaLimit) error {
 	return setQuota(dir, projid, limit)
 }
 
+// RootInheritsProject reports the project id and inherit flag of dir.
+func (XFSQuota) RootInheritsProject(dir string) (uint32, bool, error) {
+	fd, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return 0, false, err
+	}
+	defer unix.Close(fd)
+	attr, err := getFsxattr(fd)
+	if err != nil {
+		return 0, false, err
+	}
+	return attr.Projid, attr.Xflags&fsProjInherit != 0, nil
+}
+
 func (XFSQuota) GetProject(dir string, projid uint32) (QuotaLimit, error) {
 	got, err := getQuota(dir, projid)
 	if errors.Is(err, unix.ENOENT) {

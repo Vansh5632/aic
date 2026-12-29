@@ -138,43 +138,83 @@ if [[ -d /var/lib/aic && "$(findmnt -no FSTYPE /var/lib/aic 2>/dev/null || true)
   sudo mkdir -p "$qroot/storage" "$qroot/import"
   sudo chown -R "$(id -u):$(id -g)" "$qroot"
   chmod 700 "$qroot/storage" "$qroot/import"
-  projname="aicm5$$"
-  printf '%s:%s\n' "78" "$qroot/storage" | sudo tee -a /etc/projects >/dev/null
+  dd if=/dev/zero of="$qroot/import/big" bs=1M count=8 status=none
+  stop_daemon
+  socket="$tmp/quota.sock"
+  "$aicd" \
+    --socket "$socket" --db "$tmp/quota.db" --migrations "$migrations" \
+    --launcher "$tmp/aic-launcher" \
+    --job-cancel-grace 10s --runtime-stop-grace 15s --termination-verify 5s \
+    --job-uid 65534 --job-gid 65534 \
+    --sidecar "$tmp/aic-sidecar" --sidecar-image debian:bookworm-slim \
+    --sidecar-cpu-millis 100 --sidecar-memory-bytes 67108864 --sidecar-pids 64 \
+    --sidecar-redial 1s --sidecar-cert-lifetime 24h --control-port 7444 --ca-dir "$tmp/ca2" \
+    --storage-root "$qroot/storage" --import-root "$qroot/import" --git-clone-timeout 60s \
+    "${LAB_ARGS[@]}" >/tmp/aic-m5-quota-daemon.log 2>&1 &
+  pid="$!"
+  for _ in $(seq 1 50); do
+    [[ -S "$socket" ]] && break
+    sleep 0.1
+  done
+  qws="$(cli workspace create lab --idempotency-key m5q-ws | awk '{print $1}')"
+  qproj="$(cli project create demo --workspace "$qws" --idempotency-key m5q-proj | awk '{print $1}')"
+  if cli storage create --project "$qproj" --kind SOURCE_TREE --import "$qroot/import" --bytes 4194304 --inodes 10000 --idempotency-key m5q-import >/tmp/aic-m5-quota.out 2>&1; then
+    fail "import succeeded after the project quota was exhausted"
+  elif grep -qiE 'no space left|quota exceeded' /tmp/aic-m5-quota.out \
+    && [[ "$(cli storage list --project "$qproj" | awk '{print $3}')" == "PROVISION_FAILED" ]]; then
+    qid="$(cli storage list --project "$qproj" | awk '{print $1}')"
+    qresv="$(python3 -c 'import sqlite3,sys; row=sqlite3.connect(sys.argv[1]).execute("select state from storage_quota_reservations where resource_id=?", (sys.argv[2],)).fetchone(); print(row[0] if row else "")' "$tmp/quota.db" "$qid")"
+    qstaging="$(find "$qroot/storage/staging" -mindepth 1 -print -quit 2>/dev/null || true)"
+    if [[ "$qresv" == "RELEASED" && -z "$qstaging" ]]; then
+      pass "import failed when the XFS project quota was exhausted"
+    else
+      fail "quota exhaustion left reservation '${qresv:-absent}' staging '${qstaging:-none}'"
+    fi
+  else
+    fail "import failed for another reason: $(tr '\n' ' ' < /tmp/aic-m5-quota.out)"
+  fi
+  stop_daemon
+  sudo rm -rf "$qroot"
+
+  iroot="/var/lib/aic/m5-inherit-$$"
+  sudo rm -rf "$iroot"
+  sudo mkdir -p "$iroot/storage" "$iroot/import"
+  sudo chown -R "$(id -u):$(id -g)" "$iroot"
+  chmod 700 "$iroot/storage" "$iroot/import"
+  projname="aicm5i$$"
+  printf '%s:%s\n' "78" "$iroot/storage" | sudo tee -a /etc/projects >/dev/null
   printf '%s:78\n' "$projname" | sudo tee -a /etc/projid >/dev/null
-  if sudo xfs_quota -x -c "project -s $projname" /var/lib/aic && sudo xfs_quota -x -c "limit -p bhard=4m $projname" /var/lib/aic; then
-    dd if=/dev/zero of="$qroot/import/big" bs=1M count=8 status=none
-    stop_daemon
-    socket="$tmp/quota.sock"
+  if sudo xfs_quota -x -c "project -s $projname" /var/lib/aic; then
+    socket="$tmp/inherit.sock"
     "$aicd" \
-      --socket "$socket" --db "$tmp/quota.db" --migrations "$migrations" \
+      --socket "$socket" --db "$tmp/inherit.db" --migrations "$migrations" \
       --launcher "$tmp/aic-launcher" \
       --job-cancel-grace 10s --runtime-stop-grace 15s --termination-verify 5s \
       --job-uid 65534 --job-gid 65534 \
       --sidecar "$tmp/aic-sidecar" --sidecar-image debian:bookworm-slim \
       --sidecar-cpu-millis 100 --sidecar-memory-bytes 67108864 --sidecar-pids 64 \
-      --sidecar-redial 1s --sidecar-cert-lifetime 24h --control-port 7444 --ca-dir "$tmp/ca2" \
-      --storage-root "$qroot/storage" --import-root "$qroot/import" --git-clone-timeout 60s \
-      "${LAB_ARGS[@]}" >/tmp/aic-m5-quota-daemon.log 2>&1 &
+      --sidecar-redial 1s --sidecar-cert-lifetime 24h --control-port 7447 --ca-dir "$tmp/ca5" \
+      --storage-root "$iroot/storage" --import-root "$iroot/import" --git-clone-timeout 60s \
+      "${LAB_ARGS[@]}" >/tmp/aic-m5-inherit-daemon.log 2>&1 &
     pid="$!"
     for _ in $(seq 1 50); do
       [[ -S "$socket" ]] && break
       sleep 0.1
     done
-    qws="$(cli workspace create lab --idempotency-key m5q-ws | awk '{print $1}')"
-    qproj="$(cli project create demo --workspace "$qws" --idempotency-key m5q-proj | awk '{print $1}')"
-    if cli storage create --project "$qproj" --kind SOURCE_TREE --import "$qroot/import" --bytes 67108864 --inodes 10000 --idempotency-key m5q-import >/tmp/aic-m5-quota.out 2>&1; then
-      fail "import succeeded after the project quota was exhausted"
-    elif grep -qiE 'no space left|quota exceeded' /tmp/aic-m5-quota.out \
-      && [[ "$(cli storage list --project "$qproj" | awk '{print $3}')" == "PROVISION_FAILED" ]]; then
-      pass "import failed when the XFS project quota was exhausted"
+    iws="$(cli workspace create lab --idempotency-key m5i-ws | awk '{print $1}')"
+    iproj="$(cli project create demo --workspace "$iws" --idempotency-key m5i-proj | awk '{print $1}')"
+    if cli storage create --project "$iproj" --kind DATA --bytes 4194304 --inodes 10000 --idempotency-key m5i-data >/tmp/aic-m5-inherit.out 2>&1; then
+      fail "quota create succeeded on a storage root that inherits a project id"
+    elif grep -q 'inherits XFS project id 78' /tmp/aic-m5-inherit.out; then
+      pass "storage root with an inherited project id was refused"
     else
-      fail "import failed for another reason: $(tr '\n' ' ' < /tmp/aic-m5-quota.out)"
+      fail "inherited storage root refused for another reason: $(tr '\n' ' ' < /tmp/aic-m5-inherit.out)"
     fi
     stop_daemon
-    sudo rm -rf "$qroot"
   else
-    echo "note: out-of-space was not produced; xfs_quota project setup failed"
+    fail "xfs_quota project inherit setup failed"
   fi
+  sudo rm -rf "$iroot"
 else
   echo "note: out-of-space was not produced; this host has no XFS project quota on the temporary storage root"
 fi
