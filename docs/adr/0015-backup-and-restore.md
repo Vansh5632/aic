@@ -150,7 +150,7 @@ A saved subnet that is outside the pool or overlaps another route leaves that ne
 
 Specification choices:
 
-- The numeric XFS project ids are kept, because ADR-0014 never reuses one. Restore refuses if the target filesystem already uses one of them. Restore sets the id and limit on the empty payload directory before it writes files, so every entry inherits them.
+- The numeric XFS project ids are kept, because ADR-0014 never reuses one. Restore refuses if the target filesystem already uses one of them. Restore sets the id and limit on the empty payload directory before it writes files, so every entry inherits them. A quota-backed create uses the same order on the empty staging directory, as ADR-0013 records.
 - An owner inside the source subordinate range is stored as a container id and mapped into the target range. Any other owner is stored as a host id and kept. Restore refuses if user-namespace remapping is on at one side and off at the other, or if a project id does not fit the target range.
 - Owner is set before mode, because changing the owner can clear mode bits.
 - Restore accepts an older schema and applies the missing migrations to the private copy. It refuses a migration it does not know and a format version it does not know.

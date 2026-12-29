@@ -38,20 +38,30 @@ type QuotaAdmission interface {
 	StorageAdmitted(ctx context.Context, resourceID string) (bool, error)
 }
 
+// projectRoot reports whether a directory inherits an XFS project id.
+// QuotaControl stays at three methods. A fake used in unit tests can still
+// report inheritance without a real XFS mount.
+type projectRoot interface {
+	RootInheritsProject(dir string) (projid uint32, inherits bool, err error)
+}
+
 // prepareCreateFill stores the project id, admits the quota request, then sets
-// project inheritance on the staging directory before import or clone writes
-// files. Admission cannot reserve a storage head whose project id is still
-// missing. ADR-0015 uses the same inheritance order on restore: entries created
-// afterwards inherit the id, including symlink inodes. The quota limit itself
-// is still applied only after publish.
+// the project id and the byte and inode limit on the staging directory before
+// import or clone writes files. Admission cannot reserve a storage head whose
+// project id is still missing. ADR-0015 uses the same order on restore: the id
+// and the limit are set on the empty directory before files are written, so
+// later entries inherit them. The quota is read back again after publication.
 func (s *Service) prepareCreateFill(ctx context.Context, op sqlcgen.Operation, row sqlcgen.StorageResource, req *apiv1.OperationRequest) (func(string) error, sqlcgen.StorageResource, error) {
 	fill := s.fill(ctx, req)
 	bytes, inodes := req.GetStorageBytes(), req.GetStorageInodes()
 	if bytes == 0 && inodes == 0 {
 		return fill, row, nil
 	}
-	if _, ok := s.Quotas.(XFSQuota); !ok {
-		return fill, row, nil
+	if s.Quotas == nil {
+		return nil, row, fmt.Errorf("storage quota control is not configured: %w", ErrRejected)
+	}
+	if bytes <= 0 || inodes <= 0 || bytes%quotaBlock != 0 {
+		return nil, row, fmt.Errorf("storage quota must be a positive multiple of %d bytes: %w", quotaBlock, ErrRejected)
 	}
 	projid, err := s.ensureProjid(ctx, row)
 	if err != nil {
@@ -64,9 +74,13 @@ func (s *Service) prepareCreateFill(ctx context.Context, op sqlcgen.Operation, r
 	if err := s.admitStorage(ctx, op, fresh, req); err != nil {
 		return nil, fresh, err
 	}
+	if err := s.refuseInheritedRoot(); err != nil {
+		return nil, fresh, err
+	}
 	inner := fill
+	limit := QuotaLimit{Bytes: uint64(bytes), Inodes: uint64(inodes)}
 	return func(stage string) error {
-		if err := setProjectID(stage, projid); err != nil {
+		if err := s.Quotas.SetProject(stage, projid, limit); err != nil {
 			return err
 		}
 		if inner == nil {
@@ -74,6 +88,21 @@ func (s *Service) prepareCreateFill(ctx context.Context, op sqlcgen.Operation, r
 		}
 		return inner(stage)
 	}, fresh, nil
+}
+
+func (s *Service) refuseInheritedRoot() error {
+	checker, ok := s.Quotas.(projectRoot)
+	if !ok {
+		return nil
+	}
+	projid, inherits, err := checker.RootInheritsProject(s.Config.Root)
+	if err != nil {
+		return err
+	}
+	if inherits {
+		return fmt.Errorf("storage root inherits XFS project id %d: %w", projid, ErrDefinitive)
+	}
+	return nil
 }
 
 func (s *Service) admitStorage(ctx context.Context, op sqlcgen.Operation, row sqlcgen.StorageResource, req *apiv1.OperationRequest) error {
@@ -222,6 +251,65 @@ func (s *Service) policyGeneration(ctx context.Context) (int64, error) {
 		return 0, err
 	}
 	return row.Generation, nil
+}
+
+// releaseFailedCreateQuota clears a quota set for a create that will not
+// become READY, then releases the reservation. A missing reservation still
+// clears the kernel limit, because the limit is applied before publication.
+// Files that are still on disk keep the charge (FR-98).
+func (s *Service) releaseFailedCreateQuota(ctx context.Context, row sqlcgen.StorageResource) error {
+	for _, parent := range []string{"staging", "resources"} {
+		_, err := os.Lstat(filepath.Join(s.Config.Root, parent, row.ID))
+		if err == nil {
+			return fmt.Errorf("failed create left files in %s: %w", parent, ErrRejected)
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	_, err := s.DB.Queries().GetOpenStorageReservation(ctx, row.ID)
+	if err == nil {
+		return s.releaseQuota(ctx, row)
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if row.XfsProjid == nil || *row.XfsProjid <= 0 || s.Quotas == nil {
+		return nil
+	}
+	if *row.XfsProjid > math.MaxUint32 {
+		return fmt.Errorf("stored project id: %w", ErrRejected)
+	}
+	projid := uint32(*row.XfsProjid)
+	if err := s.Quotas.ClearProject(s.Config.Root, projid); err != nil {
+		return err
+	}
+	got, err := s.Quotas.GetProject(s.Config.Root, projid)
+	if err != nil {
+		return err
+	}
+	if got.Bytes != 0 || got.Inodes != 0 {
+		return fmt.Errorf("quota still charged: %w", ErrRejected)
+	}
+	return nil
+}
+
+func (s *Service) createQuotaHeld(ctx context.Context, row sqlcgen.StorageResource) (bool, error) {
+	_, err := s.DB.Queries().GetOpenStorageReservation(ctx, row.ID)
+	if err == nil {
+		return true, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return false, err
+	}
+	if row.XfsProjid == nil || *row.XfsProjid <= 0 || *row.XfsProjid > math.MaxUint32 || s.Quotas == nil {
+		return false, nil
+	}
+	got, err := s.Quotas.GetProject(s.Config.Root, uint32(*row.XfsProjid))
+	if err != nil {
+		return false, err
+	}
+	return got.Bytes != 0 || got.Inodes != 0, nil
 }
 
 func (s *Service) releaseQuota(ctx context.Context, row sqlcgen.StorageResource) error {

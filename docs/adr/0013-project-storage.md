@@ -75,6 +75,8 @@ The backend object id is the resource id. A caller path is not stored as that id
 
 Publication writes the marker in staging, flushes files and directories, renames with `renameat2(RENAME_NOREPLACE)` onto the same filesystem, flushes the parent, and reads the marker back. `READY` is recorded after that read matches. A sync error, including the `fsync_error` failpoint, blocks `READY`.
 
+A quota-backed create sets the resource project id and the byte and inode limit on the empty staging directory before import or clone writes files. The same limit is read back after publication. A storage root that inherits an XFS project id is refused, because XFS will not rename a directory with one project id into a parent that inherits a different id. A definitive create failure clears that quota and releases the reservation, but only when no staging or published files remain. Otherwise the charge stays and the operation is reconciled. `PROVISION_FAILED` still accepts no further resource event.
+
 ### Import and Git
 
 `--import-root` and `--git-clone-timeout` are required and have no default. The lab scripts pass a directory and `60s`. That duration is experimental. It is not a platform default.
@@ -91,7 +93,7 @@ While `--remap-user` is `none`, the recorded file owner is `--job-uid` and `--jo
 
 ### Quotas
 
-Byte and inode quotas are M6, recorded in ADR-0014. Each storage resource receives a durable XFS project-quota id. The project total is a SQLite sum, because XFS project quotas are not a hierarchy. The reservation survives environment stop and is released only after verified purge and a verified quota removal. Git imports and clones are not charged in M5, and ADR-0014 leaves them uncharged. FR-52 is not met by M5a.
+Byte and inode quotas are M6, recorded in ADR-0014. Each storage resource receives a durable XFS project-quota id. The project total is a SQLite sum, because XFS project quotas are not a hierarchy. The reservation survives environment stop and is released only after verified purge and a verified quota removal, or after a definitive create failure that never published the resource. Git imports and clones are not charged in M5, and ADR-0014 leaves them uncharged. FR-52 is not met by M5a.
 
 ### Mount plan and admission
 

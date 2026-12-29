@@ -325,11 +325,11 @@ M6.7 enforces XFS project quotas on each persistent `StorageResource`.
 
 Each resource receives one positive integer project-quota id, stored on the resource row, unique for the life of the installation, and never reused after purge. The id is allocated from a durable counter. It is not derived from the display name. The counter stops when the mounted filesystem refuses the next id. This record does not invent a maximum.
 
-The quota is set for both bytes and inodes before the resource is `READY` and before a workload mount is verified. A mismatch between the requested quota and the observed XFS quota leaves the resource out of `READY` and leaves the reservation charged.
+The quota is set for both bytes and inodes on the empty staging directory, before import or clone writes files, and is read back after publication. That is before the resource is `READY` and before a workload mount is verified. A mismatch between the requested quota and the observed XFS quota leaves the resource out of `READY` and leaves the reservation charged.
 
 XFS project quotas are not a hierarchy. A project with two resources has two quota ids. The project total and the host total are SQLite sums of charged storage reservations. They are not a parent quota id.
 
-A storage reservation is independent of any runtime allocation. It remains charged while the environment is stopped. It moves to `RELEASED` only after ADR-0013 purge has been verified and the kernel quota for that id is verified gone. An ambiguous quota removal stays `BLOCKED` and keeps both the charge and the id.
+A storage reservation is independent of any runtime allocation. It remains charged while the environment is stopped. It moves to `RELEASED` only after ADR-0013 purge has been verified and the kernel quota for that id is verified gone, or after a create has failed definitively, no staging or published files remain, and the kernel quota for that id is verified gone. An ambiguous quota removal stays `BLOCKED` and keeps both the charge and the id.
 
 Crash recovery reloads non-released storage reservations, compares them with `xfs_quota` report output, and blocks admission of a resource whose id or limits do not match.
 
@@ -344,7 +344,7 @@ XFS quotas on storage resources do not cover every byte a workload can write. Un
 | Container writable layer | Outside the resource projid. Docker's storage driver accounts it. No M6 quota. |
 | Docker images | The image store is a host path. Images are not charged to a project quota. |
 | Container logs | Docker json-file logs and the launcher's byte cap are not XFS project quotas. |
-| Temporary files and staging | Container tmpfs, `/dev/shm`, and the platform staging and quarantine directories are not given a resource projid in M6. |
+| Temporary files and staging | Container tmpfs, `/dev/shm`, and the platform staging and quarantine directories themselves are not given a resource projid in M6. The tree of an in-progress create inside staging has its resource's projid and limit. |
 | Platform metadata | The SQLite directory is protected only when the operator places it on a filesystem the workload quotas cannot fill. A shared filesystem is a disclosed limitation. No free-space floor is compiled in. |
 
 Free blocks and free inodes are monitored per backing filesystem. They are a signal. They do not replace the quota or the ledger.

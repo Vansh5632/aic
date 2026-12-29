@@ -26,6 +26,12 @@ func (e createEffect) Do(ctx context.Context, op sqlcgen.Operation) error {
 	if row.State == string(ResReady) {
 		return nil
 	}
+	if row.State == string(ResProvisionFailed) {
+		if err := e.s.releaseFailedCreateQuota(ctx, row); err != nil {
+			return err
+		}
+		return fmt.Errorf("provision failed: %w", ErrDefinitive)
+	}
 	if row.State != string(ResProvisioning) {
 		return fmt.Errorf("resource state %s: %w", row.State, ErrRejected)
 	}
@@ -36,16 +42,11 @@ func (e createEffect) Do(ctx context.Context, op sqlcgen.Operation) error {
 	host := Host{Root: e.s.Config.Root, UID: int(row.OwnerUid), GID: int(row.OwnerGid)}
 	fill, row, err := e.s.prepareCreateFill(ctx, op, row, &req)
 	if err != nil {
-		return err
+		return e.failCreate(ctx, row, err)
 	}
 	ident, err := host.Publish(row.ID, fill)
 	if err != nil {
-		if errors.Is(err, ErrDefinitive) && !errors.Is(err, journal.ErrCrashed) {
-			_, _ = e.s.DB.Queries().UpdateStorageResourceState(ctx, sqlcgen.UpdateStorageResourceStateParams{
-				State: string(ResProvisionFailed), ID: row.ID, State_2: string(ResProvisioning), Generation: row.Generation,
-			})
-		}
-		return err
+		return e.failCreate(ctx, row, err)
 	}
 	if err := e.s.applyQuota(ctx, op, row, &req); err != nil {
 		return err
@@ -63,6 +64,18 @@ func (e createEffect) Do(ctx context.Context, op sqlcgen.Operation) error {
 		return journal.ErrStale
 	}
 	return nil
+}
+
+func (e createEffect) failCreate(ctx context.Context, row sqlcgen.StorageResource, cause error) error {
+	if errors.Is(cause, ErrDefinitive) && !errors.Is(cause, journal.ErrCrashed) {
+		if err := e.s.releaseFailedCreateQuota(ctx, row); err != nil {
+			return err
+		}
+		_, _ = e.s.DB.Queries().UpdateStorageResourceState(ctx, sqlcgen.UpdateStorageResourceStateParams{
+			State: string(ResProvisionFailed), ID: row.ID, State_2: string(ResProvisioning), Generation: row.Generation,
+		})
+	}
+	return cause
 }
 
 func (e deleteEffect) Do(ctx context.Context, op sqlcgen.Operation) error {
@@ -202,6 +215,13 @@ func (s *Service) inspectCreate(ctx context.Context, op sqlcgen.Operation) (jour
 		}
 		return journal.Inspection{EffectDone: true}, nil
 	case ResProvisionFailed:
+		held, err := s.createQuotaHeld(ctx, row)
+		if err != nil {
+			return journal.Inspection{Unavailable: true}, nil
+		}
+		if held {
+			return journal.Inspection{SafeToRepeat: true}, nil
+		}
 		return journal.Inspection{DefinitiveFailure: true}, nil
 	case ResRecovery:
 		return journal.Inspection{Unavailable: true}, nil
