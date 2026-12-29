@@ -577,7 +577,7 @@ Gate A2 narrows the blockers. It does not accept the gates.
 - A per-port allow that matches the legitimate MAC was not demonstrated. An unknown veth with a foreign MAC was counted by a bridge spoof rule.
 - Docker created a subnet that overlaps the guest LAN, so the platform rejects that overlap before the Docker call.
 
-No hook priority, prefix, probe period, or resolver address from this record is a compiled default. The clean run is `docs/qualification/m7-2026-12-12.md`. Section 18.5 records which checks that run accepted. VG-05 has not been run.
+No hook priority, prefix, probe period, or resolver address from this record is a compiled default. The clean run is `docs/qualification/m7-2026-12-12.md`. Section 18.5 records which checks that run accepted. VG-05 was later recorded in `docs/qualification/m8-2026-12-24.md`.
 
 ## 18. Consolidated M7 decisions (2026-12-11)
 
@@ -670,18 +670,18 @@ VG-01 through VG-06 keep the definitions in section 14. They are not renumbered.
 | VG-02 | Pinned Docker and firewall integration, positive and negative path tests, unrelated host traffic | PASS for the checks named there |
 | VG-03 | Alias ownership, embedded DNS, readiness distinct from reachability, internal DNS boundary | PASS for the checks named there |
 | VG-04 | Bridge identity, ARP, unknown veth, interface reuse, IPv6 deny, capabilities, sidecar isolation | PASS for unknown veth, injected link-local IPv6, and the capability checks named there. Unplanned interface reuse was not run. |
-| VG-05 | Exposure routing. This is M8. It is not implemented here | NOT_RUN |
-| VG-06 | No unauthorized packet on supported bootstrap and policy transitions. Drift detection is a separate measurement | PASS for boot-guard install, boot-guard removal after verification, and daemon restart, as named there. Host reboot was not run. The drift limits are recorded in section 18.6. The measurement has not been run. |
+| VG-05 | Exposure routing. This is M8. It is not implemented here | NOT_RUN in the M7 record. Later recorded in `docs/qualification/m8-2026-12-24.md`. |
+| VG-06 | No unauthorized packet on supported bootstrap and policy transitions. Drift detection is a separate measurement | PASS for boot-guard install, boot-guard removal after verification, and daemon restart, as named there. Host reboot was not run. The drift limits are recorded in section 18.6. The harness is `test/qualification/m9b/drift-time.sh`. No file under `docs/qualification/` records an accepted measurement. |
 
-Section 18.6 records the detection, containment, and recovery limits. Those limits were chosen before the measurement. The measurement has not been run, so the drift window is not accepted.
+Section 18.6 records the detection, containment, and recovery limits. Those limits were chosen before the measurement. The harness is `test/qualification/m9b/drift-time.sh`. No file under `docs/qualification/` records an accepted measurement, so the drift window is not accepted.
 
 These also stay open: `DOCKER-USER` alone and Docker's native nftables backend, whether Docker's embedded resolver on `INTERNET_ENABLED` can be confined to the approved resolver, unplanned interface reuse on the pinned kernel, the cgroupv2 probe match on the pinned nftables, and boot ordering across a Docker socket activation. The recorded checks used iptables-nft plus platform nftables. An internal-network lookup did not leave the host. A failed check blocks the affected admission. It does not widen the policy.
 
-The clean run is the M7 record. Section 18.6 does not close the drift window. M8 is not started.
+The clean run is the M7 record. Section 18.6 does not close the drift window. The M8 guest checks are recorded in `docs/qualification/m8-2026-12-24.md`. That run closes M8.
 
 ### 18.6 Drift window, port pool, and the lab probe level (2026-12-12)
 
-This section records decisions. It does not record a passing measurement, and it does not start M8.
+This section records decisions. It does not record a passing measurement.
 
 The drift clock starts when the unauthorized change happens. Detection, containment, and recovery are three different deadlines.
 
@@ -700,7 +700,7 @@ The two changes are separate experiments. A pass on one does not accept the othe
 
 The lab reconcile period of 30 seconds does not meet the 10-second detection limit. An implementation that keeps that period cannot pass this measurement. Section 18.7 gives drift inspection its own period. The limits are not taken from a later observation.
 
-The exposure port pool and the planned-shutdown drain deadline are required daemon configuration. A missing value refuses that configuration. The lab fixture is ports 20000 through 29999 and a drain deadline of 10 seconds. Those values are not compiled in. Explicit approved ports remain allowed. ADR-0002 step 1 is the shutdown order that uses the drain deadline. VG-05 has not been run.
+The exposure port pool and the planned-shutdown drain deadline are required daemon configuration. A missing value refuses that configuration. The lab fixture is ports 20000 through 29999 and a drain deadline of 10 seconds. Those values are not compiled in. Explicit approved ports remain allowed. ADR-0002 step 1 is the shutdown order that uses the drain deadline. The M8 guest checks are recorded in `docs/qualification/m8-2026-12-24.md`. That run closes M8.
 
 The compiler emits a `socket cgroupv2` match only when a level is supplied. The M7 runner does not supply it. Section 18.7 replaces the path and level this section first named. The match is not accepted by this section.
 
@@ -771,3 +771,15 @@ V1 keeps the narrowed FR-84 claim: managed retirement is mandatory, and unobserv
 ### 19.5 Records, drain, and recovery
 
 The durable records are `ServiceExposure`, `ListenerReservation`, `ExposureRoute`, and `GatewayDestinationGrant`. Environment stop, delete, and recreate persist an `exposure_drains` row with the drain deadline then in force. That drain is ADR-0002 step 1 and runs before job cancellation and before the runtime stop. A gateway restart receives a new session epoch, rebinds reserved listeners, and receives fresh grants. It does not reload a saved route table. A grant or a revoke is complete only after the gateway acknowledgement and an inspection of the socket, the kernel grant, or the remaining connections. Unknown gateway state keeps the port reservation. A published port that is occupied on recovery is `PORT_CONFLICT` and is not reassigned.
+
+## 20. Host route conflict after a network is ready (2026-12-29)
+
+This section records the recovery rule for a host route that later overlaps a managed network. It does not change the Status line, and it does not accept a qualification gate.
+
+When drift inspection or startup finds that a settled network's saved subnet overlaps a host route other than that network's own connected bridge route, the platform moves the network from `READY` to `DEGRADED` and quarantines it with reason `route_conflict`. New connected admission on that network is denied. Exposure grants for that network are retired. The managed bridge's own connected route is not a conflict. A missing route table is unknown, not a conflict. A conflict observed on a retired generation is ignored. A drifted bridge stays on the existing drift path and is not also classified as a route conflict.
+
+The quarantine is not released when the overlapping route later disappears. Automatic release on a flapping route could reopen a network without review.
+
+`aic network recover` is the operator repair. It refuses while an attached environment is not stopped, while the saved subnet still overlaps a host route, while a foreign bridge exists, or while a backup holds the barrier. After a verified rebuild it releases a `route_conflict` quarantine together with the bridge quarantines.
+
+Recover requires an open quarantine with reason `drift`, `bridge_mismatch`, `bridge_unverified`, or `route_conflict`, or state `RECOVERY_REQUIRED` or `PROVISIONING`. A route conflict alone is enough, because it leaves the managed bridge in place and creates no bridge quarantine. The rebuild keeps the saved subnet and uses a new generation, as it does for a bridge quarantine.

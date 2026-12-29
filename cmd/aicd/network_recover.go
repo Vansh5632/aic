@@ -20,7 +20,8 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-var bridgeQuarantine = map[string]bool{"drift": true, "bridge_mismatch": true, "bridge_unverified": true}
+// recoverableQuarantine lists the reasons that recover repairs and releases.
+var recoverableQuarantine = map[string]bool{"drift": true, "bridge_mismatch": true, "bridge_unverified": true, reasonRouteConflict: true}
 
 // RecoverNetwork rebuilds one quarantined bridge on its saved subnet. The
 // quarantine stays until the new generation and its policy are verified.
@@ -113,12 +114,12 @@ func (s *networkService) refuseRecover(ctx context.Context, q *sqlcgen.Queries, 
 	if res.State == string(network.Deleted) {
 		return fmt.Errorf("network %s is deleted: %w", res.ID, admission.ErrRejected)
 	}
-	open, err := s.openBridgeQuarantine(ctx, q, res.ID)
+	open, err := s.openRecoverableQuarantine(ctx, q, res.ID)
 	if err != nil {
 		return err
 	}
 	if !open && res.State != string(network.RecoveryRequired) && res.State != string(network.Provisioning) {
-		return fmt.Errorf("network %s has no bridge quarantine to recover: %w", res.ID, admission.ErrRejected)
+		return fmt.Errorf("network %s has no bridge or route quarantine to recover: %w", res.ID, admission.ErrRejected)
 	}
 	if res.State != string(network.Ready) && res.State != string(network.Degraded) &&
 		res.State != string(network.RecoveryRequired) && res.State != string(network.Provisioning) {
@@ -283,7 +284,7 @@ func (s *networkService) finishRecover(ctx context.Context, req sqlcgen.NetworkR
 	if err := journal.Hit("after_recover_policy"); err != nil {
 		return nil, err
 	}
-	if err := s.releaseBridgeQuarantine(ctx, res.ID); err != nil {
+	if err := s.releaseRecoveredQuarantine(ctx, res.ID); err != nil {
 		return nil, err
 	}
 	if err := journal.Hit("after_recover_release"); err != nil {
@@ -500,14 +501,14 @@ func (s *networkService) waitRuntimeGone(ctx context.Context, environmentID stri
 	}
 }
 
-func (s *networkService) releaseBridgeQuarantine(ctx context.Context, networkID string) error {
+func (s *networkService) releaseRecoveredQuarantine(ctx context.Context, networkID string) error {
 	rows, err := s.DB.Queries().ListOpenQuarantines(ctx)
 	if err != nil {
 		return err
 	}
 	release := map[string]bool{}
 	for _, row := range rows {
-		if row.ResourceID == networkID && (bridgeQuarantine[row.Reason] || row.Reason == "policy_unverified" || row.Reason == reasonRouteConflict) {
+		if row.ResourceID == networkID && (recoverableQuarantine[row.Reason] || row.Reason == "policy_unverified") {
 			release[row.ID] = true
 		}
 	}
@@ -517,13 +518,13 @@ func (s *networkService) releaseBridgeQuarantine(ctx context.Context, networkID 
 	return s.syncQuarantine(ctx, release)
 }
 
-func (s *networkService) openBridgeQuarantine(ctx context.Context, q *sqlcgen.Queries, networkID string) (bool, error) {
+func (s *networkService) openRecoverableQuarantine(ctx context.Context, q *sqlcgen.Queries, networkID string) (bool, error) {
 	rows, err := q.ListOpenQuarantines(ctx)
 	if err != nil {
 		return false, err
 	}
 	for _, row := range rows {
-		if row.ResourceID == networkID && bridgeQuarantine[row.Reason] {
+		if row.ResourceID == networkID && recoverableQuarantine[row.Reason] {
 			return true, nil
 		}
 	}

@@ -312,6 +312,11 @@ VG-06	explicit bridge recover	recover	PASS VG-06 recover a replaced bridge left 
 VG-06	explicit bridge recover	recover	PASS VG-06 recover a replaced bridge succeeded after the foreign network was removed
 VG-06	explicit bridge recover	recover	PASS VG-06 recover a replaced bridge got a new Docker id
 VG-06	explicit bridge recover	recover	PASS VG-06 recover a replaced bridge released the quarantine
+VG-06	explicit bridge recover	recover	PASS VG-06 recover a late host route is quarantined
+VG-06	explicit bridge recover	recover	PASS VG-06 recover a late host route is refused while it is present
+VG-06	explicit bridge recover	recover	PASS VG-06 recover a late host route refusal left the generation
+VG-06	explicit bridge recover	recover	PASS VG-06 recover a route conflict succeeded after the route was removed
+VG-06	explicit bridge recover	recover	PASS VG-06 recover a route conflict released the quarantine
 VG-06	unplanned interface reuse	network	PASS VG-06 unplanned interface reuse dropped the old peer packet
 VG-06	drift detection, containment and recovery times	drift-time	PASS VG-06 damaged rules were detected within 10 seconds
 VG-06	drift detection, containment and recovery times	drift-time	PASS VG-06 damaged rules were contained within 15 seconds
