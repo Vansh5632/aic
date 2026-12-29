@@ -1,0 +1,52 @@
+syntax = "proto3";
+
+package api.v1;
+
+option go_package = "github.com/vansh5632/aic/gen/go/api/v1;apiv1";
+
+// TerminalService opens one interactive session. There is no reconnect.
+service TerminalService {
+  rpc Session(stream SessionRequest) returns (stream SessionResponse);
+}
+
+message SessionRequest {
+  oneof body {
+    TerminalOpen open = 1;
+    TerminalInput input = 2;
+    TerminalResize resize = 3;
+  }
+}
+
+message TerminalOpen {
+  string project_id = 1;
+  string name = 2;
+  repeated string argv = 3;
+  uint32 rows = 4;
+  uint32 cols = 5;
+  string term = 6;
+}
+
+message TerminalInput {
+  bytes data = 1;
+}
+
+message TerminalResize {
+  uint32 rows = 1;
+  uint32 cols = 2;
+}
+
+message SessionResponse {
+  oneof body {
+    TerminalOutput output = 1;
+    TerminalExit exit = 2;
+  }
+}
+
+message TerminalOutput {
+  bytes data = 1;
+}
+
+message TerminalExit {
+  int32 exit_code = 1;
+  int32 term_signal = 2;
+}

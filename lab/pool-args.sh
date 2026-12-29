@@ -76,4 +76,7 @@ AIC_POOL_ARGS=(
   --exposure-approved-ports "$EXPOSURE_APPROVED_PORTS"
   --gateway-unit "$GATEWAY_UNIT"
   --sidecar-cert-renew-before 1h
+  --terminal-hangup-grace 5s
+  --terminal-max-per-environment 4
+  --terminal-max-message-bytes 65536
 )

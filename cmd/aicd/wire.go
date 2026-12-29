@@ -260,6 +260,24 @@ func dialLauncher(client *broker.Client) journal.Dial {
 	}
 }
 
+type dockerTerminal struct{ client *broker.Client }
+
+func (d dockerTerminal) StartTerminal(ctx context.Context, spec broker.TerminalSpec) (*broker.TerminalSession, error) {
+	return d.client.StartTerminal(ctx, spec)
+}
+
+func (d dockerTerminal) InspectTerminal(ctx context.Context, execID string) (broker.TerminalState, error) {
+	return d.client.InspectTerminal(ctx, execID)
+}
+
+func (d dockerTerminal) ContainerRunning(ctx context.Context, containerID string) (bool, error) {
+	state, err := d.client.Inspect(ctx, containerID)
+	if err != nil {
+		return false, err
+	}
+	return state.Running, nil
+}
+
 type sessionLauncher struct{ session *launcherclient.Session }
 
 func (s sessionLauncher) Hello(ctx context.Context, epoch uint64) (string, error) {

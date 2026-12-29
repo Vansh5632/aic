@@ -95,9 +95,13 @@ func TestFR66MutatingRPCsRefuseClosedBarrier(t *testing.T) {
 		},
 	}
 
-	srv := api.NewGRPCServer(api.BuildInfo{Version: "test", Commit: "test"}, catalog, nil, files, nets)
+	srv := api.NewGRPCServer(api.BuildInfo{Version: "test", Commit: "test"}, catalog, nil, files, nets, nil)
 	apiv1.RegisterExposureServiceServer(srv, &api.ExposureAPI{Exposures: exposures})
 	apiv1.RegisterBackupServiceServer(srv, &api.BackupAPI{Exports: &backup.Service{DB: db}})
+	apiv1.RegisterTerminalServiceServer(srv, &api.TerminalAPI{
+		Admission: catalog, Files: files,
+		Config: api.TerminalConfig{HangupGraceMs: 1, MaxPerEnvironment: 1, MaxMessageBytes: 8, JobUID: 65534, JobGID: 65534},
+	})
 
 	exportID := "exp1"
 	if _, err := db.Queries().CloseMaintenanceBarrier(ctx, sqlcgen.CloseMaintenanceBarrierParams{
@@ -176,6 +180,20 @@ func TestFR66MutatingRPCsRefuseClosedBarrier(t *testing.T) {
 			full := "/" + name + "/" + method.Name
 			seen[full] = true
 			callCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+			if full == "/api.v1.TerminalService/Session" {
+				stream, err := apiv1.NewTerminalServiceClient(conn).Session(callCtx)
+				if err == nil {
+					err = stream.Send(&apiv1.SessionRequest{Body: &apiv1.SessionRequest_Open{Open: &apiv1.TerminalOpen{ProjectId: "p", Name: "e", Rows: 24, Cols: 80}}})
+				}
+				if err == nil {
+					_, err = stream.Recv()
+				}
+				cancel()
+				if status.Code(err) != codes.FailedPrecondition || !strings.Contains(err.Error(), "maintenance") {
+					t.Errorf("%s: got %v", full, err)
+				}
+				continue
+			}
 			if req, ok := mutating[full]; ok {
 				err := conn.Invoke(callCtx, full, req, newReply(full))
 				cancel()

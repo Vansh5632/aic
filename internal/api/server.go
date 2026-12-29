@@ -31,12 +31,13 @@ func (s *Server) Version(context.Context, *apiv1.VersionRequest) (*apiv1.Version
 }
 
 // NewGRPCServer returns a server with the control API registered.
-func NewGRPCServer(info BuildInfo, catalog *admission.Service, loop *journal.Loop, files *storage.Service, networks Networks) *grpc.Server {
-	srv := grpc.NewServer()
+func NewGRPCServer(info BuildInfo, catalog *admission.Service, loop *journal.Loop, files *storage.Service, networks Networks, terminals *TerminalAPI) *grpc.Server {
+	// Stop waits for handlers, so none outlives the database.
+	srv := grpc.NewServer(grpc.WaitForHandlers(true))
 	apiv1.RegisterAicServiceServer(srv, &Server{info: info})
 	if catalog != nil {
 		apiv1.RegisterCatalogServiceServer(srv, &Catalog{Admission: catalog})
-		rt := &RuntimeAPI{Admission: catalog, Loop: loop}
+		rt := &RuntimeAPI{Admission: catalog, Loop: loop, Terminals: terminals}
 		if loop != nil {
 			if logs, ok := loop.Runtime.(LogArchive); ok {
 				rt.Logs = logs

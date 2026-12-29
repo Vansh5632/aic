@@ -17,7 +17,9 @@ mod runtime;
 mod session;
 mod slot;
 mod spawn;
+mod terminal;
 
 pub use instance_id::InstanceId;
 
 pub use runtime::run;
+pub use terminal::run_terminal;

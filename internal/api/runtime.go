@@ -30,6 +30,7 @@ type RuntimeAPI struct {
 	Admission *admission.Service
 	Loop      *journal.Loop
 	Logs      LogArchive
+	Terminals *TerminalAPI
 }
 
 func (r *RuntimeAPI) SetConfig(ctx context.Context, req *apiv1.SetConfigRequest) (*apiv1.SetConfigResponse, error) {
@@ -64,6 +65,9 @@ func (r *RuntimeAPI) Stop(ctx context.Context, req *apiv1.StopRequest) (*apiv1.S
 	if err != nil {
 		return nil, statusFrom(err)
 	}
+	if r.Terminals != nil {
+		r.Terminals.CloseEnvironment(row.ID)
+	}
 	msg, err := withSupervisor(ctx, r.Admission, row)
 	if err != nil {
 		return nil, statusFrom(err)
@@ -81,6 +85,9 @@ func (r *RuntimeAPI) Recreate(ctx context.Context, req *apiv1.RecreateRequest) (
 	if err != nil {
 		return nil, statusFrom(err)
 	}
+	if r.Terminals != nil {
+		r.Terminals.CloseEnvironment(row.ID)
+	}
 	msg, err := withSupervisor(ctx, r.Admission, row)
 	if err != nil {
 		return nil, statusFrom(err)
@@ -92,6 +99,9 @@ func (r *RuntimeAPI) Delete(ctx context.Context, req *apiv1.DeleteRequest) (*api
 	row, err := r.Admission.Delete(ctx, req.GetIdempotencyKey(), req.GetProjectId(), req.GetName(), r.Admission.Durations)
 	if err != nil {
 		return nil, statusFrom(err)
+	}
+	if r.Terminals != nil {
+		r.Terminals.CloseEnvironment(row.ID)
 	}
 	msg, err := withSupervisor(ctx, r.Admission, row)
 	if err != nil {
