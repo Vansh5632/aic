@@ -6,14 +6,13 @@
 # VM is kept. Power cuts reach only the M9B_LAB libvirt domain.
 set -euo pipefail
 
-root="$(cd "$(dirname "$0")/../.." && pwd)"
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$root"
 lab="${M9B_LAB:-$root/lab}"
 restore_lab="${M9B_RESTORE_LAB:-}"
-all_suites="unit m1 m3 m4 m5 m5-runtime m5-hardlink m5b m5b-identity m6 m7 m8 m9 runtime reboot drift drift-time recover dns probe launcher storage network expose measure br07"
+all_suites="unit m2 m1 m3 m4 m5 m5-runtime m5-hardlink m5b m5b-identity m6 m7 m8 m9 runtime reboot drift drift-time recover dns probe launcher storage network expose measure br07"
 suites="${SUITES:-$all_suites}"
 logs="${M9B_LOGS:-$(mktemp -d /tmp/aic-m9b-logs.XXXXXX)}"
-mkdir -p "$logs"
 
 guest() { (cd "$lab" && vagrant ssh -c "$1" 2>/dev/null); }
 guest_on() { (cd "$1" && vagrant ssh -c "$2"); }
@@ -43,6 +42,177 @@ virsh_uuid() {
 guest_product_uuid() {
   guest_on "$1" "sudo cat /sys/class/dmi/id/product_uuid" | tr -d '\r[:space:]' | tr 'A-F' 'a-f' | grep -E '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
 }
+
+# suite_status prefers the runner's own pass/fail line. A copied log with no
+# status file is judged by the same PASS and FAIL lines the runner uses.
+suite_status() {
+  local dir="$1" suite="$2" line
+  if [[ -f "$dir/suites.txt" ]]; then
+    while IFS= read -r line || [[ -n "$line" ]]; do
+      if [[ "$line" == "$suite "* ]]; then
+        printf '%s\n' "${line#* }"
+        return 0
+      fi
+    done <"$dir/suites.txt"
+    printf '%s\n' "not run"
+    return 0
+  fi
+  if [[ ! -f "$dir/$suite.log" ]]; then
+    printf '%s\n' "not run"
+    return 0
+  fi
+  if grep -q '^FAIL' "$dir/$suite.log" || ! grep -q '^PASS' "$dir/$suite.log"; then
+    printf '%s\n' "fail"
+  else
+    printf '%s\n' "pass"
+  fi
+}
+
+# worktree_problems prints nothing only when the binaries came from a clean
+# worktree that is still clean and still at the same commit.
+worktree_problems() {
+  git status --porcelain 2>/dev/null || true
+  if [[ -n "${built_commit:-}" && "$(git rev-parse HEAD 2>/dev/null || true)" != "$built_commit" ]]; then
+    echo "HEAD moved during the run. The binaries were built from $built_commit."
+  fi
+  if [[ -n "${built_dirty:-}" ]]; then
+    echo "The worktree was dirty when the binaries were built."
+  fi
+}
+
+# write_record writes record.md into the log directory. Gate lines come from
+# check-gates.sh. A missing inventory is recorded as unavailable.
+write_record() {
+  local dir="$1"
+  local stamp commit dirty worktree inventory go_ver rust_ver
+  local suite status requested gate_status all_ran all_passed ran_failed ran_any
+  stamp="$(date -u +%Y-%m-%d)"
+  commit="${built_commit:-$(git rev-parse HEAD 2>/dev/null || echo unknown)}"
+  dirty="$(worktree_problems)"
+  go_ver="$(go version 2>/dev/null || echo "go not on PATH")"
+  rust_ver="$(rustc --version 2>/dev/null || echo "rustc not on PATH")"
+  if [[ -f "$dir/inventory.txt" ]]; then
+    inventory="$(tr -d '\r' <"$dir/inventory.txt")"
+  else
+    inventory="$(guest "sudo /vagrant/lab/inventory.sh" | tr -d '\r' || true)"
+    if [[ -n "$inventory" ]]; then
+      printf '%s\n' "$inventory" >"$dir/inventory.txt"
+    else
+      inventory="inventory unavailable"
+    fi
+  fi
+  if [[ ! -f "$dir/gates.out" ]]; then
+    set +e
+    test/qualification/check-gates.sh "$dir" >"$dir/gates.out"
+    echo "$?" >"$dir/gates.status"
+    set -e
+  fi
+  if [[ -f "$dir/requested.txt" ]]; then
+    requested="$(tr '\n' ' ' <"$dir/requested.txt" | sed 's/[[:space:]]*$//')"
+  else
+    requested=""
+    for suite in $all_suites; do
+      [[ -f "$dir/$suite.log" ]] && requested="$requested $suite"
+    done
+    requested="${requested# }"
+  fi
+  worktree="clean"
+  if [[ -n "$dirty" ]]; then
+    worktree="dirty. This run does not close M9b.
+
+\`\`\`
+${dirty}
+\`\`\`"
+  fi
+  all_ran=1
+  ran_failed=0
+  ran_any=0
+  for suite in $all_suites; do
+    status="$(suite_status "$dir" "$suite")"
+    if [[ "$status" == "not run" ]]; then
+      all_ran=0
+    else
+      ran_any=1
+      if [[ "$status" != "pass" ]]; then
+        ran_failed=1
+      fi
+    fi
+  done
+  all_passed=0
+  if [[ "$all_ran" -eq 1 && "$ran_failed" -eq 0 ]]; then
+    all_passed=1
+  fi
+  gate_status=1
+  if [[ -f "$dir/gates.status" && "$(tr -d '[:space:]' <"$dir/gates.status")" == 0 ]]; then
+    gate_status=0
+  fi
+  result="fail"
+  if [[ "$all_ran" -eq 1 && "$all_passed" -eq 1 && "$gate_status" -eq 0 && -z "$dirty" ]]; then
+    result="pass"
+  elif [[ "$ran_any" -eq 1 && "$ran_failed" -eq 0 && "$all_ran" -eq 0 ]]; then
+    result="subset pass, does not close M9b"
+  elif [[ -n "$dirty" && "$all_ran" -eq 1 && "$all_passed" -eq 1 && "$gate_status" -eq 0 ]]; then
+    result="pass, does not close M9b"
+  fi
+  cat >"$dir/record.md" <<EOF
+# M9b qualification ${stamp}
+
+Result: ${result}
+
+This run does not close M9b unless every suite in all_suites ran and passed, every gate passed, and the worktree was clean. A record in the log directory is not the committed qualification file.
+
+- Commit: ${commit}
+- Worktree: ${worktree}
+- Host Go: ${go_ver}
+- Host Rust: ${rust_ver}
+- Suites requested: ${requested:-none}
+- Suites in all_suites: ${all_suites}
+
+Guest:
+
+\`\`\`
+${inventory}
+\`\`\`
+
+Suites:
+
+EOF
+  for suite in $all_suites; do
+    printf -- '- %s: %s\n' "$suite" "$(suite_status "$dir" "$suite")" >>"$dir/record.md"
+  done
+  cat >>"$dir/record.md" <<EOF
+
+Gates:
+
+\`\`\`
+$(cat "$dir/gates.out")
+\`\`\`
+EOF
+  if [[ "$all_ran" -eq 1 && "$all_passed" -eq 1 && "$gate_status" -eq 0 && -z "$dirty" ]]; then
+    cat >>"$dir/record.md" <<'EOF'
+
+Every suite in all_suites ran and passed, every gate passed, and the worktree was clean. This log-directory record does not close M9b until it is committed under docs/qualification/.
+EOF
+  else
+    {
+      echo
+      echo "This run does not close M9b."
+      [[ "$all_ran" -eq 1 ]] || echo "Not every suite in all_suites ran."
+      [[ "$ran_failed" -eq 0 ]] || echo "Not every suite that ran passed."
+      [[ "$gate_status" -eq 0 ]] || echo "Not every gate passed."
+      [[ -z "$dirty" ]] || echo "The worktree was dirty."
+    } >>"$dir/record.md"
+  fi
+}
+
+# The record writer can be sourced. Executing this file still runs the suites.
+if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then
+  return 0
+fi
+
+mkdir -p "$logs"
+rm -f "$logs/record.md" "$logs/suites.txt" "$logs/gates.out" "$logs/gates.status" "$logs/inventory.txt" "$logs/requested.txt"
+printf '%s\n' $suites >"$logs/requested.txt"
 
 if ! (cd "$lab" && vagrant status 2>/dev/null | grep -q 'running'); then
   echo "m9b: the lab VM is not running; nothing was run"
@@ -74,12 +244,15 @@ bin="$stage/bin"
 mkdir -p "$bin"
 
 echo "m9b: compile"
-stamp="-X github.com/vansh5632/aic/internal/buildinfo.Commit=$(git rev-parse HEAD)"
+built_commit="$(git rev-parse HEAD)"
+built_dirty="$(git status --porcelain)"
+stamp="-X github.com/vansh5632/aic/internal/buildinfo.Commit=$built_commit"
 CGO_ENABLED=1 go build -ldflags "$stamp" -o "$bin/aicd" ./cmd/aicd
 for name in aic aic-fw aic-sidecar aic-gateway; do
   CGO_ENABLED=0 go build -ldflags "$stamp" -o "$bin/$name" "./cmd/$name"
 done
 CGO_ENABLED=0 go build -o "$bin/aic-m1-driver" ./test/qualification/m1/driver
+CGO_ENABLED=1 go build -o "$bin/m2-driver" ./test/qualification/m2/driver
 CGO_ENABLED=1 go build -o "$bin/m3-sql" ./test/qualification/m3
 CGO_ENABLED=1 go build -o "$bin/m4-sql" ./test/qualification/m3
 CGO_ENABLED=0 go build -o "$bin/m4-claim" ./test/qualification/m4/claim
@@ -440,15 +613,31 @@ for suite in $suites; do
   # A suite that proved nothing did not pass.
   if [[ "$rc" -ne 0 ]] || grep -q '^FAIL' "$logs/$suite.log" || ! grep -q '^PASS' "$logs/$suite.log"; then
     failed="$failed $suite"
+    printf '%s fail\n' "$suite" >>"$logs/suites.txt"
+  else
+    printf '%s pass\n' "$suite" >>"$logs/suites.txt"
   fi
 done
 
-commit="$(git rev-parse HEAD 2>/dev/null || true)"
-dirty="$(git status --porcelain 2>/dev/null || true)"
+commit="$built_commit"
+dirty="$(worktree_problems)"
+inventory="$(guest "sudo /vagrant/lab/inventory.sh" | tr -d '\r' || true)"
+if [[ -n "$inventory" ]]; then
+  printf '%s\n' "$inventory" >"$logs/inventory.txt"
+fi
 if [[ -z "$commit" ]]; then
   echo "commit unknown"
   echo "worktree unknown"
   echo "logs $logs"
+  gates=0
+  set +e
+  test/qualification/check-gates.sh "$logs" >"$logs/gates.out"
+  gates=$?
+  set -e
+  echo "$gates" >"$logs/gates.status"
+  cat "$logs/gates.out"
+  write_record "$logs" || true
+  echo "record $logs/record.md"
   echo "failed suites:${failed:- none}"
   exit 1
 fi
@@ -460,6 +649,14 @@ else
 fi
 echo "logs $logs"
 gates=0
-test/qualification/check-gates.sh "$logs" || gates=1
+set +e
+test/qualification/check-gates.sh "$logs" >"$logs/gates.out"
+gates=$?
+set -e
+echo "$gates" >"$logs/gates.status"
+cat "$logs/gates.out"
+record=0
+write_record "$logs" || record=1
+echo "record $logs/record.md"
 echo "failed suites:${failed:- none}"
-[[ -z "$failed" && "$gates" -eq 0 && -z "$dirty" ]]
+[[ -z "$failed" && "$gates" -eq 0 && -z "$dirty" && "$record" -eq 0 ]]
