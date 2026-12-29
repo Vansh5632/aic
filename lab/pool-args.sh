@@ -75,4 +75,5 @@ AIC_POOL_ARGS=(
   --exposure-buffer-bytes "$EXPOSURE_BUFFER_BYTES"
   --exposure-approved-ports "$EXPOSURE_APPROVED_PORTS"
   --gateway-unit "$GATEWAY_UNIT"
+  --sidecar-cert-renew-before 1h
 )

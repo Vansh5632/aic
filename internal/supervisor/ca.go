@@ -10,6 +10,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"math/big"
 	"net"
@@ -38,11 +39,16 @@ const (
 	authorityLifetime = 10 * 365 * 24 * time.Hour
 )
 
+// ErrUnusablePair means the client certificate files were read and are not a
+// usable pair for this runtime generation.
+var ErrUnusablePair = errors.New("client certificate pair is not usable")
+
 // Issued is one generation certificate written for a sidecar.
 type Issued struct {
-	Serial   string
-	NotAfter time.Time
-	Dir      string
+	Serial    string
+	NotBefore time.Time
+	NotAfter  time.Time
+	Dir       string
 }
 
 // Authority is the host certificate authority.
@@ -178,12 +184,14 @@ func (a *Authority) Issue(runtimeID string, generation int64) (Issued, error) {
 	if err != nil {
 		return Issued{}, err
 	}
-	notAfter := time.Now().Add(a.lifetime)
+	now := time.Now()
+	notBefore := now.Add(-time.Minute)
+	notAfter := now.Add(a.lifetime)
 	serial := newSerial()
 	if err := a.issue(filepath.Join(dir, fileClientCert), filepath.Join(dir, fileClientKey), &x509.Certificate{
 		SerialNumber:          serial,
 		Subject:               pkix.Name{CommonName: runtimeID},
-		NotBefore:             time.Now().Add(-time.Minute),
+		NotBefore:             notBefore,
 		NotAfter:              notAfter,
 		KeyUsage:              x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
@@ -196,7 +204,42 @@ func (a *Authority) Issue(runtimeID string, generation int64) (Issued, error) {
 	if err := writeSynced(filepath.Join(dir, fileCACert), caPEM, 0o644); err != nil {
 		return Issued{}, err
 	}
-	return Issued{Serial: serial.Text(16), NotAfter: notAfter.UTC(), Dir: dir}, nil
+	return Issued{Serial: serial.Text(16), NotBefore: notBefore.UTC(), NotAfter: notAfter.UTC(), Dir: dir}, nil
+}
+
+// InspectClient reads the generation certificate directory. It does not write.
+// The pair must match, be signed by this authority, and name runtimeID and generation.
+func (a *Authority) InspectClient(runtimeID string, generation int64) (Issued, error) {
+	if err := requireRuntimeID(runtimeID); err != nil {
+		return Issued{}, err
+	}
+	if generation < 1 {
+		return Issued{}, fmt.Errorf("runtime identity is required")
+	}
+	dir := filepath.Join(a.dir, runtimeDirName, runtimeID)
+	certPath := filepath.Join(dir, fileClientCert)
+	keyPath := filepath.Join(dir, fileClientKey)
+	if _, err := tls.LoadX509KeyPair(certPath, keyPath); err != nil {
+		if os.IsNotExist(err) || os.IsPermission(err) {
+			return Issued{}, err
+		}
+		return Issued{}, fmt.Errorf("%w: %v", ErrUnusablePair, err)
+	}
+	cert, err := loadCert(certPath)
+	if err != nil {
+		if os.IsNotExist(err) || os.IsPermission(err) {
+			return Issued{}, err
+		}
+		return Issued{}, fmt.Errorf("%w: %v", ErrUnusablePair, err)
+	}
+	if err := cert.CheckSignatureFrom(a.cert); err != nil {
+		return Issued{}, fmt.Errorf("%w: %v", ErrUnusablePair, err)
+	}
+	id, seen, ok := RuntimeIdentity(cert)
+	if !ok || id != runtimeID || seen != generation {
+		return Issued{}, fmt.Errorf("%w: certificate identity does not match this runtime generation", ErrUnusablePair)
+	}
+	return Issued{Serial: cert.SerialNumber.Text(16), NotBefore: cert.NotBefore.UTC(), NotAfter: cert.NotAfter.UTC(), Dir: dir}, nil
 }
 
 // Dir is the certificate directory Issue writes for runtimeID.
