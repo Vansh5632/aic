@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Starts aic-gateway from the production EnvironmentFile. The file is parsed, not sourced.
+set -euo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck disable=SC1091
+source "$here/common.sh"
+
+config="${AIC_CONFIG:-}"
+if [[ -z "$config" ]]; then
+  aic_init_paths_user
+  config="$ETC/gateway.env"
+fi
+load_env "$config"
+require_keys "${GATEWAY_REQUIRED_KEYS[@]}"
+
+args=(
+  --control-socket "$(env_get CONTROL_SOCKET)"
+  --connect-timeout "$(env_get CONNECT_TIMEOUT)"
+  --idle-timeout "$(env_get IDLE_TIMEOUT)"
+  --buffer-bytes "$(env_get BUFFER_BYTES)"
+)
+bin=/usr/lib/aic/aic-gateway
+if [[ -n "${AIC_ROOT:-}" ]]; then
+  bin="$AIC_ROOT/usr/lib/aic/aic-gateway"
+fi
+if [[ -n "${AIC_GATEWAY:-}" ]]; then
+  bin="$AIC_GATEWAY"
+fi
+if [[ "${AIC_START_DRY_RUN:-}" == 1 ]]; then
+  printf '%s\n' "$bin" "${args[@]}"
+  exit 0
+fi
+exec "$bin" "${args[@]}"

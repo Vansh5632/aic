@@ -1,0 +1,11 @@
+[Unit]
+Description=AIC firewall boot guard
+DefaultDependencies=no
+Before=docker.service
+After=local-fs.target
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/aic/aic-fw-boot
+[Install]
+WantedBy=multi-user.target

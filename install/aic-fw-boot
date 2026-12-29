@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Applies the boot guard. Stopping this unit does not flush host rules.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck disable=SC1091
+source "$here/common.sh"
+aic_init_paths
+load_env "$ETC/aicd.env"
+require_keys FW_BOOT_INET_TABLE FW_BOOT_BRIDGE_TABLE
+nft -f "$FWDIR/boot.nft"
+# grep -q would stop reading early, and nft would then die of SIGPIPE.
+nft list table inet "$(env_get FW_BOOT_INET_TABLE)" | grep boot_fwd >/dev/null

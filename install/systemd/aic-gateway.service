@@ -1,0 +1,19 @@
+[Unit]
+Description=AIC exposure gateway
+After=network.target
+StartLimitIntervalSec=0
+[Service]
+Type=simple
+User=aic-gateway
+Group=aic-gateway
+Slice=platform-control.slice
+ExecStart=/usr/lib/aic/aic-gateway-start
+Restart=on-failure
+RestartSec=1s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+InaccessiblePaths=/var/lib/aic
+[Install]
+WantedBy=multi-user.target

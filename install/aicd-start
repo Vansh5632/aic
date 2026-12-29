@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Starts aicd from the production EnvironmentFile. The file is parsed, not sourced.
+set -euo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck disable=SC1091
+source "$here/common.sh"
+
+config="${AIC_CONFIG:-}"
+if [[ -z "$config" ]]; then
+  aic_init_paths
+  config="$ETC/aicd.env"
+fi
+load_env "$config"
+require_keys "${AICD_REQUIRED_KEYS[@]}"
+
+args=(
+  --socket "$(env_get SOCKET)"
+  --db "$(env_get DB)"
+  --migrations "$(env_get MIGRATIONS)"
+)
+key=""
+for key in "${AICD_REQUIRED_KEYS[@]}"; do
+  case "$key" in
+    SOCKET|DB|MIGRATIONS) continue ;;
+  esac
+  args+=("--$(flag_for_key "$key")" "$(env_get "$key")")
+done
+if [[ -n "$(env_get EXPORT_ROOT)" ]]; then
+  args+=(--export-root "$(env_get EXPORT_ROOT)")
+fi
+if [[ -n "$(env_get PROBE_CGROUP_LEVEL)" ]]; then
+  args+=(--probe-cgroup-level "$(env_get PROBE_CGROUP_LEVEL)")
+fi
+if [[ -n "$(env_get EXPOSURE_APPROVED_PORTS)" ]]; then
+  args+=(--exposure-approved-ports "$(env_get EXPOSURE_APPROVED_PORTS)")
+fi
+if [[ "$(env_get EXPOSURE_BRIDGE_OUTPUT_IDENTITY)" == "true" ]]; then
+  args+=(--exposure-bridge-output-identity)
+fi
+
+bin="$(env_get MIGRATIONS)"
+bin="$(dirname "$bin")/aicd"
+if [[ -n "${AIC_AICD:-}" ]]; then
+  bin="$AIC_AICD"
+fi
+if [[ "${AIC_START_DRY_RUN:-}" == 1 ]]; then
+  printf '%s\n' "$bin" "${args[@]}"
+  exit 0
+fi
+exec "$bin" "${args[@]}"
