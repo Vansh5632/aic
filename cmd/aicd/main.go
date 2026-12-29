@@ -44,6 +44,13 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "verify-backup" {
+		if err := runVerifyBackup(os.Args[2:]); err != nil {
+			fmt.Fprintf(os.Stderr, "aicd verify-backup: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
 	socketPath := flag.String("socket", "/run/aic/aicd.sock", "Unix socket to listen on")
 	dbPath := flag.String("db", "/var/lib/aic/aic.db", "SQLite database path")
 	migrationsDir := flag.String("migrations", "migrations", "Directory of SQL migrations")

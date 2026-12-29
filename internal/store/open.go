@@ -96,7 +96,8 @@ type DB struct {
 }
 
 // Open opens path and applies migrations from dir. Startup fails when a
-// required SQLite setting did not apply.
+// required SQLite setting did not apply, or when the database records a
+// migration that dir does not contain.
 func Open(path, migrationsDir string) (*DB, error) {
 	if path == "" {
 		return nil, fmt.Errorf("database path is empty")
@@ -180,6 +181,19 @@ func (db *DB) migrate(ctx context.Context, dir string) error {
 		}
 	}
 	sort.Strings(names)
+	known := make(map[string]bool, len(names))
+	for _, name := range names {
+		known[name] = true
+	}
+	applied, err := db.AppliedMigrations(ctx)
+	if err != nil {
+		return err
+	}
+	for _, name := range applied {
+		if !known[name] {
+			return fmt.Errorf("unknown migration %s", name)
+		}
+	}
 	for _, name := range names {
 		var present int
 		if err := db.SQL.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations WHERE version = ?`, name).Scan(&present); err != nil {

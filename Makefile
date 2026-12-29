@@ -1,4 +1,4 @@
-.PHONY: build test generate lab-up lab-test lab-down
+.PHONY: build test generate release lab-up lab-test lab-down
 
 BIN_DIR := bin
 MODULE := github.com/vansh5632/aic
@@ -15,6 +15,15 @@ build: generate $(BIN_DIR)/aic-sidecar
 	CGO_ENABLED=0 go build -trimpath -ldflags '$(LDFLAGS)' -o $(BIN_DIR)/aic-gateway ./cmd/aic-gateway
 	cargo build --release --target x86_64-unknown-linux-musl
 	cp $(LAUNCHER) $(BIN_DIR)/aic-launcher
+
+release: build
+	rm -rf dist/aic-release
+	mkdir -p dist/aic-release/migrations
+	cp $(BIN_DIR)/aicd $(BIN_DIR)/aic $(BIN_DIR)/aic-fw $(BIN_DIR)/aic-sidecar $(BIN_DIR)/aic-gateway $(BIN_DIR)/aic-launcher dist/aic-release/
+	cp migrations/*.sql dist/aic-release/migrations/
+	cp install/aicd-start install/aic-gateway-start install/common.sh install/aic-fw-boot dist/aic-release/
+	printf 'version=%s\ncommit=%s\n' '$(VERSION)' '$(COMMIT)' > dist/aic-release/release
+	( cd dist/aic-release && sha256sum aicd aic aic-fw aic-sidecar aic-gateway aic-launcher aicd-start aic-gateway-start common.sh aic-fw-boot release migrations/*.sql > SHA256SUMS )
 
 generate:
 	buf generate

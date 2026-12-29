@@ -1,0 +1,14 @@
+[Unit]
+Description=AIC control plane
+Requires=docker.service
+After=docker.service aic-fw.service
+Before=aic-gateway.service
+RequiresMountsFor=/var/lib/aic
+StartLimitIntervalSec=0
+[Service]
+Type=simple
+ExecStart=/usr/lib/aic/aicd-start
+Restart=on-failure
+RestartSec=2s
+[Install]
+WantedBy=multi-user.target
