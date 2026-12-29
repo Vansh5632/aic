@@ -14,6 +14,7 @@ import (
 
 	launcherv1 "github.com/vansh5632/aic/gen/go/launcher/v1"
 	"github.com/vansh5632/aic/internal/admission"
+	"github.com/vansh5632/aic/internal/api"
 	"github.com/vansh5632/aic/internal/broker"
 	"github.com/vansh5632/aic/internal/journal"
 	"github.com/vansh5632/aic/internal/launcherclient"
@@ -193,6 +194,17 @@ func removeContainer(ctx context.Context, docker *broker.Client, id string) erro
 		return journal.ErrNotFound
 	}
 	return err
+}
+
+func (d dockerRuntime) CopyAttemptLog(ctx context.Context, containerID, attemptID string, logMaxBytes int64) ([]byte, error) {
+	data, err := d.client.CopyAttemptLog(ctx, containerID, attemptID, logMaxBytes)
+	if errors.Is(err, broker.ErrNotFound) {
+		return nil, journal.ErrNotFound
+	}
+	if errors.Is(err, broker.ErrLogArchiveRefused) {
+		return nil, api.ErrLogArchiveRefused
+	}
+	return data, err
 }
 
 func (d dockerRuntime) Inspect(ctx context.Context, id string) (journal.Container, error) {

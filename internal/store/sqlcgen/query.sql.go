@@ -467,6 +467,36 @@ func (q *Queries) GetProjectIdentity(ctx context.Context, id string) (GetProject
 	return i, err
 }
 
+const getRuntimeByEnvironmentGeneration = `-- name: GetRuntimeByEnvironmentGeneration :one
+SELECT id, environment_id, project_id, generation, created_at, container_id, launcher_instance_id,
+  sidecar_container_id, sidecar_cert_serial, sidecar_cert_not_after
+FROM runtime_instances
+WHERE environment_id = ? AND generation = ?
+`
+
+type GetRuntimeByEnvironmentGenerationParams struct {
+	EnvironmentID string
+	Generation    int64
+}
+
+func (q *Queries) GetRuntimeByEnvironmentGeneration(ctx context.Context, arg GetRuntimeByEnvironmentGenerationParams) (RuntimeInstance, error) {
+	row := q.db.QueryRowContext(ctx, getRuntimeByEnvironmentGeneration, arg.EnvironmentID, arg.Generation)
+	var i RuntimeInstance
+	err := row.Scan(
+		&i.ID,
+		&i.EnvironmentID,
+		&i.ProjectID,
+		&i.Generation,
+		&i.CreatedAt,
+		&i.ContainerID,
+		&i.LauncherInstanceID,
+		&i.SidecarContainerID,
+		&i.SidecarCertSerial,
+		&i.SidecarCertNotAfter,
+	)
+	return i, err
+}
+
 const getRuntimeConfig = `-- name: GetRuntimeConfig :one
 SELECT runtime_instance_id, image_ref, resolved_image_id, cpu_millis, memory_bytes, pids
 FROM runtime_configs WHERE runtime_instance_id = ?

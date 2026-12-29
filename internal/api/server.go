@@ -37,6 +37,11 @@ func NewGRPCServer(info BuildInfo, catalog *admission.Service, loop *journal.Loo
 	if catalog != nil {
 		apiv1.RegisterCatalogServiceServer(srv, &Catalog{Admission: catalog})
 		rt := &RuntimeAPI{Admission: catalog, Loop: loop}
+		if loop != nil {
+			if logs, ok := loop.Runtime.(LogArchive); ok {
+				rt.Logs = logs
+			}
+		}
 		apiv1.RegisterEnvironmentServiceServer(srv, rt)
 		apiv1.RegisterJobServiceServer(srv, rt)
 	}
