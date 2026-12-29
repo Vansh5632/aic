@@ -206,7 +206,7 @@ apply_fill() {
 apply_fill
 
 # The older enable script returns before aicd has opened the socket.
-if bash "$m9c_install/enable.sh" && answers; then
+if bash "$m9c_install/enable.sh" && answers && cli version >/tmp/aic-install-version.log 2>&1; then
   pass "install aicd answers version"
 else
   fail "install aicd answers version"
