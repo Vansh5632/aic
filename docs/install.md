@@ -2,7 +2,7 @@
 
 This document is the operator path for one Linux host. Lab numbers below are examples. They are not defaults. A missing required value refuses startup.
 
-No qualification run is recorded for this path.
+The qualification run for this path is `docs/qualification/features-2026-12-29.md`.
 
 ## Host preparation
 

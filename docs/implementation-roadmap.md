@@ -384,7 +384,7 @@ M8 is complete. The closing run is `docs/qualification/m8-2026-12-24.md`, on a c
 - Every gate in ADR-0006, ADR-0007 (FR-66), and ADR-0008 (FR-111) on one pinned VM configuration and one clean commit.
 - The checks no record has accepted, as listed in ADR-0015 D9.
 
-M9b is complete. The closing run is `docs/qualification/m9b-2026-12-29.md`. ADR-0008 section 18.7 records the drift inspection settings that can meet the 10-second detection limit. The VG-06 drift measurement passed and is recorded in `docs/qualification/m9b-2026-12-29.md`.
+M9b is complete. The closing run is `docs/qualification/m9b-2026-12-29.md`. ADR-0008 section 18.7 records the drift inspection settings that can meet the 10-second detection limit. The VG-06 drift measurement passed and is recorded in `docs/qualification/m9b-2026-12-29.md`. The merged-feature full run is `docs/qualification/features-2026-12-29.md`.
 
 **Requirements covered:** FR-64, FR-65 except selective import, FR-109, VG-12, VG-14.
 

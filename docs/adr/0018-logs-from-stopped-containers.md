@@ -1,6 +1,6 @@
 # ADR-0018: Logs from a Stopped Container
 
-- **Status:** Accepted, 2026-12-29. No qualification run is recorded.
+- **Status:** Accepted, 2026-12-29. The qualification run is `docs/qualification/features-2026-12-29.md`.
 - **Date:** 2026-12-29
 - **Scope:** Reading a job log after the launcher can no longer answer, while the container that ran the attempt still exists
 - **Related:** ADR-0010 (Launcher Protocol v1), ADR-0011, ADR-0012, ADR-0015, FR-08, FR-11, FR-12, FR-18, FR-24, FR-31, FR-32
@@ -18,7 +18,7 @@ The owner design of 2026-12-28 accepted D4: logs stay until the container that h
 
 ADR-0010 records the live offset read. `ReadLog` in `internal/api/runtime.go` loads the job, loads the attempt, then loads `GetLatestRuntime` for the job's environment. If that container is not running, the call returns `FailedPrecondition` with `log reads after the container stops are outside this milestone`. The launcher is the only reader. The log file is `/run/aic-launcher/<attempt_id>.log`, mode `0600`, in a `0700` directory, written by `BoundedLog` in `launcher/src/log.rs`.
 
-On the lab VM, `docker cp` from a stopped container returned that file. This ADR does not treat that observation as a passed gate. The qualification run for this decision has not been written.
+On the lab VM, `docker cp` from a stopped container returned that file. This ADR does not treat that observation as a passed gate. The qualification run is `docs/qualification/features-2026-12-29.md`.
 
 These facts about the current code shape the decisions:
 
@@ -218,4 +218,4 @@ The live protocol stays. The public `ReadLog` messages stay. No migration is req
 
 ## Follow-up
 
-This ADR is accepted. No qualification run is recorded. The VM gates in `docs/superpowers/plans/2026-12-29-stopped-logs.md` stay unrun until a file under `docs/qualification/` records them.
+This ADR is accepted. The qualification run is `docs/qualification/features-2026-12-29.md`.

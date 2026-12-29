@@ -1,6 +1,6 @@
 # ADR-0016: Interactive Terminals
 
-- **Status:** Accepted, 2026-12-29. No qualification run is recorded.
+- **Status:** Accepted, 2026-12-29. The qualification run is `docs/qualification/features-2026-12-29.md`.
 - **Date:** 2026-12-29
 - **Scope:** One interactive terminal session in a running workload container. No reconnect. No durable session record.
 - **Related:** ADR-0002, ADR-0003, ADR-0006, ADR-0007, ADR-0010, ADR-0011, ADR-0013, ADR-0014, ADR-0015, FR-05, FR-13, FR-14, FR-23, FR-26, FR-27, FR-32, FR-35, FR-36, FR-93, FR-104, FR-110
@@ -13,7 +13,7 @@
 | Specification choice | Required to make an approved decision executable against the current code. A review can reject the choice without reopening the decision. |
 | Experimental parameter | A number the operator supplies. The platform has no compiled default. A missing value refuses the configuration. A lab value is a fixture for one experiment, not a platform default. |
 
-The owner accepted this ADR on 2026-12-29, including the four lab fixture values. No qualification run is recorded. A gate is unrun until a file under `docs/qualification/` records it.
+The owner accepted this ADR on 2026-12-29, including the four lab fixture values. The qualification run is `docs/qualification/features-2026-12-29.md`.
 
 ## Context
 
@@ -289,4 +289,4 @@ FR-13 stays. Interactive shell processes remain distinct from the managed-job sl
 
 ## Follow-up
 
-The VM gates in the lane plan must run. A result file under `docs/qualification/` is the only record that a gate passed. No such file exists for this ADR. Requirement rows change only after rebase onto the closed M9 commit, and lane C owns the shared status text.
+The VM gates ran and are recorded in `docs/qualification/features-2026-12-29.md`.

@@ -1,6 +1,6 @@
 # ADR-0017: Sidecar Certificate Renewal
 
-- **Status:** Accepted, 2026-12-29. No qualification run is recorded.
+- **Status:** Accepted, 2026-12-29. The qualification run is `docs/qualification/features-2026-12-29.md`.
 - **Date:** 2026-12-29
 - **Scope:** In-place renewal of a runtime generation's sidecar certificate, the journal order for that write, and the daemon flag that starts it
 - **Related:** ADR-0004 (Supervisor Communication), ADR-0011 (Lifecycle, Journal, and Crash Recovery), ADR-0012 (Sidecar Control Presence), ADR-0015 (Whole-Platform Backup and Offline Restore), FR-13, FR-20, FR-21, FR-22, FR-23, FR-28, FR-29, FR-65, FR-108
@@ -337,7 +337,7 @@ Replace it with:
 
 ## Qualification
 
-This ADR does not close any gate. No qualification run is recorded. The existing suites `m4`, `runtime`, `recover`, and `br07` are rerun after the feature lands, because a required flag and a changed expiry behaviour affect them. Those reruns are not a pass until a qualification file records them.
+The qualification run is `docs/qualification/features-2026-12-29.md`. That run includes the `certs` suite and the existing suites `m4`, `runtime`, `recover`, and `br07`.
 
 ## Consequences
 

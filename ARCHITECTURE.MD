@@ -728,7 +728,7 @@ The Docker Attach gates passed on a clean commit in `docs/qualification/m9b-2026
 - [ADR-0013](docs/adr/0013-project-storage.md) — M5 storage states, mounts, import, clone, and the M5b user-namespace addendum. Accepted for the choices it records. The qualification run is `docs/qualification/m5-2026-12-03.md`.
 - [ADR-0014](docs/adr/0014-resource-enforcement-and-scheduling.md) — M6 resource enforcement, the capacity ledger, weighted dominant-resource fairness, PSI admission, and XFS project quotas. Accepted for the decisions it records. The qualification run is `docs/qualification/m6-2026-12-10.md`.
 - [ADR-0015](docs/adr/0015-backup-and-restore.md) — whole-platform export and offline restore. Accepted for the decisions it records. The M9a qualification run is `docs/qualification/m9a-2026-12-24.md`.
-- [ADR-0016](docs/adr/0016-interactive-terminals.md) — interactive terminal sessions. Accepted 2026-12-29. No qualification run is recorded.
-- [ADR-0017](docs/adr/0017-sidecar-certificate-renewal.md) — in-place sidecar certificate renewal. Accepted 2026-12-29. No qualification run is recorded.
-- [ADR-0018](docs/adr/0018-logs-from-stopped-containers.md) — job log reads from a stopped container. Accepted 2026-12-29. No qualification run is recorded.
-- [ADR-0019](docs/adr/0019-install-and-upgrade.md) — production install, upgrade, and restore-based rollback. Accepted 2026-12-29. No qualification run is recorded.
+- [ADR-0016](docs/adr/0016-interactive-terminals.md) — interactive terminal sessions. Accepted 2026-12-29. The qualification run is `docs/qualification/features-2026-12-29.md`.
+- [ADR-0017](docs/adr/0017-sidecar-certificate-renewal.md) — in-place sidecar certificate renewal. Accepted 2026-12-29. The qualification run is `docs/qualification/features-2026-12-29.md`.
+- [ADR-0018](docs/adr/0018-logs-from-stopped-containers.md) — job log reads from a stopped container. Accepted 2026-12-29. The qualification run is `docs/qualification/features-2026-12-29.md`.
+- [ADR-0019](docs/adr/0019-install-and-upgrade.md) — production install, upgrade, and restore-based rollback. Accepted 2026-12-29. The qualification run is `docs/qualification/features-2026-12-29.md`.

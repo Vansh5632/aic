@@ -1,6 +1,6 @@
 # ADR-0019: Install and Upgrade
 
-- **Status:** Accepted, 2026-12-29. No qualification run is recorded.
+- **Status:** Accepted, 2026-12-29. The qualification run is `docs/qualification/features-2026-12-29.md`.
 - **Date:** 2026-12-29
 - **Scope:** Production host install, configuration, upgrade, rollback, and uninstall for one Linux host
 - **Related:** ADR-0002, ADR-0008, ADR-0011, ADR-0013, ADR-0014, ADR-0015, FR-07, FR-21, FR-28, FR-29, FR-33, FR-63, FR-64, FR-65, FR-85, FR-89, FR-94, FR-109
@@ -13,7 +13,7 @@
 | Specification choice | Added to make an accepted decision executable against the current code. A review can reject the choice without reopening the decision. |
 | Lab example | A number or name the lab VM uses. It is not a platform default and is not written into the installed configuration. |
 
-No qualification run is recorded. Accepting this ADR does not pass a qualification gate.
+The qualification run is `docs/qualification/features-2026-12-29.md`. Accepting this ADR did not itself pass a qualification gate.
 
 ## Context
 
@@ -400,7 +400,7 @@ docs/adr/0019-install-and-upgrade.md
 `ARCHITECTURE.MD` related records, after ADR-0015:
 
 ```text
-- [ADR-0019](docs/adr/0019-install-and-upgrade.md) — production install, upgrade, and restore-based rollback. Accepted 2026-12-29. No qualification run is recorded.
+- [ADR-0019](docs/adr/0019-install-and-upgrade.md) — production install, upgrade, and restore-based rollback. Accepted 2026-12-29. The qualification run is `docs/qualification/features-2026-12-29.md`.
 ```
 
 ## Consequences
