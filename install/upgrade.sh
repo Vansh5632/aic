@@ -14,6 +14,19 @@ aic_init_paths
 load_env "$ETC/aicd.env"
 require_keys EXPORT_ROOT SOCKET
 refuse_running_containers
+# A new release may require keys the previous file does not have. Add them
+# empty, then refuse until the operator fills them. Nothing is replaced yet.
+added=0
+for key in "${AICD_REQUIRED_KEYS[@]}"; do
+  if ! grep -q "^${key}=" "$ETC/aicd.env"; then
+    printf '%s=\n' "$key" >>"$ETC/aicd.env"
+    added=1
+  fi
+done
+if [[ "$added" -eq 1 ]]; then
+  load_env "$ETC/aicd.env"
+fi
+require_keys "${AICD_REQUIRED_KEYS[@]}"
 
 backup_name="upgrade-$(date +%Y%m%d%H%M%S)"
 export EXPORT_ROOT="$(env_get EXPORT_ROOT)"

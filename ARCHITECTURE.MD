@@ -682,10 +682,10 @@ The Docker Attach gates passed on a clean commit in `docs/qualification/m9b-2026
 
 **Open, and not part of a closed decision**
 
-- Log retention after the launcher process is gone, and retrieval from a stopped container. The live offset read is recorded in ADR-0010. `aicd` opens a fresh launcher connection for each operation and closes it when that operation ends, so launcher heartbeat timing and reconnect backoff do not apply. The sidecar session with `aicd` is a separate long-lived connection. Its redial interval is required daemon configuration.
+- Host-side log retention after the container is removed. Retrieval from a stopped container, while that container still exists, is ADR-0018. The live offset read is recorded in ADR-0010. `aicd` opens a fresh launcher connection for each operation and closes it when that operation ends, so launcher heartbeat timing and reconnect backoff do not apply. The sidecar session with `aicd` is a separate long-lived connection. Its redial interval is required daemon configuration.
 - Per-job cgroups and any guarantee that every descendant process can be canceled.
 - The execution journal's location and intent-before-effect order are ADR-0011. Crash durability of that store is not a passed test. Sidecar startup order and the liveness policy after sidecar failure are recorded in ADR-0012.
-- Terminal session reconnect behavior.
+- Terminal session reconnect behavior: there is no reconnect. Disconnect ends the session.
 - Docker Engine, bind-mount, firewall-backend, cgroup, and Attach compatibility on the supported host. The M5 `userns-remap` identity gates are recorded in `docs/qualification/m5-2026-12-03.md`. Failure of a critical gate reopens the affected mechanism. It does not silently drop the ownership, isolation, or admission invariants.
 - The three ADR-0002 termination durations remain daemon configuration. The exposure drain is part of that shutdown order. Its deadline is required daemon configuration. The lab value of 10 seconds is not a platform default, and the integrated shutdown has not been run.
 - Encryption for an untrusted backup destination, and recovery-time or recovery-point objectives. ADR-0015 records the export format.
@@ -728,3 +728,7 @@ The Docker Attach gates passed on a clean commit in `docs/qualification/m9b-2026
 - [ADR-0013](docs/adr/0013-project-storage.md) — M5 storage states, mounts, import, clone, and the M5b user-namespace addendum. Accepted for the choices it records. The qualification run is `docs/qualification/m5-2026-12-03.md`.
 - [ADR-0014](docs/adr/0014-resource-enforcement-and-scheduling.md) — M6 resource enforcement, the capacity ledger, weighted dominant-resource fairness, PSI admission, and XFS project quotas. Accepted for the decisions it records. The qualification run is `docs/qualification/m6-2026-12-10.md`.
 - [ADR-0015](docs/adr/0015-backup-and-restore.md) — whole-platform export and offline restore. Accepted for the decisions it records. The M9a qualification run is `docs/qualification/m9a-2026-12-24.md`.
+- [ADR-0016](docs/adr/0016-interactive-terminals.md) — interactive terminal sessions. Accepted 2026-12-29. No qualification run is recorded.
+- [ADR-0017](docs/adr/0017-sidecar-certificate-renewal.md) — in-place sidecar certificate renewal. Accepted 2026-12-29. No qualification run is recorded.
+- [ADR-0018](docs/adr/0018-logs-from-stopped-containers.md) — job log reads from a stopped container. Accepted 2026-12-29. No qualification run is recorded.
+- [ADR-0019](docs/adr/0019-install-and-upgrade.md) — production install, upgrade, and restore-based rollback. Accepted 2026-12-29. No qualification run is recorded.

@@ -228,6 +228,7 @@ const (
 	EnvStopAuthorized        EnvEventKind = "stop_authorized"
 	EnvRuntimeStopped        EnvEventKind = "runtime_stopped"
 	EnvRuntimeRemoved        EnvEventKind = "runtime_removed"
+	EnvCreationAbsent        EnvEventKind = "creation_absent"
 	EnvInspectionUnavailable EnvEventKind = "inspection_unavailable"
 	EnvDefinitiveFailure     EnvEventKind = "definitive_failure"
 	EnvInspection            EnvEventKind = "inspection"
@@ -245,7 +246,7 @@ func EnvStates() []EnvState {
 func EnvEvents() []EnvEventKind {
 	return []EnvEventKind{
 		EnvCreateAuthorized, EnvCreationConfirmed, EnvStartupAuthorized, EnvReadinessConfirmed,
-		EnvStopAuthorized, EnvRuntimeStopped, EnvRuntimeRemoved, EnvInspectionUnavailable,
+		EnvStopAuthorized, EnvRuntimeStopped, EnvRuntimeRemoved, EnvCreationAbsent, EnvInspectionUnavailable,
 		EnvDefinitiveFailure, EnvInspection,
 	}
 }
@@ -298,6 +299,9 @@ func envStep(state EnvState, kind EnvEventKind) (EnvState, bool) {
 	case EnvCreating:
 		if kind == EnvCreationConfirmed {
 			return EnvStopped, true
+		}
+		if kind == EnvCreationAbsent {
+			return EnvAbsent, true
 		}
 	case EnvStopped:
 		switch kind {

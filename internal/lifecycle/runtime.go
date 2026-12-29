@@ -68,6 +68,10 @@ func stoppingAction(observed EnvState, active bool, remove bool) RuntimeAction {
 			return ActionNone
 		}
 		return ActionNone
+	case EnvCreating:
+		// Stop or delete during create. The journal inspects, then confirms
+		// the container or records that none exists.
+		return ActionInspect
 	case EnvStopped:
 		if remove {
 			return ActionRemove

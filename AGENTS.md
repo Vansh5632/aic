@@ -27,7 +27,7 @@ ADR-0011 is accepted, including its executable contract. An unlisted transition 
 - `PROJECT_VISION.MD` — purpose and deferred product scope
 - `ARCHITECTURE.MD` — model, authority boundaries, non-guarantees, open decisions
 - `REQUIREMENTS.MD` — FR-01 through FR-111
-- `docs/adr/0001-environments-and-jobs.md` through `docs/adr/0015-backup-and-restore.md`
+- `docs/adr/0001-environments-and-jobs.md` through `docs/adr/0019-install-and-upgrade.md`
 - `docs/implementation-roadmap.md` — M0 through M9, the journal pattern, and the directory layout
 
 ## Repository shape
@@ -56,6 +56,7 @@ launcher/         Rust crate for aic-launcher
 proto/            launcher/v1, supervisor/v1, gateway/v1, api/v1, backup/v1
 migrations/
 lab/              Vagrantfile, provisioning, pinned versions
+install/          production installer, units, and configuration templates
 scripts/          demo-mN.sh
 test/qualification/
 docs/qualification/
@@ -113,12 +114,12 @@ The full list is "Open, and not part of a closed decision" in `ARCHITECTURE.MD` 
 
 | Item | Blocks |
 | --- | --- |
-| Certificate renewal within a generation, and authority rotation | After the M4 issuance recorded in `docs/qualification/m4-2026-12-02.md` |
+| Authority rotation | After the M4 issuance recorded in `docs/qualification/m4-2026-12-02.md`. In-place renewal of a generation certificate is ADR-0017. |
 | Boot ordering across a Docker socket activation | A claim that it passed. Host reboot passed in `docs/qualification/m9b-2026-12-29.md`, and no check there starts Docker through its socket at boot. |
 | Compiling a subnet prefix, a port pool, or a drain deadline | The lab fixture may supply them. The binary may not. The M8 guest checks are recorded in `docs/qualification/m8-2026-12-24.md`. |
 | Compiling an M6 pool size, `memory.low`, `cpu.weight`, or PSI threshold | Any M6 change that needs a number the operator did not set |
 | Launcher heartbeat and reconnect | Not an open launcher item. `aicd` opens a fresh launcher connection for each operation. The sidecar session is separate and long-lived. `--sidecar-redial` is required daemon configuration. |
-| Log retention, and retrieval from a stopped container | Any work that keeps logs after the launcher exits |
+| Host-side log retention after the container is removed | Any work that keeps logs after that container is gone. Retrieval while the container still exists is ADR-0018. |
 
 When a task needs one of these, write the design note or ask. Do not invent the schema, the timeout, or the constant in an implementation change.
 

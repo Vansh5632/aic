@@ -151,6 +151,7 @@ func TestEnvironmentMatrix(t *testing.T) {
 		},
 		EnvCreating: {
 			EnvCreationConfirmed: {Valid, string(EnvStopped)},
+			EnvCreationAbsent:    {Valid, string(EnvAbsent)},
 		},
 		EnvStopped: {
 			EnvStartupAuthorized: {Valid, string(EnvStarting)},

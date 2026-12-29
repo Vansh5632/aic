@@ -390,3 +390,79 @@ VG-14	pressure and reclamation	m6	PASS VG-14 a shrunk pool is marked overallocat
 VG-14	pressure and reclamation	m6	PASS VG-14 shrinking the pool left the charge unchanged
 VG-09	reservation survives stop	m6	PASS VG-09 the storage reservation survives environment stop
 VG-09	reservation survives stop	m6	PASS VG-09 the storage reservation survives environment start
+0017-CR	certificate renewal	certs	PASS CR-01 aicd refuses to start when sidecar-cert-renew-before is missing
+0017-CR	certificate renewal	certs	PASS CR-01 aicd refuses to start when sidecar-cert-renew-before is not shorter than the lifetime
+0017-CR	certificate renewal	certs	PASS CR-02 job ran across renewal
+0017-CR	certificate renewal	certs	PASS CR-02 workload container id unchanged
+0017-CR	certificate renewal	certs	PASS CR-02 runtime generation unchanged
+0017-CR	certificate renewal	certs	PASS CR-02 stored serial changed
+0017-CR	certificate renewal	certs	PASS CR-03 second job accepted after the original expiry
+0017-CR	certificate renewal	certs	PASS CR-04 crash after the certificate write recovered
+0017-CR	certificate renewal	certs	PASS CR-04 sidecar registered after recovery
+0017-CR	certificate renewal	certs	PASS CR-05 previous certificate refused on a new dial
+0017-CR	certificate renewal	certs	PASS CR-06 closed barrier did not renew
+0017-CR	certificate renewal	certs	PASS CR-06 renewal ran after the barrier opened
+0018-LOG	stopped container logs	logs	PASS live log read returned the job output
+0018-LOG	stopped container logs	logs	PASS stopped container returned the same bytes as the live read
+0018-LOG	stopped container logs	logs	PASS stopped container honored offset 0
+0018-LOG	stopped container logs	logs	PASS stopped container honored a later offset
+0018-LOG	stopped container logs	logs	PASS stopped container reported complete after the file was consumed
+0018-LOG	stopped container logs	logs	PASS shorter log was not reported truncated after the stop
+0018-LOG	stopped container logs	logs	PASS exact-size log was reported truncated after the stop
+0018-LOG	stopped container logs	logs	PASS discarded output was reported truncated while the launcher could answer
+0018-LOG	stopped container logs	logs	PASS overflowed log was reported truncated after the stop
+0018-LOG	stopped container logs	logs	PASS job logs -f ended after the container stopped
+0018-LOG	stopped container logs	logs	PASS start of the same container still returned the old job log
+0018-LOG	stopped container logs	logs	PASS recreate reported log no longer available
+0018-LOG	stopped container logs	logs	PASS symlink in place of the log was refused
+0018-LOG	stopped container logs	logs	PASS directory in place of the log was refused
+0018-LOG	stopped container logs	logs	PASS delete reported log no longer available
+0016-TERM	interactive terminals	terminal	PASS aicd started with the terminal flags
+0016-TERM	interactive terminals	terminal	PASS environment web reached RUNNING
+0016-TERM	interactive terminals	terminal	PASS input, output, and exit code work
+0016-TERM	interactive terminals	terminal	PASS resize path reports a window size
+0016-TERM	interactive terminals	terminal	PASS one MiB of terminal output arrives complete
+0016-TERM	interactive terminals	terminal	PASS client half-close keeps output and the observed exit
+0016-TERM	interactive terminals	terminal	PASS 256 KiB of terminal input arrives complete
+0016-TERM	interactive terminals	terminal	PASS workload container id is visible
+0016-TERM	interactive terminals	terminal	PASS shell has the project UID, no capabilities and NoNewPrivs
+0016-TERM	interactive terminals	terminal	PASS killing the CLI leaves no terminal process behind
+0016-TERM	interactive terminals	terminal	PASS killing aicd leaves no terminal process behind
+0016-TERM	interactive terminals	terminal	PASS aicd restarted after the crash gate
+0016-TERM	interactive terminals	terminal	PASS a job can be cancelled to CANCELED while a terminal runs a background process
+0016-TERM	interactive terminals	terminal	PASS a closed barrier refuses new terminals
+0016-TERM	interactive terminals	terminal	PASS a stop with a terminal open completes
+0016-TERM	interactive terminals	terminal	PASS environment stop closes the open terminal stream
+0016-TERM	interactive terminals	terminal	PASS SIGTERM ends aicd while a terminal is open and another is not being read
+0016-TERM	interactive terminals	terminal	PASS terminal gates
+0019-INS	install upgrade rollback	install	PASS install host check accepted the guest
+0019-INS	install upgrade rollback	install	PASS install the older release installed
+0019-INS	install upgrade rollback	install	PASS install Docker restarted before enable
+0019-INS	install upgrade rollback	install	PASS install left required operator values empty
+0019-INS	install upgrade rollback	install	PASS install aicd refuses to start with empty configuration
+0019-INS	install upgrade rollback	install	PASS install aicd answers version
+0019-INS	install upgrade rollback	install	PASS install gateway runs as aic-gateway
+0019-INS	install upgrade rollback	install	PASS install gateway user reads only gateway.env
+0019-INS	install upgrade rollback	install	PASS install client and daemon versions match
+0019-INS	install upgrade rollback	install	PASS install project data is readable
+0019-INS	install upgrade rollback	install	PASS upgrade stopped environment kept its containers
+0019-INS	install upgrade rollback	install	PASS upgrade refused a running labelled container before any file change
+0019-INS	install upgrade rollback	install	PASS upgrade backup is AVAILABLE
+0019-INS	install upgrade rollback	install	PASS upgrade with a stopped environment succeeded
+0019-INS	install upgrade rollback	install	PASS upgrade kept the project data
+0019-INS	install upgrade rollback	install	PASS upgrade version matches the new release
+0019-INS	install upgrade rollback	install	PASS upgrade started the same container ids
+0019-INS	install upgrade rollback	install	PASS upgrade start ran the new launcher and sidecar
+0019-INS	install upgrade rollback	install	PASS upgrade start still had the project data
+0019-INS	install upgrade rollback	install	PASS upgrade start still had the writable-layer marker
+0019-INS	install upgrade rollback	install	PASS rollback undo restored data and quotas
+0019-INS	install upgrade rollback	install	PASS rollback undo left a working aicd
+0019-INS	install upgrade rollback	install	PASS rollback restored the project data
+0019-INS	install upgrade rollback	install	PASS rollback restored a quota-backed resource that held data
+0019-INS	install upgrade rollback	install	PASS rollback environments are stopped
+0019-INS	install upgrade rollback	install	PASS rollback runs the older release again
+0019-INS	install upgrade rollback	install	PASS rollback removed the writable-layer marker with the container
+0019-INS	install upgrade rollback	install	PASS install the services came back after a reboot
+0019-INS	install upgrade rollback	install	PASS uninstall left project storage in place
+0019-INS	install upgrade rollback	install	PASS uninstall left the boot guard files
+0019-INS	install upgrade rollback	install	PASS uninstall Docker started after reboot

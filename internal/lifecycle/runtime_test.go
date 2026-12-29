@@ -89,6 +89,12 @@ func TestFR13LaunchOnlyForPendingJobOnRunningRuntime(t *testing.T) {
 	if got := NextRuntimeAction(DesiredRunning, EnvCreating, "", false); got != ActionCreate {
 		t.Fatalf("creating: %s", got)
 	}
+	if got := NextRuntimeAction(DesiredStopped, EnvCreating, "", false); got != ActionInspect {
+		t.Fatalf("stop during create: %s", got)
+	}
+	if got := NextRuntimeAction(DesiredDeleted, EnvCreating, "", false); got != ActionInspect {
+		t.Fatalf("delete during create: %s", got)
+	}
 	if got := NextRuntimeAction(DesiredRunning, EnvStarting, "", false); got != ActionStart {
 		t.Fatalf("starting: %s", got)
 	}

@@ -4,13 +4,19 @@
 # A subset, a dirty worktree, or a gate that did not run does not close M9b.
 # BR-07 restores onto M9B_RESTORE_LAB, a separately provisioned VM. The source
 # VM is kept. Power cuts reach only the M9B_LAB libvirt domain.
+# The install suite runs on M9B_INSTALL_LAB, a fresh VM. It upgrades from
+# M9C_RELEASE using the older M9C_INSTALL scripts.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$root"
+export PATH="$PATH:$HOME/go/bin"
 lab="${M9B_LAB:-$root/lab}"
 restore_lab="${M9B_RESTORE_LAB:-}"
-all_suites="unit m2 m1 m3 m4 m5 m5-runtime m5-hardlink m5b m5b-identity m6 m7 m8 m9 runtime reboot drift drift-time recover dns probe launcher storage network expose measure br07"
+install_lab="${M9B_INSTALL_LAB:-}"
+m9c_release="${M9C_RELEASE:-/tmp/aic-m9c-src/dist/aic-release}"
+m9c_install="${M9C_INSTALL:-/tmp/aic-m9c-src/install}"
+all_suites="unit m2 m1 m3 m4 m5 m5-runtime m5-hardlink m5b m5b-identity m6 m7 m8 m9 runtime reboot drift drift-time recover dns probe launcher storage network expose measure br07 certs logs terminal install"
 suites="${SUITES:-$all_suites}"
 logs="${M9B_LOGS:-$(mktemp -d /tmp/aic-m9b-logs.XXXXXX)}"
 
@@ -290,7 +296,7 @@ script_for() {
   esac
 }
 for suite in $suites; do
-  [[ "$suite" == unit || "$suite" == br07 ]] && continue
+  [[ "$suite" == unit || "$suite" == br07 || "$suite" == install ]] && continue
   cp "test/qualification/$(script_for "$suite")" "$stage/$suite.sh"
   chmod +x "$stage/$suite.sh"
 done
@@ -304,9 +310,9 @@ fi
 if [[ " $suites " == *" unit "* ]]; then
   echo "m9b: compile the unit tests"
   mkdir -p "$stage/src"
-  git ls-files -co --exclude-standard -z -- go.mod internal cmd migrations lab launcher |
+  git ls-files -co --exclude-standard -z -- go.mod internal cmd migrations lab launcher install |
     tar --null --ignore-failed-read -T - -cf - | tar -C "$stage/src" -xf -
-  for pkg in $(go list -f '{{if or .TestGoFiles .XTestGoFiles}}{{.Dir}}{{end}}' ./internal/... ./cmd/...); do
+  for pkg in $(go list -f '{{if or .TestGoFiles .XTestGoFiles}}{{.Dir}}{{end}}' ./internal/... ./cmd/... ./install); do
     CGO_ENABLED=1 go test -c -o "$stage/src/${pkg#"$root"/}/unit.test" "$pkg"
   done
 fi
@@ -588,6 +594,157 @@ br07_suite() {
   return "$rc"
 }
 
+write_install_fill() {
+  local dest="$1"
+  {
+    cat lab/m6-pools.env lab/m7-network.env | sed 's/^PROBE_LEVEL=/PROBE_CGROUP_LEVEL=/' | grep -vE '^(GATEWAY_SOCKET|GATEWAY_USER)='
+    cat <<'F'
+JOB_CANCEL_GRACE=10s
+RUNTIME_STOP_GRACE=15s
+TERMINATION_VERIFY=5s
+JOB_UID=65534
+JOB_GID=65534
+SIDECAR_IMAGE=debian:bookworm-slim
+SIDECAR_CPU_MILLIS=100
+SIDECAR_MEMORY_BYTES=67108864
+SIDECAR_PIDS=64
+SIDECAR_REDIAL=1s
+SIDECAR_CERT_LIFETIME=24h
+SIDECAR_CERT_RENEW_BEFORE=1h
+CONTROL_PORT=7443
+GIT_CLONE_TIMEOUT=60s
+REMAP_USER=dockremap
+PROJECT_UID_BASE=1
+PROJECT_GID_BASE=1
+PROJECT_ID_COUNT=65534
+EXPORT_ROOT=/var/tmp/aic-exports
+CONNECT_TIMEOUT=2s
+IDLE_TIMEOUT=30s
+BUFFER_BYTES=32768
+TERMINAL_HANGUP_GRACE=5s
+TERMINAL_MAX_PER_ENVIRONMENT=4
+TERMINAL_MAX_MESSAGE_BYTES=65536
+F
+  } >"$dest"
+}
+
+install_boot_id() {
+  guest_on "$install_lab" "cat /proc/sys/kernel/random/boot_id" | tr -d '\r' | grep -E '^[0-9a-f-]{36}$'
+}
+
+restart_install_vm() {
+  local boot now
+  boot="$(install_boot_id)" || return 1
+  guest_on "$install_lab" "sudo systemctl reboot" || true
+  for _ in $(seq 1 60); do
+    sleep 3
+    now="$(install_boot_id)" || continue
+    [[ "$now" != "$boot" ]] && return 0
+  done
+  echo "FAIL the install VM did not come back after reboot"
+  return 1
+}
+
+install_guest() {
+  guest_on "$install_lab" "$1" | tr -d '\r'
+}
+
+install_suite() {
+  local rc=0 out stage_install install_uuid install_domain source_product install_product
+  out="$(mktemp)" || { echo "FAIL install cannot create a log"; return 1; }
+  stage_install="$(mktemp -d)" || { echo "FAIL install cannot create a stage"; rm -f "$out"; return 1; }
+
+  install_fail() {
+    echo "FAIL install $*" >>"$out"
+    rc=1
+  }
+
+  if [[ -z "$install_lab" ]]; then
+    install_fail "M9B_INSTALL_LAB is not set"
+  elif [[ ! -d "$install_lab" ]]; then
+    install_fail "M9B_INSTALL_LAB is missing"
+  elif [[ "$(cd "$lab" && pwd -P)" == "$(cd "$install_lab" && pwd -P)" ]]; then
+    install_fail "install lab is the source lab"
+  elif [[ -n "$restore_lab" && -d "$restore_lab" && "$(cd "$restore_lab" && pwd -P)" == "$(cd "$install_lab" && pwd -P)" ]]; then
+    install_fail "install lab is the restore lab"
+  elif ! (cd "$install_lab" && vagrant status 2>/dev/null | grep -q 'running'); then
+    install_fail "the install VM is not running"
+  elif [[ ! -d "$m9c_release" ]]; then
+    install_fail "M9C_RELEASE is missing"
+  elif [[ ! -d "$m9c_install" ]]; then
+    install_fail "M9C_INSTALL is missing"
+  else
+    install_uuid="$(vagrant_uuid "$install_lab" || true)"
+    install_domain=""
+    [[ -n "$install_uuid" ]] && install_domain="$(virsh_domain "$install_uuid" || true)"
+    source_product="$(guest_product_uuid "$lab" || true)"
+    install_product="$(guest_product_uuid "$install_lab" || true)"
+    if [[ -z "$install_uuid" || "$install_uuid" == "$lab_uuid" ]]; then
+      install_fail "install VM id is missing or matches the source VM"
+    elif [[ -z "$install_domain" || "$install_domain" == "$domain" ]]; then
+      install_fail "install domain is missing or matches the source domain"
+    elif [[ -z "$source_product" || -z "$install_product" || "$source_product" == "$install_product" ]]; then
+      install_fail "install product UUID is missing or matches the source VM"
+    elif [[ "$(install_guest "hostname" | awk 'NF { print; exit }')" != "aic-lab" ]]; then
+      install_fail "install hostname is not aic-lab"
+    elif [[ "$(install_guest "if sudo test -e /usr/lib/aic/aicd || sudo test -e /var/lib/aic/platform; then echo dirty; else echo clean; fi" | awk 'NF { print; exit }')" != "clean" ]]; then
+      install_fail "install VM is not a fresh installation"
+    fi
+  fi
+
+  if [[ "$rc" -eq 0 ]]; then
+    echo "m9b: build the current release" >>"$out"
+    if ! make -s release >>"$out" 2>&1; then
+      install_fail "make release failed"
+    fi
+  fi
+
+  if [[ "$rc" -eq 0 ]]; then
+    cp -a dist/aic-release "$stage_install/release"
+    cp -a "$m9c_release" "$stage_install/m9c"
+    cp -a install "$stage_install/install"
+    cp -a "$m9c_install" "$stage_install/m9c-install"
+    cp test/qualification/install/gates.sh "$stage_install/gates.sh"
+    write_install_fill "$stage_install/fill.env"
+    if ! tar -C "$stage_install" -czf - . | (cd "$install_lab" && vagrant ssh -c \
+      'sudo rm -rf /var/tmp/aic-install && sudo install -d -m 0755 /var/tmp/aic-install && sudo tar xzf - -C /var/tmp/aic-install && sudo install -d -m 0700 /var/tmp/aic-exports' >>"$out"); then
+      install_fail "install files did not copy to the install VM"
+    fi
+  fi
+
+  if [[ "$rc" -eq 0 ]]; then
+    install_guest "for image in alpine:latest debian:bookworm-slim; do sudo docker image inspect \$image >/dev/null 2>&1 || sudo docker pull -q \$image >/dev/null; done" >>"$out" || install_fail "install VM images are missing"
+  fi
+
+  run_install_phase() {
+    local phase="$1"
+    install_guest "sudo bash -c 'cd /var/tmp/aic-install && AIC_INSTALL_FILL=\$PWD/fill.env M9C_RELEASE=\$PWD/m9c M9C_INSTALL=\$PWD/m9c-install AIC_INSTALL_SRC=\$PWD/install AIC_INSTALL_PHASE=$phase timeout 1800 bash ./gates.sh 2>&1'"
+  }
+
+  if [[ "$rc" -eq 0 ]]; then
+    run_install_phase "" >>"$out" || rc=1
+  fi
+  if [[ "$rc" -eq 0 ]]; then
+    restart_install_vm >>"$out" || rc=1
+  fi
+  if [[ "$rc" -eq 0 ]]; then
+    run_install_phase "after-reboot" >>"$out" || rc=1
+  fi
+  if [[ "$rc" -eq 0 ]]; then
+    restart_install_vm >>"$out" || rc=1
+  fi
+  if [[ "$rc" -eq 0 ]]; then
+    run_install_phase "after-uninstall-reboot" >>"$out" || rc=1
+  fi
+
+  if grep -q '^FAIL' "$out"; then
+    rc=1
+  fi
+  cat "$out"
+  rm -rf "$out" "$stage_install"
+  return "$rc"
+}
+
 failed=""
 for suite in $suites; do
   echo "m9b: suite $suite"
@@ -603,6 +760,8 @@ for suite in $suites; do
     storage_suite >"$logs/$suite.log"
   elif [[ "$suite" == br07 ]]; then
     br07_suite >"$logs/$suite.log"
+  elif [[ "$suite" == install ]]; then
+    install_suite >"$logs/$suite.log"
   else
     guest "sudo bash -c 'cd /var/tmp/aic-m9b && rm -rf run && cp -al bin run && cp $suite.sh run/gates.sh && source run/lib.sh && lab_reset && lab_clear_scratch && cd run && timeout 3600 ./gates.sh 2>&1; rc=\$?; lab_reset; exit \$rc'" >"$logs/$suite.log"
   fi

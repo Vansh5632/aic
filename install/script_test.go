@@ -92,6 +92,34 @@ func TestUpgradeRefusesRunningContainerBeforeFileChange(t *testing.T) {
 	}
 }
 
+func TestUpgradeAddsMissingRequiredKeyAndRefusesUntilFilled(t *testing.T) {
+	fx := newFixture(t)
+	fx.installAndFill(t)
+	fx.writeDocker(t, "stopped")
+	cfg := filepath.Join(fx.root, "etc/aic/aicd.env")
+	body := readFile(t, cfg)
+	body = strings.Replace(body, "SIDECAR_CERT_RENEW_BEFORE=set\n", "", 1)
+	if err := os.WriteFile(cfg, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before := checksum(t, filepath.Join(fx.root, "usr/lib/aic/aicd"))
+	out, err := fx.run("install/upgrade.sh", fx.release)
+	if err == nil {
+		t.Fatal("upgrade started with a missing required key")
+	}
+	if !strings.Contains(out, "SIDECAR_CERT_RENEW_BEFORE is required") {
+		t.Fatalf("upgrade refusal: %s", out)
+	}
+	got := readFile(t, cfg)
+	if !strings.Contains(got, "SIDECAR_CERT_RENEW_BEFORE=\n") {
+		t.Fatalf("upgrade did not add the missing key: %s", got)
+	}
+	after := checksum(t, filepath.Join(fx.root, "usr/lib/aic/aicd"))
+	if before != after {
+		t.Fatal("upgrade changed files after refusing an empty required key")
+	}
+}
+
 func TestUpgradeAllowsStoppedContainer(t *testing.T) {
 	fx := newFixture(t)
 	fx.installAndFill(t)

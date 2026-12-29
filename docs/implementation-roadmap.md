@@ -260,7 +260,7 @@ Environment names are unique within a project until deletion is verified. Verifi
 
 ### Terminals
 
-Interactive terminal sessions (FR-05) need a design first. Reconnect behavior is open in `ARCHITECTURE.MD`. Schedule the design after M4.
+Interactive terminal sessions are ADR-0016. There is no reconnect. Disconnect ends the session.
 
 ### M5 — Project storage
 
@@ -392,14 +392,14 @@ M9b is complete. The closing run is `docs/qualification/m9b-2026-12-29.md`. ADR-
 
 | Item | Blocks | Source |
 | --- | --- | --- |
-| Certificate renewal within a generation, and authority rotation | After the M4 issuance recorded in ADR-0012 | ADR-0004, ADR-0012 |
-| Terminal session model and reconnect | After M4 | `ARCHITECTURE.MD` |
+| Authority rotation | After the M4 issuance recorded in ADR-0012. In-place renewal is ADR-0017. | ADR-0004, ADR-0012, ADR-0017 |
+| Terminal session reconnect | Closed by ADR-0016: there is no reconnect. Disconnect ends the session. | ADR-0016 |
 | Boot ordering across a Docker socket activation | A claim that it passed | Host reboot passed in `docs/qualification/m9b-2026-12-29.md`. No check there starts Docker through its socket at boot. |
 | Live profile restriction, an ICMP type list, and probe timing | Still unqualified | The internal-network DNS check is in the M7 record. `INTERNET_ENABLED` resolver confinement passed in `docs/qualification/m9b-2026-12-29.md`. Live restriction and an ICMP allow-list were not accepted. |
 | Subnet prefix, port pool, and exposure drain deadline | Compiling any of them | The prefix stays per-pool operator configuration. The port pool and drain deadline are required daemon configuration. The lab fixture is 20000–29999 and 10 seconds. VG-05 is recorded in `docs/qualification/m8-2026-12-24.md`. |
 | M6 numeric configuration (pool sizes, `memory.low`, `cpu.weight`, PSI thresholds) | Compiling a default | FR-101, FR-105. The policy is decided. The numbers stay daemon configuration. `internal/systemd` and `github.com/coreos/go-systemd/v22/dbus` are the resolved D-Bus placement. |
 | Launcher heartbeat and reconnect | Not an open launcher item. `aicd` opens a fresh launcher connection for each operation. The sidecar session is separate; `--sidecar-redial` is required daemon configuration. | ADR-0010, ADR-0012 |
-| Log retention, and retrieval from a stopped container | Any work that keeps logs after the launcher exits | ADR-0010 |
+| Host-side log retention after the container is removed | Any work that keeps logs after that container is gone. Retrieval while the container still exists is ADR-0018. | ADR-0010, ADR-0018 |
 | Encryption scheme for an untrusted backup destination | Exporting to a destination the operator does not trust | ADR-0015 |
 | Drift detection faster than the 30-second lab reconcile period | Already decided in ADR-0008 section 18.7. The remaining block is an accepted VG-06 record. | ADR-0008 section 18.6 and 18.7 |
 

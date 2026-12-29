@@ -24,6 +24,7 @@ fi
 root="${AIC_INSTALL_ROOT:-/var/tmp/aic-install}"
 release="${AIC_RELEASE:-$root/release}"
 m9c="${M9C_RELEASE:-}"
+m9c_install="${M9C_INSTALL:-}"
 src_install="${AIC_INSTALL_SRC:-$root/install}"
 
 if [[ ! -d "$release" || ! -d "$src_install" ]]; then
@@ -92,6 +93,11 @@ if [[ -z "$m9c" || ! -d "$m9c" ]]; then
   echo "install: ${fails} failed"
   exit 1
 fi
+if [[ -z "$m9c_install" || ! -d "$m9c_install" ]]; then
+  fail "install M9C_INSTALL is missing; the older release needs its own install scripts"
+  echo "install: ${fails} failed"
+  exit 1
+fi
 if [[ -e /usr/lib/aic/aicd || -e /var/lib/aic/platform ]]; then
   fail "install needs a fresh VM"
   echo "install: ${fails} failed"
@@ -111,13 +117,13 @@ systemctl daemon-reload
 systemctl reset-failed docker.service
 systemctl start docker.service
 
-if bash "$src_install/check-host.sh"; then
+if bash "$m9c_install/check-host.sh"; then
   pass "install host check accepted the guest"
 else
   fail "install host check accepted the guest"
 fi
 
-if bash "$src_install/install.sh" "$m9c"; then
+if bash "$m9c_install/install.sh" "$m9c"; then
   pass "install the older release installed"
 else
   fail "install documented steps failed"
@@ -181,19 +187,25 @@ rewrite_keep() {
   chown "$uid:$gid" "$file"
   rm -f "$tmp"
 }
-while IFS= read -r line || [[ -n "$line" ]]; do
-  [[ -z "$line" || "$line" == \#* ]] && continue
-  key="${line%%=*}"
-  val="${line#*=}"
-  if grep -q "^${key}=" /etc/aic/aicd.env; then
-    rewrite_keep /etc/aic/aicd.env "$key" "$val"
-  fi
-  if grep -q "^${key}=" /etc/aic/gateway.env; then
-    rewrite_keep /etc/aic/gateway.env "$key" "$val"
-  fi
-done <"$AIC_INSTALL_FILL"
+apply_fill() {
+  local line key val
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    [[ -z "$line" || "$line" == \#* ]] && continue
+    key="${line%%=*}"
+    val="${line#*=}"
+    if grep -q "^${key}=" /etc/aic/aicd.env; then
+      rewrite_keep /etc/aic/aicd.env "$key" "$val"
+    elif grep -q "^${key}=" "$src_install/aicd.env"; then
+      printf '%s=%s\n' "$key" "$val" >>/etc/aic/aicd.env
+    fi
+    if grep -q "^${key}=" /etc/aic/gateway.env; then
+      rewrite_keep /etc/aic/gateway.env "$key" "$val"
+    fi
+  done <"$AIC_INSTALL_FILL"
+}
+apply_fill
 
-if bash "$src_install/enable.sh" && /usr/bin/aic --socket /run/aic/aicd.sock version >/tmp/aic-install-version.log 2>&1; then
+if bash "$m9c_install/enable.sh" && /usr/bin/aic --socket /run/aic/aicd.sock version >/tmp/aic-install-version.log 2>&1; then
   pass "install aicd answers version"
 else
   fail "install aicd answers version"
@@ -276,6 +288,9 @@ else
 fi
 cli env stop other --project "$proj" --idempotency-key install-other-stop >/dev/null
 wait_env other STOPPED
+# The new release may require keys the older file does not have. Fill them
+# before upgrade, which adds any still-missing key empty and then refuses.
+apply_fill
 
 if cli backup create upgrade-gate >/tmp/aic-install-backup.log 2>&1; then
   pass "upgrade backup is AVAILABLE"

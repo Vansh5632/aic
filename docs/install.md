@@ -45,6 +45,8 @@ Lab examples, not defaults:
 - ADR-0002 durations `10s`, `15s`, and `5s`
 - exposure port pool `20000` through `29999`
 - exposure drain deadline `10s`
+- `--sidecar-cert-renew-before` `1h`, shorter than the certificate lifetime
+- terminal hangup grace `5s`, at most 4 terminals on one environment, and a 65536-byte message
 
 `EXPORT_ROOT` may stay empty. Exports are then refused. Upgrade requires `EXPORT_ROOT` on a different filesystem from the storage root.
 
@@ -62,7 +64,7 @@ bash install/enable.sh
 2. Create a backup and wait until it is `AVAILABLE`.
 3. Run `bash install/upgrade.sh /path/to/new-release`.
 
-Upgrade validates the release checksums before it stops a service. Every program, wrapper, and migration must be listed in `SHA256SUMS`. It refuses before any file change if a labelled AIC container is running, or if `docker ps` fails. A stopped labelled container may remain. Environments keep their configuration, their containers, and the writable layer.
+Upgrade validates the release checksums before it stops a service. Every program, wrapper, and migration must be listed in `SHA256SUMS`. It refuses before any file change if a labelled AIC container is running, or if `docker ps` fails. A stopped labelled container may remain. Environments keep their configuration, their containers, and the writable layer. If the new release requires a key the configuration file does not have, upgrade adds that key empty and refuses until it is filled. Fill those keys before upgrade.
 
 The live migrations directory is replaced with exactly the new release set. A failed replacement puts the previous programs, wrappers, migrations, and `/usr/bin/aic` back, and says they were restored only after that set matches `previous/`. After start, upgrade waits for `aic version` while `aicd.service` stays active and has not restarted. It prints that wait. If the unit fails or restarts, or the version check fails, it stops `aicd` and the operator uses rollback.
 

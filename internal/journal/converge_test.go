@@ -1496,3 +1496,126 @@ func TestFR25StartingPresentAttemptDoesNotLaunchAgain(t *testing.T) {
 		t.Fatalf("status %s inspects %d launches %d", job.Status, launcher.inspects, launcher.launches)
 	}
 }
+
+// advancingCapacity applies allocation events. The no-op fake cannot show a release.
+type advancingCapacity struct{ q *sqlcgen.Queries }
+
+func (c *advancingCapacity) ReserveRuntime(context.Context, string, string, int64, int64, int64, int64, int64) error {
+	return nil
+}
+
+func (c *advancingCapacity) Admitted(context.Context, string, int64) (bool, error) {
+	return true, nil
+}
+
+func (c *advancingCapacity) Advance(ctx context.Context, environmentID string, generation int64, event lifecycle.AllocEvent) error {
+	row, err := c.q.GetRuntimeAllocation(ctx, sqlcgen.GetRuntimeAllocationParams{
+		EnvironmentID: environmentID, RuntimeGeneration: generation,
+	})
+	if err != nil {
+		return err
+	}
+	decision := lifecycle.ApplyAllocation(lifecycle.AllocState(row.State), event)
+	if decision.Class != lifecycle.Valid {
+		return fmt.Errorf("allocation %s %s", row.State, event)
+	}
+	_, err = c.q.UpdateRuntimeAllocationState(ctx, sqlcgen.UpdateRuntimeAllocationStateParams{
+		State: decision.Next, ID: row.ID, State_2: row.State,
+	})
+	return err
+}
+
+func seedCreatingStop(t *testing.T, ctx context.Context, db *store.DB, charge string) {
+	t.Helper()
+	seedRunningEnv(t, ctx, db)
+	q := db.Queries()
+	if _, err := q.UpdateEnvironmentDesired(ctx, sqlcgen.UpdateEnvironmentDesiredParams{
+		DesiredState: "STOPPED", DesiredRevision: 2, ID: "e",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.UpdateEnvironmentObserved(ctx, sqlcgen.UpdateEnvironmentObservedParams{
+		ObservedState: "CREATING", ID: "e",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.InsertRuntimeInstance(ctx, sqlcgen.InsertRuntimeInstanceParams{
+		ID: "rt", EnvironmentID: "e", ProjectID: "p", Generation: 1, CreatedAt: "t",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if charge == "" {
+		return
+	}
+	if err := q.InsertOperation(ctx, sqlcgen.InsertOperationParams{
+		ID: "op-charge", ScopeType: "PROJECT", ScopeID: "p", IdempotencyKey: "runtime/e/1",
+		Fingerprint: []byte("fp"), Payload: []byte("p"), State: "SUCCEEDED",
+		OperationType: "RESERVE_RUNTIME", TargetID: "e", Revision: 1, CreatedAt: "t",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.InsertRuntimeAllocation(ctx, sqlcgen.InsertRuntimeAllocationParams{
+		ID: "alloc-1", EnvironmentID: "e", ProjectID: "p", RuntimeGeneration: 1, OperationID: "op-charge",
+		PolicyGeneration: 1, BudgetGeneration: 1, CpuMillis: 100, MemoryBytes: 1024, Pids: 16,
+		State: charge, CreatedAt: "t",
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestADR0011StopDuringCreateReturnsToAbsentWhenNoContainerExists(t *testing.T) {
+	db := openDB(t)
+	ctx := context.Background()
+	seedCreatingStop(t, ctx, db, string(lifecycle.AllocProvisioning))
+	fake := &fakeRuntime{}
+	loop := &Loop{
+		DB: db, Runtime: fake, Capacity: &advancingCapacity{q: db.Queries()},
+		Now: func() time.Time { return time.Unix(0, 0).UTC() }, NewID: func() string { return "id" },
+	}
+	if err := loop.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	env, err := db.Queries().GetEnvironment(ctx, "e")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if env.ObservedState != string(lifecycle.EnvAbsent) {
+		t.Fatalf("observed %s", env.ObservedState)
+	}
+	if fake.creates != 0 {
+		t.Fatalf("create calls %d", fake.creates)
+	}
+	row, err := db.Queries().GetRuntimeAllocation(ctx, sqlcgen.GetRuntimeAllocationParams{
+		EnvironmentID: "e", RuntimeGeneration: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.State != string(lifecycle.AllocReleased) {
+		t.Fatalf("allocation %s", row.State)
+	}
+}
+
+func TestADR0011StopDuringCreateConfirmsAFoundContainer(t *testing.T) {
+	db := openDB(t)
+	ctx := context.Background()
+	seedCreatingStop(t, ctx, db, "")
+	fake := &fakeRuntime{found: []Container{{ID: "c1", Running: false, Status: "created"}}}
+	loop := &Loop{
+		DB: db, Runtime: fake,
+		Now: func() time.Time { return time.Unix(0, 0).UTC() }, NewID: func() string { return "id" },
+	}
+	if err := loop.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	env, err := db.Queries().GetEnvironment(ctx, "e")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if env.ObservedState != string(lifecycle.EnvStopped) {
+		t.Fatalf("observed %s", env.ObservedState)
+	}
+	if fake.creates != 0 {
+		t.Fatalf("create calls %d", fake.creates)
+	}
+}

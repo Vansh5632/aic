@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"strconv"
 	"time"
 
@@ -371,6 +372,9 @@ func (l *Loop) one(ctx context.Context, env sqlcgen.Environment) error {
 	case lifecycle.ActionRemove:
 		return l.remove(ctx, env, runtime)
 	case lifecycle.ActionInspect:
+		if env.ObservedState == string(lifecycle.EnvCreating) && (env.DesiredState == lifecycle.DesiredStopped || env.DesiredState == lifecycle.DesiredDeleted) {
+			return l.resolveCreatingStop(ctx, env, runtime, hasRuntime, found)
+		}
 		return l.inspect(ctx, env, runtime, hasRuntime)
 	}
 	// Desired RUNNING and observed RUNNING is not a runtime mutation.
@@ -1252,6 +1256,72 @@ func (l *Loop) retireAttachment(ctx context.Context, env sqlcgen.Environment, ru
 		return nil
 	}
 	return l.Attachments.RetireRuntime(ctx, env.ID, runtime.ID, runtime.Generation)
+}
+
+// resolveCreatingStop finishes a create that a stop or delete interrupted.
+// A missing observation is not absence: FindByLabels already ran, and a failed
+// lookup marked the environment UNKNOWN before this call.
+func (l *Loop) resolveCreatingStop(ctx context.Context, env sqlcgen.Environment, runtime sqlcgen.RuntimeInstance, hasRuntime bool, found []Container) error {
+	workloads, sidecars := splitRoles(found)
+	if len(workloads) > 1 || len(sidecars) > 1 {
+		return l.markUnknown(ctx, env)
+	}
+	if len(workloads) == 1 {
+		if (runtime.ContainerID == nil || *runtime.ContainerID == "") && hasRuntime {
+			if err := l.rememberWorkload(ctx, &runtime, workloads[0].ID); err != nil {
+				return err
+			}
+		}
+		if (runtime.SidecarContainerID == nil || *runtime.SidecarContainerID == "") && len(sidecars) == 1 {
+			if err := l.rememberSidecar(ctx, &runtime, sidecars[0].ID); err != nil {
+				return err
+			}
+		}
+		return l.confirmCreated(ctx, env.ID)
+	}
+	if len(sidecars) == 1 {
+		return l.markUnknown(ctx, env)
+	}
+	if err := l.releaseAbsentCharge(ctx, env, runtime, hasRuntime); err != nil {
+		return err
+	}
+	return l.applyEnv(ctx, env.ID, lifecycle.EnvCreationAbsent)
+}
+
+func (l *Loop) releaseAbsentCharge(ctx context.Context, env sqlcgen.Environment, runtime sqlcgen.RuntimeInstance, hasRuntime bool) error {
+	if l.Capacity == nil || !hasRuntime {
+		return nil
+	}
+	for range 6 {
+		row, err := l.DB.Queries().GetRuntimeAllocation(ctx, sqlcgen.GetRuntimeAllocationParams{
+			EnvironmentID: env.ID, RuntimeGeneration: runtime.Generation,
+		})
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		var event lifecycle.AllocEvent
+		switch lifecycle.AllocState(row.State) {
+		case lifecycle.AllocReleased:
+			return nil
+		case lifecycle.AllocReserved:
+			event = lifecycle.AllocExecute
+		case lifecycle.AllocProvisioning, lifecycle.AllocActive:
+			event = lifecycle.AllocAmbiguous
+		case lifecycle.AllocReconciling, lifecycle.AllocBlocked:
+			event = lifecycle.AllocAbsent
+		case lifecycle.AllocReleasing:
+			event = lifecycle.AllocReleasedEv
+		default:
+			return fmt.Errorf("allocation %s cannot be released after an unfinished create", row.State)
+		}
+		if err := l.Capacity.Advance(ctx, env.ID, runtime.Generation, event); err != nil {
+			return err
+		}
+	}
+	return fmt.Errorf("allocation for %s did not release", env.ID)
 }
 
 func (l *Loop) inspect(ctx context.Context, env sqlcgen.Environment, runtime sqlcgen.RuntimeInstance, hasRuntime bool) error {

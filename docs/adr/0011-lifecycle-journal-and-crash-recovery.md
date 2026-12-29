@@ -152,6 +152,7 @@ Observed states are `ABSENT`, `CREATING`, `STARTING`, `RUNNING`, `STOPPING`, `ST
 | --- | --- | --- |
 | `ABSENT` | Creation authorized | `CREATING` |
 | `CREATING` | Creation confirmed | `STOPPED` |
+| `CREATING` | Inspection found no container, and desired state is `STOPPED` or `DELETED` | `ABSENT` |
 | `STOPPED` | Startup authorized | `STARTING` |
 | `STARTING` | Runtime readiness confirmed | `RUNNING` |
 | `RUNNING` | Stop authorized | `STOPPING` |
@@ -172,8 +173,10 @@ Desired state and observed state are reconciled as follows:
 | `RUNNING` | `STOPPED` | Start the existing runtime, once per host boot. See the next section. |
 | `RUNNING` | `RUNNING` | No runtime action |
 | `STOPPED` | `RUNNING` | Close admission, resolve the active job, stop the runtime |
+| `STOPPED` | `CREATING` | Inspect. No container returns the environment to `ABSENT`. A found container is confirmed `STOPPED`. |
 | `STOPPED` | `STOPPED` or `ABSENT` | No runtime action |
 | `DELETED` | `RUNNING` | Close admission, resolve the active job, stop and remove the runtime |
+| `DELETED` | `CREATING` | Inspect. No container returns the environment to `ABSENT`. A found container is confirmed `STOPPED`, then removed. |
 | `DELETED` | `STOPPED` | Remove the runtime |
 | `DELETED` | `ABSENT` | Finalize logical deletion after the required cleanup |
 | Any desired state | `UNKNOWN` or `ERROR` | Inspect and resolve before an unsafe effect |
