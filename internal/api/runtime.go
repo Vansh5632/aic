@@ -6,12 +6,22 @@ import (
 	"errors"
 
 	apiv1 "github.com/vansh5632/aic/gen/go/api/v1"
+	launcherv1 "github.com/vansh5632/aic/gen/go/launcher/v1"
 	"github.com/vansh5632/aic/internal/admission"
 	"github.com/vansh5632/aic/internal/journal"
+	"github.com/vansh5632/aic/internal/launcherclient"
 	"github.com/vansh5632/aic/internal/store/sqlcgen"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
+
+// ErrLogArchiveRefused is returned when a container archive is not one expected regular log file.
+var ErrLogArchiveRefused = errors.New("log archive refused")
+
+// LogArchive copies one attempt log out of a container. The broker owns Docker.
+type LogArchive interface {
+	CopyAttemptLog(ctx context.Context, containerID, attemptID string, logMaxBytes int64) ([]byte, error)
+}
 
 // RuntimeAPI serves environment and job commands.
 type RuntimeAPI struct {
@@ -19,6 +29,7 @@ type RuntimeAPI struct {
 	apiv1.UnimplementedJobServiceServer
 	Admission *admission.Service
 	Loop      *journal.Loop
+	Logs      LogArchive
 }
 
 func (r *RuntimeAPI) SetConfig(ctx context.Context, req *apiv1.SetConfigRequest) (*apiv1.SetConfigResponse, error) {
@@ -181,17 +192,56 @@ func (r *RuntimeAPI) ReadLog(ctx context.Context, req *apiv1.ReadLogRequest) (*a
 	if err != nil {
 		return nil, statusFrom(err)
 	}
-	runtime, err := r.Admission.DB.Queries().GetLatestRuntime(ctx, job.EnvironmentID)
-	if err != nil || runtime.ContainerID == nil {
-		return nil, status.Error(codes.FailedPrecondition, "runtime is not running")
+	if attempt.RuntimeGeneration == nil {
+		return nil, status.Error(codes.FailedPrecondition, "attempt has no runtime generation")
 	}
-	seen, err := r.Loop.Runtime.Inspect(ctx, *runtime.ContainerID)
-	if err != nil || !seen.Running {
-		return nil, status.Error(codes.FailedPrecondition, "log reads after the container stops are outside this milestone")
+	runtime, err := r.Admission.DB.Queries().GetRuntimeByEnvironmentGeneration(ctx, sqlcgen.GetRuntimeByEnvironmentGenerationParams{
+		EnvironmentID: attempt.EnvironmentID, Generation: *attempt.RuntimeGeneration,
+	})
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && (runtime.ContainerID == nil || *runtime.ContainerID == "")) {
+		return nil, status.Error(codes.NotFound, "log no longer available")
 	}
-	launcher, closeSession, err := r.Loop.Dial(ctx, *runtime.ContainerID)
 	if err != nil {
 		return nil, statusFrom(err)
+	}
+	return r.readAttemptLog(ctx, job, attempt, runtime, req)
+}
+
+func (r *RuntimeAPI) readAttemptLog(ctx context.Context, job sqlcgen.Job, attempt sqlcgen.Attempt, runtime sqlcgen.RuntimeInstance, req *apiv1.ReadLogRequest) (*apiv1.ReadLogResponse, error) {
+	seen, err := r.Loop.Runtime.Inspect(ctx, *runtime.ContainerID)
+	if errors.Is(err, journal.ErrNotFound) {
+		return nil, status.Error(codes.NotFound, "log no longer available")
+	}
+	if err != nil {
+		return nil, statusFrom(err)
+	}
+	if seen.Running {
+		resp, liveErr := r.readLiveLog(ctx, runtime, attempt.ID, req)
+		if liveErr == nil {
+			return resp, nil
+		}
+		if unknownAttempt(liveErr) {
+			return r.readArchiveLog(ctx, job, attempt.ID, runtime, req)
+		}
+		seen, inspectErr := r.Loop.Runtime.Inspect(ctx, *runtime.ContainerID)
+		if errors.Is(inspectErr, journal.ErrNotFound) {
+			return nil, status.Error(codes.NotFound, "log no longer available")
+		}
+		if inspectErr != nil {
+			return nil, statusFrom(liveErr)
+		}
+		if !seen.Running {
+			return r.readArchiveLog(ctx, job, attempt.ID, runtime, req)
+		}
+		return nil, statusFrom(liveErr)
+	}
+	return r.readArchiveLog(ctx, job, attempt.ID, runtime, req)
+}
+
+func (r *RuntimeAPI) readLiveLog(ctx context.Context, runtime sqlcgen.RuntimeInstance, attemptID string, req *apiv1.ReadLogRequest) (*apiv1.ReadLogResponse, error) {
+	launcher, closeSession, err := r.Loop.Dial(ctx, *runtime.ContainerID)
+	if err != nil {
+		return nil, err
 	}
 	defer closeSession()
 	epoch := uint64(1)
@@ -199,14 +249,81 @@ func (r *RuntimeAPI) ReadLog(ctx context.Context, req *apiv1.ReadLogRequest) (*a
 		epoch = uint64(session.Epoch)
 	}
 	if _, err := launcher.Hello(ctx, epoch); err != nil {
-		return nil, statusFrom(err)
+		return nil, err
 	}
 	// The session assigns a request id when this is empty. The job id is shared by concurrent readers.
-	data, next, complete, truncated, err := launcher.ReadLog(ctx, "", attempt.ID, req.GetOffset(), req.GetMaxBytes())
+	data, next, complete, truncated, err := launcher.ReadLog(ctx, "", attemptID, req.GetOffset(), req.GetMaxBytes())
 	if err != nil {
-		return nil, statusFrom(err)
+		return nil, err
 	}
 	return &apiv1.ReadLogResponse{Data: data, NextOffset: next, Complete: complete, Truncated: truncated}, nil
+}
+
+func (r *RuntimeAPI) readArchiveLog(ctx context.Context, job sqlcgen.Job, attemptID string, runtime sqlcgen.RuntimeInstance, req *apiv1.ReadLogRequest) (*apiv1.ReadLogResponse, error) {
+	if r.Logs == nil {
+		return nil, status.Error(codes.FailedPrecondition, "log reader is not configured")
+	}
+	if job.LogMaxBytes == nil || *job.LogMaxBytes <= 0 {
+		return nil, status.Error(codes.FailedPrecondition, "log archive refused")
+	}
+	containerID := *runtime.ContainerID
+	data, err := r.Logs.CopyAttemptLog(ctx, containerID, attemptID, *job.LogMaxBytes)
+	if errors.Is(err, journal.ErrNotFound) {
+		return nil, status.Error(codes.NotFound, "log no longer available")
+	}
+	if errors.Is(err, ErrLogArchiveRefused) {
+		return nil, status.Error(codes.FailedPrecondition, "log archive refused")
+	}
+	if err != nil {
+		seen, inspectErr := r.Loop.Runtime.Inspect(ctx, containerID)
+		if errors.Is(inspectErr, journal.ErrNotFound) {
+			return nil, status.Error(codes.NotFound, "log no longer available")
+		}
+		if inspectErr == nil && seen.Running {
+			resp, liveErr := r.readLiveLog(ctx, runtime, attemptID, req)
+			if liveErr == nil {
+				return resp, nil
+			}
+			if unknownAttempt(liveErr) {
+				return nil, statusFrom(err)
+			}
+			return nil, statusFrom(liveErr)
+		}
+		return nil, statusFrom(err)
+	}
+	window, next, complete, truncated, err := sliceArchiveLog(data, req.GetOffset(), req.GetMaxBytes(), *job.LogMaxBytes)
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	return &apiv1.ReadLogResponse{Data: window, NextOffset: next, Complete: complete, Truncated: truncated}, nil
+}
+
+func unknownAttempt(err error) bool {
+	var statusErr *launcherclient.StatusError
+	return errors.As(err, &statusErr) && statusErr.Code == launcherv1.ErrorCode_ERROR_CODE_UNKNOWN_ATTEMPT
+}
+
+func sliceArchiveLog(data []byte, offset, maxBytes uint64, logMaxBytes int64) ([]byte, uint64, bool, bool, error) {
+	if maxBytes == 0 {
+		return nil, 0, false, false, errors.New("max_bytes is empty")
+	}
+	const maxFramePayload = 1048576
+	const readEnvelope = 256
+	want := maxBytes
+	if want > maxFramePayload-readEnvelope {
+		want = maxFramePayload - readEnvelope
+	}
+	size := uint64(len(data))
+	truncated := int64(len(data)) == logMaxBytes
+	if offset >= size {
+		return []byte{}, offset, offset == size, truncated, nil
+	}
+	end := offset + want
+	if end > size {
+		end = size
+	}
+	window := append([]byte(nil), data[offset:end]...)
+	return window, end, end == size, truncated, nil
 }
 
 func (r *RuntimeAPI) requireLocalImage(ctx context.Context, projectID, name string) error {

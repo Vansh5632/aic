@@ -77,6 +77,12 @@ WHERE environment_id = ?
 ORDER BY generation DESC
 LIMIT 1;
 
+-- name: GetRuntimeByEnvironmentGeneration :one
+SELECT id, environment_id, project_id, generation, created_at, container_id, launcher_instance_id,
+  sidecar_container_id, sidecar_cert_serial, sidecar_cert_not_after
+FROM runtime_instances
+WHERE environment_id = ? AND generation = ?;
+
 -- name: SetRuntimeObservation :exec
 UPDATE runtime_instances
 SET container_id = ?, launcher_instance_id = ?

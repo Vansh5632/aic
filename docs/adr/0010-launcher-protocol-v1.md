@@ -143,7 +143,7 @@ Error text describes the rule that failed. It does not contain command arguments
 
 Job stdout and stderr are the write end of a pipe. The launcher reads that pipe into `/run/aic-launcher/<attempt_id>.log`. The directory is mode `0700`. Writing stops after `log_max_bytes`. Further bytes are counted in `log_bytes_dropped` and discarded. The read buffer is fixed. A job that writes without bound does not grow the launcher's memory without bound. Reaching `log_max_bytes` does not block the job and does not terminate it.
 
-The log file is how M1 keeps job output off the control stream. M3 reads it back through this protocol while the launcher process can answer. Retention after that process is gone, and any read after the container has stopped, are outside M3.
+The log file is how M1 keeps job output off the control stream. M3 reads it back through this protocol while the launcher process can answer. Retrieval after the launcher can no longer answer, while the container that ran the attempt still exists, is ADR-0018. Host-side retention after that container is removed stays open.
 
 ### Log read
 
@@ -159,7 +159,7 @@ The reply reports the bytes, the next offset, whether the attempt will produce n
 
 - Execution-journal durability beyond this process. The in-memory slot is the only M1 evidence. A launcher restart loses it. The broker must not launch the attempt again when it cannot tell whether the attempt ran.
 - Heartbeat timing and reconnect backoff.
-- Log retention after the launcher process is gone, and retrieval from a stopped container. The live offset read above is the M3 rule.
+- Host-side log retention after the container is removed. Retrieval while that container still exists is ADR-0018. The live offset read above is the M3 rule.
 - A job running as root with `CAP_SYS_PTRACE`. Channel isolation in M1 applies to a non-root uid and to a root job without that capability. FR-32 is the reason a hostile root job is outside this claim.
 - A read is bounded by the caller's `max_bytes` and by the existing 1 MiB frame payload limit minus the reply envelope. No separate retention cap is selected.
 
