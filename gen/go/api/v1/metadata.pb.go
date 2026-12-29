@@ -60,6 +60,7 @@ type OperationRequest struct {
 	Alias               string                 `protobuf:"bytes,32,opt,name=alias,proto3" json:"alias,omitempty"`
 	BridgeDevice        string                 `protobuf:"bytes,33,opt,name=bridge_device,json=bridgeDevice,proto3" json:"bridge_device,omitempty"`
 	RestoreExportId     string                 `protobuf:"bytes,44,opt,name=restore_export_id,json=restoreExportId,proto3" json:"restore_export_id,omitempty"`
+	SidecarCertSerial   string                 `protobuf:"bytes,45,opt,name=sidecar_cert_serial,json=sidecarCertSerial,proto3" json:"sidecar_cert_serial,omitempty"`
 	unknownFields       protoimpl.UnknownFields
 	sizeCache           protoimpl.SizeCache
 }
@@ -328,6 +329,13 @@ func (x *OperationRequest) GetBridgeDevice() string {
 func (x *OperationRequest) GetRestoreExportId() string {
 	if x != nil {
 		return x.RestoreExportId
+	}
+	return ""
+}
+
+func (x *OperationRequest) GetSidecarCertSerial() string {
+	if x != nil {
+		return x.SidecarCertSerial
 	}
 	return ""
 }
@@ -3345,7 +3353,7 @@ var File_api_v1_metadata_proto protoreflect.FileDescriptor
 
 const file_api_v1_metadata_proto_rawDesc = "" +
 	"\n" +
-	"\x15api/v1/metadata.proto\x12\x06api.v1\"\xa6\t\n" +
+	"\x15api/v1/metadata.proto\x12\x06api.v1\"\xd6\t\n" +
 	"\x10OperationRequest\x12%\n" +
 	"\x0eoperation_type\x18\x01 \x01(\tR\roperationType\x12\x1b\n" +
 	"\ttarget_id\x18\x02 \x01(\tR\btargetId\x12\x12\n" +
@@ -3387,7 +3395,8 @@ const file_api_v1_metadata_proto_rawDesc = "" +
 	"\fservice_path\x18\x1f \x01(\tR\vservicePath\x12\x14\n" +
 	"\x05alias\x18  \x01(\tR\x05alias\x12#\n" +
 	"\rbridge_device\x18! \x01(\tR\fbridgeDevice\x12*\n" +
-	"\x11restore_export_id\x18, \x01(\tR\x0frestoreExportId\"0\n" +
+	"\x11restore_export_id\x18, \x01(\tR\x0frestoreExportId\x12.\n" +
+	"\x13sidecar_cert_serial\x18- \x01(\tR\x11sidecarCertSerial\"0\n" +
 	"\x06EnvVar\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value\"o\n" +

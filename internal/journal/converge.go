@@ -192,14 +192,15 @@ type Policy struct {
 	GID          uint32
 	LauncherPath string
 
-	SidecarPath     string
-	SidecarImage    string
-	SidecarCPU      int64
-	SidecarMemory   int64
-	SidecarPids     int64
-	SidecarRedial   time.Duration
-	ControlEndpoint string
-	ControlNetwork  string
+	SidecarPath            string
+	SidecarImage           string
+	SidecarCPU             int64
+	SidecarMemory          int64
+	SidecarPids            int64
+	SidecarRedial          time.Duration
+	SidecarCertRenewBefore time.Duration
+	ControlEndpoint        string
+	ControlNetwork         string
 }
 
 // Loop reconciles desired environment state with Docker and the launcher.
@@ -259,6 +260,10 @@ func (l *Loop) Pass(ctx context.Context) error {
 	if closed {
 		return nil
 	}
+	var errs []error
+	if err := l.renewSidecarCertificates(ctx); err != nil {
+		errs = append(errs, err)
+	}
 	if l.Mounts != nil {
 		if err := l.Mounts.Reconcile(ctx); err != nil {
 			return err
@@ -276,7 +281,6 @@ func (l *Loop) Pass(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	var errs []error
 	for _, env := range envs {
 		if err := l.one(ctx, env); err != nil {
 			errs = append(errs, err)

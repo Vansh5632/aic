@@ -397,7 +397,18 @@ func (c certIssuer) Issue(runtimeID string, generation int64) (journal.CertMater
 	if err != nil {
 		return journal.CertMaterial{}, err
 	}
-	return journal.CertMaterial{Serial: issued.Serial, NotAfter: issued.NotAfter, Dir: issued.Dir}, nil
+	return journal.CertMaterial{Serial: issued.Serial, NotBefore: issued.NotBefore, NotAfter: issued.NotAfter, Dir: issued.Dir}, nil
+}
+
+func (c certIssuer) Inspect(runtimeID string, generation int64) (journal.CertMaterial, error) {
+	issued, err := c.auth.InspectClient(runtimeID, generation)
+	if err != nil {
+		if os.IsPermission(err) {
+			return journal.CertMaterial{}, err
+		}
+		return journal.CertMaterial{}, journal.ErrPairUnusable
+	}
+	return journal.CertMaterial{Serial: issued.Serial, NotBefore: issued.NotBefore, NotAfter: issued.NotAfter, Dir: issued.Dir}, nil
 }
 
 func (c certIssuer) Dir(runtimeID string) string { return c.auth.Dir(runtimeID) }

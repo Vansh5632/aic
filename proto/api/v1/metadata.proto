@@ -42,6 +42,7 @@ message OperationRequest {
   string alias = 32;
   string bridge_device = 33;
   string restore_export_id = 44;
+  string sidecar_cert_serial = 45;
 }
 
 message EnvVar {

@@ -63,6 +63,7 @@ func main() {
 	sidecarPids := flag.Int64("sidecar-pids", 0, "Sidecar process limit")
 	sidecarRedial := flag.Duration("sidecar-redial", 0, "Delay before a sidecar dials again")
 	certLifetime := flag.Duration("sidecar-cert-lifetime", 0, "Validity of one generation certificate")
+	certRenewBefore := flag.Duration("sidecar-cert-renew-before", 0, "How early a generation certificate is renewed")
 	controlPort := flag.Int("control-port", 0, "Port of the broker control listener")
 	caDir := flag.String("ca-dir", "", "Directory of the host certificate authority")
 
@@ -160,7 +161,7 @@ func main() {
 	if err := requireFlags(
 		"launcher", "job-cancel-grace", "runtime-stop-grace", "termination-verify", "job-uid", "job-gid",
 		"sidecar", "sidecar-image", "sidecar-cpu-millis", "sidecar-memory-bytes", "sidecar-pids",
-		"sidecar-redial", "sidecar-cert-lifetime", "control-port", "ca-dir",
+		"sidecar-redial", "sidecar-cert-lifetime", "sidecar-cert-renew-before", "control-port", "ca-dir",
 		"storage-root", "import-root", "git-clone-timeout", "remap-user",
 		"project-uid-base", "project-gid-base", "project-id-count",
 		"workload-cpu-millis", "workload-memory-bytes", "workload-pids", "workload-swap-bytes",
@@ -201,7 +202,7 @@ func main() {
 	}
 	if err := run(daemonConfig{
 		Socket: *socketPath, DB: *dbPath, Migrations: *migrationsDir, CADir: *caDir,
-		CertLifetime: *certLifetime, ControlPort: *controlPort,
+		CertLifetime: *certLifetime, CertRenewBefore: *certRenewBefore, ControlPort: *controlPort,
 		StorageRoot: *storageRoot, ImportRoot: *importRoot, ExportRoot: *exportRoot, GitTimeout: *gitTimeout,
 		RemapUser: *remapUser, UIDBase: uint32(*uidBase), GIDBase: uint32(*gidBase), IDCount: uint32(*idCount),
 		Pools: systemd.Pools{
@@ -247,7 +248,7 @@ func main() {
 			UID: uint32(*jobUID), GID: uint32(*jobGID), LauncherPath: *launcherPath,
 			SidecarPath: *sidecarPath, SidecarImage: *sidecarImage,
 			SidecarCPU: *sidecarCPU, SidecarMemory: *sidecarMemory, SidecarPids: *sidecarPids,
-			SidecarRedial: *sidecarRedial,
+			SidecarRedial: *sidecarRedial, SidecarCertRenewBefore: *certRenewBefore,
 		},
 	}); err != nil {
 		log.Fatal(err)
@@ -260,6 +261,7 @@ type daemonConfig struct {
 	Migrations           string
 	CADir                string
 	CertLifetime         time.Duration
+	CertRenewBefore      time.Duration
 	ControlPort          int
 	Policy               journal.Policy
 	StorageRoot          string
@@ -275,6 +277,19 @@ type daemonConfig struct {
 	Network              network.DaemonConfig
 	Exposure             gateway.Config
 	BridgeOutputIdentity bool
+}
+
+func validateCertRenewBefore(set bool, renewBefore, lifetime time.Duration) error {
+	if !set {
+		return errors.New("sidecar-cert-renew-before is required")
+	}
+	if renewBefore <= 0 {
+		return errors.New("sidecar-cert-renew-before must be a positive duration")
+	}
+	if lifetime <= 0 || renewBefore >= lifetime {
+		return errors.New("sidecar-cert-renew-before must be shorter than the certificate lifetime")
+	}
+	return nil
 }
 
 func requireFlags(names ...string) error {
@@ -295,6 +310,9 @@ func run(cfg daemonConfig) error {
 	}
 	if cfg.CertLifetime <= 0 || cfg.ControlPort <= 0 || cfg.Policy.SidecarRedial <= 0 || cfg.Policy.SidecarCPU <= 0 || cfg.Policy.SidecarMemory <= 0 || cfg.Policy.SidecarPids <= 0 {
 		return errors.New("sidecar limits, redial, certificate lifetime, and control port are required")
+	}
+	if err := validateCertRenewBefore(true, cfg.CertRenewBefore, cfg.CertLifetime); err != nil {
+		return err
 	}
 	if cfg.GitTimeout <= 0 || cfg.UIDBase < 1 || cfg.GIDBase < 1 || cfg.IDCount < 1 {
 		return errors.New("git clone timeout, project uid base, project gid base, and project id count are required")

@@ -15,14 +15,19 @@ const roleSidecar = "sidecar"
 
 // CertMaterial is one generation certificate the issuer wrote.
 type CertMaterial struct {
-	Serial   string
-	NotAfter time.Time
-	Dir      string
+	Serial    string
+	NotBefore time.Time
+	NotAfter  time.Time
+	Dir       string
 }
 
-// CertIssuer writes and removes generation certificates. It does not open SQLite.
+// ErrPairUnusable means the certificate files were read and cannot be adopted.
+var ErrPairUnusable = errors.New("certificate pair is not usable")
+
+// CertIssuer writes, reads, and removes generation certificates. It does not open SQLite.
 type CertIssuer interface {
 	Issue(runtimeID string, generation int64) (CertMaterial, error)
+	Inspect(runtimeID string, generation int64) (CertMaterial, error)
 	Dir(runtimeID string) string
 	Remove(runtimeID string) error
 }
@@ -59,7 +64,7 @@ func (l *Loop) sidecarEnabled() (bool, error) {
 	if l.Policy.SidecarPath == "" {
 		return false, nil
 	}
-	if l.Sidecars == nil || l.Issuer == nil || l.Policy.SidecarImage == "" || l.Policy.ControlEndpoint == "" || l.Policy.ControlNetwork == "" || l.Policy.SidecarRedial <= 0 || l.Policy.SidecarCPU <= 0 || l.Policy.SidecarMemory <= 0 || l.Policy.SidecarPids <= 0 {
+	if l.Sidecars == nil || l.Issuer == nil || l.Policy.SidecarImage == "" || l.Policy.ControlEndpoint == "" || l.Policy.ControlNetwork == "" || l.Policy.SidecarRedial <= 0 || l.Policy.SidecarCPU <= 0 || l.Policy.SidecarMemory <= 0 || l.Policy.SidecarPids <= 0 || l.Policy.SidecarCertRenewBefore <= 0 {
 		return false, fmt.Errorf("sidecar configuration is incomplete")
 	}
 	return true, nil

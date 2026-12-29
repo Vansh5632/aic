@@ -85,6 +85,125 @@ func TestIssueRejectsRuntimeIDPathEscape(t *testing.T) {
 	}
 }
 
+func TestFR21InspectClientAcceptsIssuedPair(t *testing.T) {
+	ca, err := Open(t.TempDir(), time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issued, err := ca.Issue("abc", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen, err := ca.InspectClient("abc", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if seen.Serial != issued.Serial || seen.Dir != issued.Dir {
+		t.Fatalf("inspected %+v, issued %+v", seen, issued)
+	}
+	id, generation, ok := RuntimeIdentity(readCert(t, filepath.Join(seen.Dir, fileClientCert)))
+	if !ok || id != "abc" || generation != 2 {
+		t.Fatalf("identity %s %d %v", id, generation, ok)
+	}
+}
+
+func TestFR21InspectClientRejectsKeyMismatch(t *testing.T) {
+	ca, err := Open(t.TempDir(), time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ca.Issue("abc", 1); err != nil {
+		t.Fatal(err)
+	}
+	other, err := ca.Issue("other", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := os.ReadFile(filepath.Join(other.Dir, fileClientKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ca.Dir("abc"), fileClientKey), key, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ca.InspectClient("abc", 1); err == nil {
+		t.Fatal("mismatched key was accepted")
+	}
+}
+
+func TestFR21InspectClientRejectsOtherGeneration(t *testing.T) {
+	ca, err := Open(t.TempDir(), time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ca.Issue("abc", 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ca.InspectClient("abc", 2); err == nil {
+		t.Fatal("another generation was accepted")
+	}
+}
+
+func TestFR21InspectClientRejectsOtherRuntime(t *testing.T) {
+	ca, err := Open(t.TempDir(), time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issued, err := ca.Issue("abc", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(ca.Dir("other"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{fileClientCert, fileClientKey, fileCACert} {
+		body, err := os.ReadFile(filepath.Join(issued.Dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(ca.Dir("other"), name), body, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := ca.InspectClient("other", 1); err == nil {
+		t.Fatal("another runtime was accepted")
+	}
+}
+
+func TestFR21InspectClientRejectsOtherAuthority(t *testing.T) {
+	ca, err := Open(t.TempDir(), time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := Open(t.TempDir(), time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issued, err := other.Issue("abc", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(ca.Dir("abc"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{fileClientCert, fileClientKey, fileCACert} {
+		body, err := os.ReadFile(filepath.Join(issued.Dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		mode := os.FileMode(0o644)
+		if name == fileClientKey {
+			mode = 0o600
+		}
+		if err := os.WriteFile(filepath.Join(ca.Dir("abc"), name), body, mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := ca.InspectClient("abc", 1); err == nil {
+		t.Fatal("a pair from another authority was accepted")
+	}
+}
+
 func readCert(t *testing.T, path string) *x509.Certificate {
 	t.Helper()
 	raw, err := os.ReadFile(path)

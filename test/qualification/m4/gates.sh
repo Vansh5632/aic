@@ -16,6 +16,7 @@ migrations="$dir/migrations"
 image="${M4_IMAGE:-alpine:latest}"
 sidecar_image="${M4_SIDECAR_IMAGE:-debian:bookworm-slim}"
 cert_lifetime=24h
+renew_before_override=""
 fails=0
 pid=""
 socket=""
@@ -68,7 +69,8 @@ start_daemon() {
     --job-uid 65534 --job-gid 65534 \
     $(sidecar_flags) \
     --storage-root "$storage" --import-root "$import" --git-clone-timeout 60s \
-    "${LAB_ARGS[@]}" &
+    "${LAB_ARGS[@]}" \
+    ${renew_before_override:+--sidecar-cert-renew-before "$renew_before_override"} &
   pid="$!"
   for _ in $(seq 1 50); do
     if [[ -S "$socket" ]] && kill -0 "$pid" 2>/dev/null; then
@@ -351,6 +353,7 @@ fi
 stop_daemon
 remove_containers
 cert_lifetime=30s
+renew_before_override=10s
 if ! start_daemon; then
   fail "short-lifetime aicd did not listen"
 else
@@ -361,38 +364,58 @@ else
   "$aic" --socket "$socket" env start brief --project "$exp_proj" --idempotency-key m4-exp-start >/dev/null
   if wait_observed brief "$exp_proj" RUNNING && wait_supervisor brief "$exp_proj" connected; then
     exp_id="$(env_id brief "$exp_proj")"
-    not_after="$("$sql" "$db" "SELECT sidecar_cert_not_after FROM runtime_instances WHERE environment_id = '${exp_id}' ORDER BY generation DESC LIMIT 1")"
+    exp_runtime="$("$sql" "$db" "SELECT id FROM runtime_instances WHERE environment_id = '${exp_id}' ORDER BY generation DESC LIMIT 1")"
+    exp_gen="$("$sql" "$db" "SELECT generation FROM runtime_instances WHERE id = '${exp_runtime}'")"
+    old_serial="$("$sql" "$db" "SELECT sidecar_cert_serial FROM runtime_instances WHERE id = '${exp_runtime}'")"
+    not_after="$("$sql" "$db" "SELECT sidecar_cert_not_after FROM runtime_instances WHERE id = '${exp_runtime}'")"
+    cert_copy="$(mktemp -d)"
+    cp -a "$ca/runtimes/$exp_runtime/." "$cert_copy/" || true
     deadline="$(date -u -d "$not_after" +%s 2>/dev/null || true)"
     now="$(date -u +%s)"
-    if [[ -z "$deadline" ]]; then
+    if [[ -z "$deadline" || -z "$old_serial" ]]; then
       fail "certificate expiry ${not_after:-missing} could not be read"
     else
       wait_s=$((deadline - now + 1))
       if [[ "$wait_s" -gt 45 ]]; then
         fail "certificate expiry wait is ${wait_s}s from ${not_after}"
       else
+        renewed=""
+        for _ in $(seq 1 40); do
+          serial="$("$sql" "$db" "SELECT sidecar_cert_serial FROM runtime_instances WHERE id = '${exp_runtime}'")"
+          if [[ -n "$serial" && "$serial" != "$old_serial" ]]; then
+            renewed=1
+            break
+          fi
+          sleep 1
+        done
+        if [[ -n "$renewed" ]]; then
+          pass "generation certificate was renewed in place"
+        else
+          fail "certificate serial did not change before expiry"
+        fi
+        now="$(date -u +%s)"
+        wait_s=$((deadline - now + 1))
         if [[ "$wait_s" -gt 0 ]]; then
           sleep "$wait_s"
         fi
         if [[ "$(supervisor_state brief "$exp_proj")" == "connected" ]]; then
-          pass "supervisor stayed connected after the certificate expired"
+          pass "supervisor stayed connected across renewal"
         else
-          fail "supervisor disconnected when the certificate expired"
+          fail "supervisor disconnected across renewal"
         fi
-        if "$aic" --socket "$socket" job run --project "$exp_proj" --env brief --log-max-bytes 4096 --idempotency-key m4-exp-submit -- echo expired >/tmp/aic-m4-expired-submit.err 2>&1; then
-          fail "submit with an expired certificate was accepted"
+        if "$aic" --socket "$socket" job run --project "$exp_proj" --env brief --log-max-bytes 4096 --idempotency-key m4-exp-submit -- echo renewed >/tmp/aic-m4-expired-submit.err 2>&1; then
+          pass "submit after the original expiry was accepted"
         else
-          pass "submit with an expired certificate was rejected"
+          fail "submit after the original expiry was rejected"
+          cat /tmp/aic-m4-expired-submit.err || true
         fi
-        exp_runtime="$("$sql" "$db" "SELECT id FROM runtime_instances WHERE environment_id = '${exp_id}' ORDER BY generation DESC LIMIT 1")"
-        exp_gen="$("$sql" "$db" "SELECT generation FROM runtime_instances WHERE id = '${exp_runtime}'")"
         exp_endpoint="$(control_endpoint || true)"
-        exp_result="$("$claim" --endpoint "$exp_endpoint" --certs "$ca/runtimes/$exp_runtime" --environment-id "$exp_id" --runtime-id "$exp_runtime" --generation "$exp_gen" 2>/tmp/aic-m4-expired-claim.err || true)"
+        exp_result="$("$claim" --endpoint "$exp_endpoint" --certs "$cert_copy" --environment-id "$exp_id" --runtime-id "$exp_runtime" --generation "$exp_gen" 2>/tmp/aic-m4-expired-claim.err || true)"
         if [[ "$exp_result" == "accepted" ]]; then
-          fail "expired certificate authenticated a new dial"
+          fail "previous certificate authenticated a new dial"
           cat /tmp/aic-m4-expired-claim.err || true
         else
-          pass "expired certificate did not authenticate a new dial"
+          pass "previous certificate did not authenticate a new dial"
         fi
       fi
     fi

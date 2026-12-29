@@ -20,7 +20,7 @@ The roadmap blocks M4 on two decisions. ADR-0005 assigns the sidecar the job-con
 3. **One shared epoch.** A new supervisor session would also advance the launcher epoch and could fence a running job.
 4. **A disconnected supervisor blocks every control action, including cancel and log read.**
 5. **Sidecar exit restarts the sidecar, or starts the environment stop path.**
-6. **The sidecar generates its own key, or certificates rotate while a generation is running.** Rotation needs a lifetime and a renewal protocol. Neither is decided.
+6. **The sidecar generates its own key, or certificates rotate while a generation is running.** The sidecar still does not generate its own key. The lifetime flag is recorded below. In-place renewal of a generation certificate is recorded in ADR-0017.
 7. **Start stays in progress until the sidecar has registered.**
 8. **The sidecar is a control presence.** It registers, authenticates, and holds a supervisor session. Job control stays on the launcher. The sidecar keeps no execution journal.
 
@@ -70,7 +70,7 @@ A registration that supersedes the old session opens admission for a new job aga
 
 The workload does not receive that material through a mount, an environment variable, process inspection, logs, or any other platform path. The sidecar does not receive the Docker socket.
 
-A generation is not renewed in place. The next certificate arrives with the next generation. Renewal while a generation is running and rotation of the authority stay outside this decision. The key type, the lifetime flag, and the file layout are recorded below.
+A generation certificate is renewed in place under ADR-0017. The next generation still receives its own certificate. Authority rotation stays outside this decision. The key type, the lifetime flag, and the file layout are recorded below.
 
 ### Sidecar failure
 
@@ -97,6 +97,7 @@ The daemon refuses to start when any of these flags is missing. None of them has
 | `--sidecar-pids` | Sidecar PID limit, a positive integer | `64` |
 | `--sidecar-redial` | Delay before the sidecar dials again after the stream ends | `1s` |
 | `--sidecar-cert-lifetime` | Validity of a generation certificate, a positive duration | `24h` |
+| `--sidecar-cert-renew-before` | How early ADR-0017 starts renewal, a positive duration shorter than the lifetime | `1h` |
 | `--control-port` | TCP port of the broker endpoint on the control network | `7443` |
 | `--ca-dir` | Host directory for the authority and the per-runtime keys | a host path outside every container |
 
@@ -123,7 +124,7 @@ The reconcile loop creates the workload, issues the certificate, creates the sid
 ## What this ADR does not decide
 
 - Heartbeat timing on the launcher channel.
-- Certificate renewal within a generation, authority rotation, and the backup rule that a restored installation rejects old sidecar certificates.
+- Authority rotation. In-place renewal of a generation certificate is recorded in ADR-0017. ADR-0015 records that a restored installation rejects old sidecar certificates.
 - Terminal sessions.
 - Log retention after the launcher exits.
 - The nftables rules for the control network, and the control network's prefix length.
@@ -139,4 +140,4 @@ M4 is not closed by this ADR. The clean-tree pass is recorded in `docs/qualifica
 - Search the workload filesystem, environment, and process list for the sidecar key and certificate. They are absent.
 - Start an environment. Start completes when the workload is running, including before the sidecar has registered. A new job waits until registration succeeds.
 - Recreate the environment. The environment ID is unchanged, the generation is new, and the previous generation's certificate does not authenticate the new sidecar.
-- A generation certificate past its `not_after` rejects a new job while the supervisor stream stays connected. A new dial with that certificate is not accepted.
+- A generation certificate past its `not_after` rejects a new job while the supervisor stream stays connected. A new dial with that certificate is not accepted. After a successful renewal under ADR-0017, the stored certificate is the new one, and that check does not describe the renewed generation.
