@@ -44,15 +44,18 @@ func main() {
 		}
 		return
 	}
+
 	socketPath := flag.String("socket", "/run/aic/aicd.sock", "Unix socket to listen on")
 	dbPath := flag.String("db", "/var/lib/aic/aic.db", "SQLite database path")
 	migrationsDir := flag.String("migrations", "migrations", "Directory of SQL migrations")
+
 	launcherPath := flag.String("launcher", "", "Host path of the static aic-launcher binary")
 	jobCancel := flag.Duration("job-cancel-grace", 0, "Grace before a canceled job is killed")
 	runtimeStop := flag.Duration("runtime-stop-grace", 0, "Grace before a runtime is killed")
 	verify := flag.Duration("termination-verify", 0, "How long to wait for a verified termination")
 	jobUID := flag.Uint("job-uid", 0, "User id for a managed job")
 	jobGID := flag.Uint("job-gid", 0, "Group id for a managed job")
+
 	sidecarPath := flag.String("sidecar", "", "Host path of the static aic-sidecar binary")
 	sidecarImage := flag.String("sidecar-image", "", "Local image the sidecar container uses")
 	sidecarCPU := flag.Int64("sidecar-cpu-millis", 0, "Sidecar CPU limit in milli-CPU")
@@ -62,6 +65,7 @@ func main() {
 	certLifetime := flag.Duration("sidecar-cert-lifetime", 0, "Validity of one generation certificate")
 	controlPort := flag.Int("control-port", 0, "Port of the broker control listener")
 	caDir := flag.String("ca-dir", "", "Directory of the host certificate authority")
+
 	storageRoot := flag.String("storage-root", "", "Host directory that holds project storage")
 	importRoot := flag.String("import-root", "", "Host directory directory imports may copy from")
 	exportRoot := flag.String("export-root", "", "Host directory that holds whole-platform exports")
@@ -70,21 +74,26 @@ func main() {
 	uidBase := flag.Uint("project-uid-base", 0, "First container user id allocated to a project")
 	gidBase := flag.Uint("project-gid-base", 0, "First container group id allocated to a project")
 	idCount := flag.Uint("project-id-count", 0, "How many container user and group ids may be allocated")
+
 	workloadCPU := flag.Uint64("workload-cpu-millis", 0, "Workload CPU pool in milli-CPU")
 	workloadMemory := flag.Uint64("workload-memory-bytes", 0, "Workload memory pool in bytes")
 	workloadPids := flag.Uint64("workload-pids", 0, "Workload process pool")
 	workloadSwap := flag.Uint64("workload-swap-bytes", 0, "Workload swap pool in bytes")
+
 	controlCPU := flag.Uint64("control-cpu-millis", 0, "Control CPU pool in milli-CPU")
 	controlMemory := flag.Uint64("control-memory-bytes", 0, "Control memory pool in bytes")
 	controlPids := flag.Uint64("control-pids", 0, "Control process pool")
 	controlSwap := flag.Uint64("control-swap-bytes", 0, "Control swap pool in bytes")
+
 	headroomMemory := flag.Uint64("headroom-memory-bytes", 0, "Memory left outside platform.slice")
 	memoryLow := flag.Uint64("control-memory-low-bytes", 0, "memory.low on the control slice")
 	cpuWeight := flag.Uint64("cpu-weight", 0, "cpu.weight on the control and workload slices")
 	overNum := flag.Uint64("cpu-overcommit-numerator", 0, "CPU admission overcommit numerator")
 	overDen := flag.Uint64("cpu-overcommit-denominator", 0, "CPU admission overcommit denominator")
+
 	storageBytes := flag.Uint64("storage-byte-pool", 0, "Storage byte pool")
 	storageInodes := flag.Uint64("storage-inode-pool", 0, "Storage inode pool")
+
 	psiCPUHigh := flag.Uint64("psi-cpu-high", 0, "PSI cpu some-avg10 high threshold, millionths of a full sample")
 	psiCPULow := flag.Uint64("psi-cpu-low", 0, "PSI cpu some-avg10 low threshold, millionths of a full sample")
 	psiMemoryHigh := flag.Uint64("psi-memory-high", 0, "PSI memory some-avg10 high threshold, millionths of a full sample")
@@ -94,8 +103,10 @@ func main() {
 	psiSample := flag.Duration("psi-sample", 0, "How often PSI is read")
 	psiSustain := flag.Duration("psi-sustain", 0, "How long a high PSI threshold must hold")
 	psiRecovery := flag.Duration("psi-recovery", 0, "How long PSI must stay under the low threshold")
+
 	networkPool := flag.String("network-pool", "", "IPv4 address pool")
 	networkPrefix := flag.Int("network-prefix", 0, "Prefix length inside the address pool")
+
 	probeInterval := flag.Duration("probe-interval", 0, "How often a probe may run")
 	probeTimeout := flag.Duration("probe-timeout", 0, "How long one probe may wait")
 	probeSuccess := flag.Int("probe-success-threshold", 0, "Consecutive probe successes before READY")
@@ -106,8 +117,10 @@ func main() {
 	probeIdentity := flag.String("probe-identity", "", "Probe identity, cgroupv2")
 	probeCgroup := flag.String("probe-cgroup", "", "Absolute cgroup path the probe process must be in")
 	probeLevel := flag.Int("probe-cgroup-level", 0, "cgroupv2 match level for the probe accept")
+
 	reconcilePeriod := flag.Duration("reconcile-period", 0, "How often a full network inspection runs")
 	resolver := flag.String("approved-resolver", "", "Approved DNS resolver address")
+
 	fwHelper := flag.String("firewall-helper", "", "Path of the aic-fw helper")
 	fwDir := flag.String("firewall-dir", "", "Directory for the root-owned policy file")
 	bridgePrefix := flag.String("fw-bridge-prefix", "", "Host bridge name prefix")
@@ -123,10 +136,12 @@ func main() {
 	quarantineInet := flag.String("fw-quarantine-inet-table", "", "Quarantine inet nft table name")
 	quarantineBridge := flag.String("fw-quarantine-bridge-table", "", "Quarantine bridge nft table name")
 	quarantinePriority := flag.String("fw-quarantine-priority", "", "Quarantine hook priority expression")
+
 	driftInterval := flag.Duration("drift-interval", 0, "How often firewall and bridge drift is inspected")
 	driftTimeout := flag.Duration("drift-timeout", 0, "How long one drift inspection may wait")
 	driftStale := flag.Duration("drift-stale-limit", 0, "How long a missing inspection may last before traffic is blocked")
 	removeTimeout := flag.Duration("network-remove-timeout", 0, "Bound on one network removal")
+
 	exposurePortMin := flag.Int("exposure-port-min", 0, "First host port in the exposure pool")
 	exposurePortMax := flag.Int("exposure-port-max", 0, "Last host port in the exposure pool")
 	exposureDrain := flag.Duration("exposure-drain-deadline", 0, "Planned exposure drain deadline")
@@ -140,6 +155,7 @@ func main() {
 	approvedPorts := flag.String("exposure-approved-ports", "", "Comma-separated approved host ports")
 	gatewayUnit := flag.String("gateway-unit", "", "systemd unit used to fence the gateway")
 	bridgeOutput := flag.Bool("exposure-bridge-output-identity", false, "Install optional bridge output identity rules")
+
 	flag.Parse()
 	if err := requireFlags(
 		"launcher", "job-cancel-grace", "runtime-stop-grace", "termination-verify", "job-uid", "job-gid",
@@ -478,10 +494,16 @@ func run(cfg daemonConfig) error {
 		return fmt.Errorf("read host boot identity: %w", err)
 	}
 	loop := &journal.Loop{
-		BootID: strings.TrimSpace(string(bootID)),
-		DB:     db, Runtime: dockerRuntime{client: docker}, Sidecars: dockerSidecar{client: docker},
-		Issuer: certIssuer{auth: authority}, Dial: dialLauncher(docker),
-		Now: time.Now, NewID: catalog.NewID, Policy: cfg.Policy, Mounts: files,
+		BootID:        strings.TrimSpace(string(bootID)),
+		DB:            db,
+		Runtime:       dockerRuntime{client: docker},
+		Sidecars:      dockerSidecar{client: docker},
+		Issuer:        certIssuer{auth: authority},
+		Dial:          dialLauncher(docker),
+		Now:           time.Now,
+		NewID:         catalog.NewID,
+		Policy:        cfg.Policy,
+		Mounts:        files,
 		Slices:        projectSlices{client: slices, workload: cfg.Pools.Workload},
 		Capacity:      catalog,
 		Cgroups:       cgroupBridge{client: docker},
@@ -494,8 +516,12 @@ func run(cfg daemonConfig) error {
 		Endpoints:     bridges,
 	}
 	nets := &networkService{
-		DB: db, Bridges: bridges, Pool: pool, Prefix: cfg.Network.Prefix, BridgePrefix: cfg.Network.BridgePrefix,
-		Extra: []network.Interval{controlNet},
+		DB:           db,
+		Bridges:      bridges,
+		Pool:         pool,
+		Prefix:       cfg.Network.Prefix,
+		BridgePrefix: cfg.Network.BridgePrefix,
+		Extra:        []network.Interval{controlNet},
 		DockerIPAM: func(ctx context.Context) ([]network.Interval, error) {
 			rows, err := docker.ListNetworkIPAM(ctx)
 			if err != nil {
@@ -525,10 +551,14 @@ func run(cfg daemonConfig) error {
 			}
 			return []network.Interval{iv}, nil
 		},
-		HostAddrs: hostIPv4Networks,
-		Hooks:     cfg.Network.Hooks, Resolver: cfg.Network.Resolver, Timeout: cfg.Network.RemoveTimeout,
-		BootInet: cfg.Network.BootInetTable, BootBridge: cfg.Network.BootBridgeTable,
-		QuarantineInet: cfg.Network.QuarantineInet, QuarantineBridge: cfg.Network.QuarantineBridge,
+		HostAddrs:          hostIPv4Networks,
+		Hooks:              cfg.Network.Hooks,
+		Resolver:           cfg.Network.Resolver,
+		Timeout:            cfg.Network.RemoveTimeout,
+		BootInet:           cfg.Network.BootInetTable,
+		BootBridge:         cfg.Network.BootBridgeTable,
+		QuarantineInet:     cfg.Network.QuarantineInet,
+		QuarantineBridge:   cfg.Network.QuarantineBridge,
 		QuarantinePriority: cfg.Network.QuarantinePriority,
 		Apply:              applyFirewall(cfg.Network.Helper, cfg.Network.Dir, cfg.Network.Hooks.InetTable, cfg.Network.Hooks.BridgeTable),
 		RetireBoot:         retireBoot(cfg.Network.Helper, cfg.Network.BootInetTable, cfg.Network.BootBridgeTable),
@@ -538,21 +568,39 @@ func run(cfg daemonConfig) error {
 		BootID:             strings.TrimSpace(string(bootID)),
 		Drift:              cfg.Network.Drift,
 		EndpointCurrent: func(ctx context.Context, networkID, containerID string, saved journal.Endpoint) (bool, error) {
-			return docker.EndpointCurrent(ctx, networkID, containerID, broker.EndpointView{IP: saved.IP, MAC: saved.MAC, Veth: saved.Veth, IfIndex: saved.IfIndex})
+			return docker.EndpointCurrent(ctx, networkID, containerID, broker.EndpointView{
+				IP:      saved.IP,
+				MAC:     saved.MAC,
+				Veth:    saved.Veth,
+				IfIndex: saved.IfIndex,
+			})
 		},
-		Now: time.Now, NewID: catalog.NewID,
-		GatewayUID: cfg.Exposure.UID, BridgeOutputIdentity: cfg.BridgeOutputIdentity,
-		ProbePath: cfg.Network.Probe.Cgroup, ProbeLevel: cfg.Network.Probe.Level,
-		DrainDeadline: cfg.Exposure.DrainDeadline,
+		Now:                  time.Now,
+		NewID:                catalog.NewID,
+		GatewayUID:           cfg.Exposure.UID,
+		BridgeOutputIdentity: cfg.BridgeOutputIdentity,
+		ProbePath:            cfg.Network.Probe.Cgroup,
+		ProbeLevel:           cfg.Network.Probe.Level,
+		DrainDeadline:        cfg.Exposure.DrainDeadline,
 		Recreate: func(ctx context.Context, key, projectID, name, image string, cpu, memory, pids int64) error {
 			_, err := catalog.Recreate(ctx, key, projectID, name, image, cpu, memory, pids)
 			return err
 		},
 	}
-	gwServer := &gateway.Server{DB: db, Config: cfg.Exposure, Now: time.Now, NewID: catalog.NewID}
+	gwServer := &gateway.Server{
+		DB:     db,
+		Config: cfg.Exposure,
+		Now:    time.Now,
+		NewID:  catalog.NewID,
+	}
 	exposures := &gateway.Service{
-		DB: db, Config: cfg.Exposure, Policy: nets, Gateway: gwServer, Inspect: gateway.KernelInspector{},
-		Now: time.Now, NewID: catalog.NewID,
+		DB:      db,
+		Config:  cfg.Exposure,
+		Policy:  nets,
+		Gateway: gwServer,
+		Inspect: gateway.KernelInspector{},
+		Now:     time.Now,
+		NewID:   catalog.NewID,
 	}
 	gwServer.OnConnect = func() {
 		_ = exposures.Reconcile(context.Background())
