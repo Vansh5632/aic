@@ -95,9 +95,13 @@ func TestFR66MutatingRPCsRefuseClosedBarrier(t *testing.T) {
 		},
 	}
 
-	srv := api.NewGRPCServer(api.BuildInfo{Version: "test", Commit: "test"}, catalog, nil, files, nets)
+	srv := api.NewGRPCServer(api.BuildInfo{Version: "test", Commit: "test"}, catalog, nil, files, nets, nil)
 	apiv1.RegisterExposureServiceServer(srv, &api.ExposureAPI{Exposures: exposures})
 	apiv1.RegisterBackupServiceServer(srv, &api.BackupAPI{Exports: &backup.Service{DB: db}})
+	apiv1.RegisterTerminalServiceServer(srv, &api.TerminalAPI{
+		Admission: catalog, Files: files,
+		Config: api.TerminalConfig{HangupGraceMs: 1, MaxPerEnvironment: 1, MaxMessageBytes: 8, JobUID: 65534, JobGID: 65534},
+	})
 
 	exportID := "exp1"
 	if _, err := db.Queries().CloseMaintenanceBarrier(ctx, sqlcgen.CloseMaintenanceBarrierParams{
@@ -120,54 +124,54 @@ func TestFR66MutatingRPCsRefuseClosedBarrier(t *testing.T) {
 	t.Cleanup(func() { _ = conn.Close() })
 
 	mutating := map[string]proto.Message{
-		"/api.v1.CatalogService/CreateWorkspace":   &apiv1.CreateWorkspaceRequest{IdempotencyKey: "k1", Name: "lab"},
-		"/api.v1.CatalogService/CreateProject":     &apiv1.CreateProjectRequest{IdempotencyKey: "k2", WorkspaceId: "w", Name: "proj"},
-		"/api.v1.CatalogService/SetProjectBudget":  &apiv1.SetProjectBudgetRequest{ProjectId: "p", Weight: 1},
-		"/api.v1.CatalogService/CreateEnvironment": &apiv1.CreateEnvironmentRequest{IdempotencyKey: "k3", ProjectId: "p", Name: "env2"},
-		"/api.v1.EnvironmentService/SetConfig":     &apiv1.SetConfigRequest{IdempotencyKey: "k4", ProjectId: "p", Name: "e", Image: "img", CpuMillis: 100, MemoryBytes: 1024, Pids: 16},
-		"/api.v1.EnvironmentService/Start":         &apiv1.StartRequest{IdempotencyKey: "k5", ProjectId: "p", Name: "e"},
-		"/api.v1.EnvironmentService/Stop":          &apiv1.StopRequest{IdempotencyKey: "k6", ProjectId: "p", Name: "e"},
-		"/api.v1.EnvironmentService/Recreate":      &apiv1.RecreateRequest{IdempotencyKey: "k7", ProjectId: "p", Name: "e", Image: "img", CpuMillis: 100, MemoryBytes: 1024, Pids: 16},
-		"/api.v1.EnvironmentService/Delete":        &apiv1.DeleteRequest{IdempotencyKey: "k8", ProjectId: "p", Name: "e"},
+		"/api.v1.CatalogService/CreateWorkspace":     &apiv1.CreateWorkspaceRequest{IdempotencyKey: "k1", Name: "lab"},
+		"/api.v1.CatalogService/CreateProject":       &apiv1.CreateProjectRequest{IdempotencyKey: "k2", WorkspaceId: "w", Name: "proj"},
+		"/api.v1.CatalogService/SetProjectBudget":    &apiv1.SetProjectBudgetRequest{ProjectId: "p", Weight: 1},
+		"/api.v1.CatalogService/CreateEnvironment":   &apiv1.CreateEnvironmentRequest{IdempotencyKey: "k3", ProjectId: "p", Name: "env2"},
+		"/api.v1.EnvironmentService/SetConfig":       &apiv1.SetConfigRequest{IdempotencyKey: "k4", ProjectId: "p", Name: "e", Image: "img", CpuMillis: 100, MemoryBytes: 1024, Pids: 16},
+		"/api.v1.EnvironmentService/Start":           &apiv1.StartRequest{IdempotencyKey: "k5", ProjectId: "p", Name: "e"},
+		"/api.v1.EnvironmentService/Stop":            &apiv1.StopRequest{IdempotencyKey: "k6", ProjectId: "p", Name: "e"},
+		"/api.v1.EnvironmentService/Recreate":        &apiv1.RecreateRequest{IdempotencyKey: "k7", ProjectId: "p", Name: "e", Image: "img", CpuMillis: 100, MemoryBytes: 1024, Pids: 16},
+		"/api.v1.EnvironmentService/Delete":          &apiv1.DeleteRequest{IdempotencyKey: "k8", ProjectId: "p", Name: "e"},
 		"/api.v1.EnvironmentService/CancelAdmission": &apiv1.CancelAdmissionRequest{ProjectId: "p", EnvironmentId: "e"},
-		"/api.v1.JobService/Submit":                &apiv1.SubmitRequest{IdempotencyKey: "k9", ProjectId: "p", EnvironmentName: "e", LaunchSpec: &apiv1.LaunchSpec{Argv: []string{"true"}}, LogMaxBytes: 128},
-		"/api.v1.JobService/Cancel":                &apiv1.CancelRequest{IdempotencyKey: "k10", Id: "j"},
-		"/api.v1.StorageService/CreateResource":    &apiv1.CreateResourceRequest{IdempotencyKey: "k11", ProjectId: "p", Kind: storage.KindData, ByteQuota: 4096, InodeQuota: 10},
-		"/api.v1.StorageService/DeleteResource":    &apiv1.DeleteResourceRequest{IdempotencyKey: "k12", ProjectId: "p", ResourceId: "r", ExpectedGeneration: 1},
-		"/api.v1.StorageService/Bind":              &apiv1.BindRequest{IdempotencyKey: "k13", ProjectId: "p", EnvironmentId: "e", ResourceId: "r", MountTarget: "/other", AccessMode: "READ_ONLY", ExpectedResourceGeneration: 1},
-		"/api.v1.StorageService/Unbind":            &apiv1.UnbindRequest{IdempotencyKey: "k14", ProjectId: "p", BindingId: "b", ExpectedBindingGeneration: 1},
-		"/api.v1.StorageService/ChangeOwner":       &apiv1.ChangeOwnerRequest{IdempotencyKey: "k15", ProjectId: "p", ResourceId: "r", ExpectedGeneration: 1},
-		"/api.v1.NetworkService/CreateNetwork":     &apiv1.CreateNetworkRequest{IdempotencyKey: "k16", ProjectId: "p", Name: "net", Profile: "INTERNAL"},
-		"/api.v1.NetworkService/DeleteNetwork":     &apiv1.DeleteNetworkRequest{Id: "n", IdempotencyKey: "k17"},
-		"/api.v1.NetworkService/BindNetwork":       &apiv1.BindNetworkRequest{IdempotencyKey: "k18", ProjectId: "p", EnvironmentId: "e", NetworkId: "n", Role: "PRIVATE"},
-		"/api.v1.NetworkService/UnbindNetwork":     &apiv1.UnbindNetworkRequest{ProjectId: "p", EnvironmentId: "e", NetworkId: "n"},
-		"/api.v1.NetworkService/DeclareService":    &apiv1.DeclareServiceRequest{IdempotencyKey: "k19", ProjectId: "p", EnvironmentId: "e", NetworkId: "n", Alias: "api", Port: 80, Protocol: "http", Path: "/", SuccessStatus: 200},
-		"/api.v1.NetworkService/RecoverNetwork":    &apiv1.RecoverNetworkRequest{Id: "n", IdempotencyKey: "k23"},
-		"/api.v1.ExposureService/Expose":           &apiv1.ExposeRequest{IdempotencyKey: "k20", ProjectId: "p", Alias: "api", ContainerPort: 80},
-		"/api.v1.ExposureService/DisableExposure":  &apiv1.DisableExposureRequest{Id: "x", IdempotencyKey: "k21"},
-		"/api.v1.ExposureService/DeleteExposure":   &apiv1.DeleteExposureRequest{Id: "x", IdempotencyKey: "k22"},
-		"/api.v1.BackupService/CreateBackup":       &apiv1.CreateBackupRequest{Name: "nightly"},
+		"/api.v1.JobService/Submit":                  &apiv1.SubmitRequest{IdempotencyKey: "k9", ProjectId: "p", EnvironmentName: "e", LaunchSpec: &apiv1.LaunchSpec{Argv: []string{"true"}}, LogMaxBytes: 128},
+		"/api.v1.JobService/Cancel":                  &apiv1.CancelRequest{IdempotencyKey: "k10", Id: "j"},
+		"/api.v1.StorageService/CreateResource":      &apiv1.CreateResourceRequest{IdempotencyKey: "k11", ProjectId: "p", Kind: storage.KindData, ByteQuota: 4096, InodeQuota: 10},
+		"/api.v1.StorageService/DeleteResource":      &apiv1.DeleteResourceRequest{IdempotencyKey: "k12", ProjectId: "p", ResourceId: "r", ExpectedGeneration: 1},
+		"/api.v1.StorageService/Bind":                &apiv1.BindRequest{IdempotencyKey: "k13", ProjectId: "p", EnvironmentId: "e", ResourceId: "r", MountTarget: "/other", AccessMode: "READ_ONLY", ExpectedResourceGeneration: 1},
+		"/api.v1.StorageService/Unbind":              &apiv1.UnbindRequest{IdempotencyKey: "k14", ProjectId: "p", BindingId: "b", ExpectedBindingGeneration: 1},
+		"/api.v1.StorageService/ChangeOwner":         &apiv1.ChangeOwnerRequest{IdempotencyKey: "k15", ProjectId: "p", ResourceId: "r", ExpectedGeneration: 1},
+		"/api.v1.NetworkService/CreateNetwork":       &apiv1.CreateNetworkRequest{IdempotencyKey: "k16", ProjectId: "p", Name: "net", Profile: "INTERNAL"},
+		"/api.v1.NetworkService/DeleteNetwork":       &apiv1.DeleteNetworkRequest{Id: "n", IdempotencyKey: "k17"},
+		"/api.v1.NetworkService/BindNetwork":         &apiv1.BindNetworkRequest{IdempotencyKey: "k18", ProjectId: "p", EnvironmentId: "e", NetworkId: "n", Role: "PRIVATE"},
+		"/api.v1.NetworkService/UnbindNetwork":       &apiv1.UnbindNetworkRequest{ProjectId: "p", EnvironmentId: "e", NetworkId: "n"},
+		"/api.v1.NetworkService/DeclareService":      &apiv1.DeclareServiceRequest{IdempotencyKey: "k19", ProjectId: "p", EnvironmentId: "e", NetworkId: "n", Alias: "api", Port: 80, Protocol: "http", Path: "/", SuccessStatus: 200},
+		"/api.v1.NetworkService/RecoverNetwork":      &apiv1.RecoverNetworkRequest{Id: "n", IdempotencyKey: "k23"},
+		"/api.v1.ExposureService/Expose":             &apiv1.ExposeRequest{IdempotencyKey: "k20", ProjectId: "p", Alias: "api", ContainerPort: 80},
+		"/api.v1.ExposureService/DisableExposure":    &apiv1.DisableExposureRequest{Id: "x", IdempotencyKey: "k21"},
+		"/api.v1.ExposureService/DeleteExposure":     &apiv1.DeleteExposureRequest{Id: "x", IdempotencyKey: "k22"},
+		"/api.v1.BackupService/CreateBackup":         &apiv1.CreateBackupRequest{Name: "nightly"},
 	}
 	reads := map[string]proto.Message{
-		"/api.v1.AicService/Version":                 &apiv1.VersionRequest{},
-		"/api.v1.CatalogService/GetWorkspace":        &apiv1.GetWorkspaceRequest{Id: "w"},
-		"/api.v1.CatalogService/ListWorkspaces":      &apiv1.ListWorkspacesRequest{},
-		"/api.v1.CatalogService/GetProject":          &apiv1.GetProjectRequest{Id: "p"},
-		"/api.v1.CatalogService/ListProjects":        &apiv1.ListProjectsRequest{WorkspaceId: "w"},
-		"/api.v1.CatalogService/GetProjectBudget":    &apiv1.GetProjectBudgetRequest{ProjectId: "p"},
-		"/api.v1.CatalogService/GetEnvironment":      &apiv1.GetEnvironmentRequest{Id: "e"},
-		"/api.v1.CatalogService/ListEnvironments":    &apiv1.ListEnvironmentsRequest{ProjectId: "p"},
-		"/api.v1.EnvironmentService/Status":          &apiv1.StatusRequest{ProjectId: "p", Name: "e"},
-		"/api.v1.JobService/Get":                     &apiv1.GetRequest{Id: "missing"},
-		"/api.v1.JobService/ReadLog":                 &apiv1.ReadLogRequest{JobId: "missing", MaxBytes: 16},
-		"/api.v1.StorageService/GetResource":         &apiv1.GetResourceRequest{Id: "missing"},
-		"/api.v1.StorageService/ListResources":       &apiv1.ListResourcesRequest{ProjectId: "p"},
-		"/api.v1.StorageService/ListBindings":        &apiv1.ListBindingsRequest{ProjectId: "p", EnvironmentId: "e"},
-		"/api.v1.NetworkService/InspectNetwork":      &apiv1.InspectNetworkRequest{Id: "missing"},
-		"/api.v1.ExposureService/GetExposure":        &apiv1.GetExposureRequest{Id: "missing"},
-		"/api.v1.ExposureService/ListExposures":      &apiv1.ListExposuresRequest{ProjectId: "p"},
-		"/api.v1.BackupService/GetBackup":            &apiv1.GetBackupRequest{Id: "missing"},
-		"/api.v1.BackupService/ListBackups":          &apiv1.ListBackupsRequest{},
+		"/api.v1.AicService/Version":              &apiv1.VersionRequest{},
+		"/api.v1.CatalogService/GetWorkspace":     &apiv1.GetWorkspaceRequest{Id: "w"},
+		"/api.v1.CatalogService/ListWorkspaces":   &apiv1.ListWorkspacesRequest{},
+		"/api.v1.CatalogService/GetProject":       &apiv1.GetProjectRequest{Id: "p"},
+		"/api.v1.CatalogService/ListProjects":     &apiv1.ListProjectsRequest{WorkspaceId: "w"},
+		"/api.v1.CatalogService/GetProjectBudget": &apiv1.GetProjectBudgetRequest{ProjectId: "p"},
+		"/api.v1.CatalogService/GetEnvironment":   &apiv1.GetEnvironmentRequest{Id: "e"},
+		"/api.v1.CatalogService/ListEnvironments": &apiv1.ListEnvironmentsRequest{ProjectId: "p"},
+		"/api.v1.EnvironmentService/Status":       &apiv1.StatusRequest{ProjectId: "p", Name: "e"},
+		"/api.v1.JobService/Get":                  &apiv1.GetRequest{Id: "missing"},
+		"/api.v1.JobService/ReadLog":              &apiv1.ReadLogRequest{JobId: "missing", MaxBytes: 16},
+		"/api.v1.StorageService/GetResource":      &apiv1.GetResourceRequest{Id: "missing"},
+		"/api.v1.StorageService/ListResources":    &apiv1.ListResourcesRequest{ProjectId: "p"},
+		"/api.v1.StorageService/ListBindings":     &apiv1.ListBindingsRequest{ProjectId: "p", EnvironmentId: "e"},
+		"/api.v1.NetworkService/InspectNetwork":   &apiv1.InspectNetworkRequest{Id: "missing"},
+		"/api.v1.ExposureService/GetExposure":     &apiv1.GetExposureRequest{Id: "missing"},
+		"/api.v1.ExposureService/ListExposures":   &apiv1.ListExposuresRequest{ProjectId: "p"},
+		"/api.v1.BackupService/GetBackup":         &apiv1.GetBackupRequest{Id: "missing"},
+		"/api.v1.BackupService/ListBackups":       &apiv1.ListBackupsRequest{},
 	}
 
 	seen := map[string]bool{}
@@ -176,6 +180,20 @@ func TestFR66MutatingRPCsRefuseClosedBarrier(t *testing.T) {
 			full := "/" + name + "/" + method.Name
 			seen[full] = true
 			callCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+			if full == "/api.v1.TerminalService/Session" {
+				stream, err := apiv1.NewTerminalServiceClient(conn).Session(callCtx)
+				if err == nil {
+					err = stream.Send(&apiv1.SessionRequest{Body: &apiv1.SessionRequest_Open{Open: &apiv1.TerminalOpen{ProjectId: "p", Name: "e", Rows: 24, Cols: 80}}})
+				}
+				if err == nil {
+					_, err = stream.Recv()
+				}
+				cancel()
+				if status.Code(err) != codes.FailedPrecondition || !strings.Contains(err.Error(), "maintenance") {
+					t.Errorf("%s: got %v", full, err)
+				}
+				continue
+			}
 			if req, ok := mutating[full]; ok {
 				err := conn.Invoke(callCtx, full, req, newReply(full))
 				cancel()

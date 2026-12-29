@@ -75,4 +75,7 @@ AIC_POOL_ARGS=(
   --exposure-buffer-bytes "$EXPOSURE_BUFFER_BYTES"
   --exposure-approved-ports "$EXPOSURE_APPROVED_PORTS"
   --gateway-unit "$GATEWAY_UNIT"
+  --terminal-hangup-grace 5s
+  --terminal-max-per-environment 4
+  --terminal-max-message-bytes 65536
 )

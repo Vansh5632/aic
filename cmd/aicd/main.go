@@ -140,6 +140,9 @@ func main() {
 	approvedPorts := flag.String("exposure-approved-ports", "", "Comma-separated approved host ports")
 	gatewayUnit := flag.String("gateway-unit", "", "systemd unit used to fence the gateway")
 	bridgeOutput := flag.Bool("exposure-bridge-output-identity", false, "Install optional bridge output identity rules")
+	terminalGrace := flag.Duration("terminal-hangup-grace", 0, "Grace before a disconnected terminal is killed")
+	terminalMax := flag.Int("terminal-max-per-environment", 0, "Maximum concurrent terminals on one environment")
+	terminalMaxMsg := flag.Int("terminal-max-message-bytes", 0, "Maximum terminal message size")
 	flag.Parse()
 	if err := requireFlags(
 		"launcher", "job-cancel-grace", "runtime-stop-grace", "termination-verify", "job-uid", "job-gid",
@@ -169,6 +172,8 @@ func main() {
 		"gateway-socket", "gateway-uid", "gateway-gid",
 		"exposure-connect-timeout", "exposure-idle-timeout", "exposure-grant-lease",
 		"exposure-buffer-bytes",
+		"terminal-hangup-grace", "terminal-max-per-environment",
+		"terminal-max-message-bytes",
 	); err != nil {
 		log.Fatal(err)
 	}
@@ -226,6 +231,11 @@ func main() {
 			GrantLease: *exposureLease, BufferBytes: *exposureBuffer, ApprovedPorts: parsePorts(*approvedPorts),
 		},
 		BridgeOutputIdentity: *bridgeOutput,
+		Terminal: api.TerminalConfig{
+			HangupGraceMs: uint64(terminalGrace.Milliseconds()), MaxPerEnvironment: *terminalMax,
+			MaxMessageBytes: *terminalMaxMsg,
+			JobUID:          uint32(*jobUID), JobGID: uint32(*jobGID),
+		},
 		Policy: journal.Policy{
 			JobCancel: *jobCancel, RuntimeStop: *runtimeStop, Verify: *verify,
 			UID: uint32(*jobUID), GID: uint32(*jobGID), LauncherPath: *launcherPath,
@@ -259,6 +269,7 @@ type daemonConfig struct {
 	Network              network.DaemonConfig
 	Exposure             gateway.Config
 	BridgeOutputIdentity bool
+	Terminal             api.TerminalConfig
 }
 
 func requireFlags(names ...string) error {
@@ -282,6 +293,9 @@ func run(cfg daemonConfig) error {
 	}
 	if cfg.GitTimeout <= 0 || cfg.UIDBase < 1 || cfg.GIDBase < 1 || cfg.IDCount < 1 {
 		return errors.New("git clone timeout, project uid base, project gid base, and project id count are required")
+	}
+	if cfg.Terminal.MaxPerEnvironment <= 0 || cfg.Terminal.MaxMessageBytes <= 0 {
+		return errors.New("terminal limit and message size are required")
 	}
 	remap, err := loadRemap(cfg.RemapUser)
 	if err != nil {
@@ -619,9 +633,13 @@ func run(cfg daemonConfig) error {
 	go watchNetworks(ctx, nets, docker, cfg.Network)
 	go watchProbes(ctx, nets, cfg.Network)
 	go watchDrift(ctx, nets, func(ctx context.Context, note func()) { _ = docker.WatchHints(ctx, note) }, cfg.Network)
-	srv := api.NewGRPCServer(api.BuildInfo{Version: buildinfo.Version, Commit: buildinfo.Commit}, catalog, loop, files, nets)
+	terminals := &api.TerminalAPI{
+		Admission: catalog, Files: files, Docker: dockerTerminal{client: docker}, Config: cfg.Terminal,
+	}
+	srv := api.NewGRPCServer(api.BuildInfo{Version: buildinfo.Version, Commit: buildinfo.Commit}, catalog, loop, files, nets, terminals)
 	apiv1.RegisterExposureServiceServer(srv, &api.ExposureAPI{Exposures: exposures})
 	apiv1.RegisterBackupServiceServer(srv, &api.BackupAPI{Exports: exports})
+	apiv1.RegisterTerminalServiceServer(srv, terminals)
 	log.Printf("listening on %s and %s", socketPath, cfg.Policy.ControlEndpoint)
 	errCh := make(chan error, 3)
 	go func() {
@@ -641,18 +659,18 @@ func run(cfg daemonConfig) error {
 		cancel()
 		controlSrv.Stop()
 		gwGRPC.Stop()
-		srv.GracefulStop()
+		srv.Stop()
 		if err != nil {
 			return fmt.Errorf("serve: %w", err)
 		}
 		return nil
 	case <-sig:
 		cancel()
-		// Stop, rather than GracefulStop, so the sidecar's open stream does
-		// not keep the process alive after the signal.
+		// Stop, rather than GracefulStop, so the sidecar's open stream or a
+		// terminal client that is not reading does not keep the process alive.
 		controlSrv.Stop()
 		gwGRPC.Stop()
-		srv.GracefulStop()
+		srv.Stop()
 		return nil
 	}
 }
