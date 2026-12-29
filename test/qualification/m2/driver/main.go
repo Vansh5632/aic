@@ -123,7 +123,7 @@ func checkDaemonRestart(migrations string) error {
 	defer os.RemoveAll(dir)
 	socket := filepath.Join(dir, "aic.sock")
 	dbFile := filepath.Join(dir, "aic.db")
-	proc, err := startAicd(aicd, socket, dbFile, migrations)
+	proc, err := startAicd(aicd, aicBin, socket, dbFile, migrations)
 	if err != nil {
 		return err
 	}
@@ -143,7 +143,7 @@ func checkDaemonRestart(migrations string) error {
 		return err
 	}
 	stopAicd(proc)
-	proc, err = startAicd(aicd, socket, dbFile, migrations)
+	proc, err = startAicd(aicd, aicBin, socket, dbFile, migrations)
 	if err != nil {
 		return err
 	}
@@ -174,18 +174,44 @@ func executableDir() (string, error) {
 	return filepath.Dir(path), nil
 }
 
-func startAicd(bin, socket, dbFile, migrations string) (*exec.Cmd, error) {
+func extraAicdArgs(binDir string) ([]string, error) {
+	data, err := os.ReadFile(filepath.Join(binDir, "aicd.args"))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var args []string
+	for _, line := range strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n") {
+		if line != "" {
+			args = append(args, line)
+		}
+	}
+	return args, nil
+}
+
+func startAicd(bin, aicBin, socket, dbFile, migrations string) (*exec.Cmd, error) {
 	_ = os.Remove(socket)
-	cmd := exec.Command(bin, "--socket", socket, "--db", dbFile, "--migrations", migrations)
+	extra, err := extraAicdArgs(filepath.Dir(bin))
+	if err != nil {
+		return nil, err
+	}
+	args := []string{"--socket", socket, "--db", dbFile, "--migrations", migrations}
+	args = append(args, extra...)
+	cmd := exec.Command(bin, args...)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	deadline := time.Now().Add(5 * time.Second)
+	// The socket file appears before the API serves. Wait until aic answers.
+	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
 		if _, err := os.Stat(socket); err == nil {
-			return cmd, nil
+			if _, err := aicOutput(aicBin, socket, "version"); err == nil {
+				return cmd, nil
+			}
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
