@@ -310,7 +310,7 @@ fi
 if [[ " $suites " == *" unit "* ]]; then
   echo "m9b: compile the unit tests"
   mkdir -p "$stage/src"
-  git ls-files -co --exclude-standard -z -- go.mod internal cmd migrations lab launcher install |
+  git ls-files -co --exclude-standard -z -- go.mod internal cmd migrations lab launcher install test/qualification |
     tar --null --ignore-failed-read -T - -cf - | tar -C "$stage/src" -xf -
   for pkg in $(go list -f '{{if or .TestGoFiles .XTestGoFiles}}{{.Dir}}{{end}}' ./internal/... ./cmd/... ./install); do
     CGO_ENABLED=1 go test -c -o "$stage/src/${pkg#"$root"/}/unit.test" "$pkg"
@@ -752,7 +752,7 @@ for suite in $suites; do
   # next to them.
   set +e
   if [[ "$suite" == unit ]]; then
-    guest "cp -r /var/tmp/aic-m9b/src /tmp/aic-unit.\$\$ && cd /tmp/aic-unit.\$\$ && find . -name unit.test | sort | while read -r t; do d=\$(dirname \$t); echo \"PACKAGE \${d#./}\"; (cd \$d && timeout 900 ./unit.test -test.v 2>&1) || echo \"FAIL unit \${d#./}\"; done; rm -rf /tmp/aic-unit.\$\$" |
+    guest "cp -r /var/tmp/aic-m9b/src /tmp/aic-unit.\$\$ && cd /tmp/aic-unit.\$\$ && find . -name unit.test | sort | while read -r t; do d=\$(dirname \$t); echo \"PACKAGE \${d#./}\"; (cd \$d && timeout 900 ./unit.test -test.v </dev/null 2>&1) || echo \"FAIL unit \${d#./}\"; done; rm -rf /tmp/aic-unit.\$\$" |
       tr -d '\r' | awk '/^PACKAGE /{pkg=$2; next} /^--- (PASS|FAIL): /{sub(":","",$2); print $2, "unit", pkg, $3; next} /^PASS$/{next} {print}' >"$logs/$suite.log"
   elif [[ "$suite" == reboot ]]; then
     reboot_suite >"$logs/$suite.log"

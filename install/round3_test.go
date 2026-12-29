@@ -496,7 +496,11 @@ func TestInstallFillKeepsGatewayFileIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.Chown(gw, -1, 100); err != nil {
-		t.Fatal(err)
+		// The guest unit run is not root, so a foreign group cannot be set.
+		// The inode, mode, and current owner still have to survive install.
+		if err := os.Chown(gw, os.Getuid(), os.Getgid()); err != nil {
+			t.Fatal(err)
+		}
 	}
 	before := fileIdentity(t, gw)
 	out, err := fx.run("install/install.sh", fx.release)
